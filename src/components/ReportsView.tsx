@@ -1,0 +1,3397 @@
+import {
+  AlertCircle,
+  Building2,
+  Calendar,
+  CalendarRange,
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  FileSpreadsheet,
+  Layers,
+  Printer,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  SlidersHorizontal,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {apiFetch, resolveEffectivePermissions} from '../utils/authClient';
+import {
+  ATTENDANCE_STATUS_INFO,
+  ENGLISH_WEEKDAYS,
+  formatBDT,
+  formatHours,
+  formatMonthLabel,
+  formatTimeDisplay12h,
+} from '../shared/formatters';
+import {
+  calculateAge,
+  getDaysInMonth,
+  hasModulePermission,
+  normalizeStaffCategory,
+  parsePaymentChannel,
+  round2,
+  STAFF_CATEGORY_LABELS,
+  type AppSettings,
+  type AttendanceReportResponse,
+  type AttendanceStatus,
+  type AuthUser,
+  type CalculatedSalaryRow,
+  type Employee,
+  type MonthConfig,
+  type MultiMonthPayrollSummaryItem,
+  type PaymentChannel,
+  type SalaryGrade,
+  type ShiftDefinition,
+  type StaffCategory,
+  type UserRole,
+} from '../shared/payrollEngine';
+import {
+  exportMultiSheetExcel,
+  exportToCSV,
+  exportToExcel,
+  triggerPrintPdf,
+  type MultiSheetExcelInput,
+} from '../utils/exportUtils';
+import ClickableWorkerTrigger from './ClickableWorkerTrigger';
+import SearchableWorkerSelect from './SearchableWorkerSelect';
+
+type ReportTab =
+  | 'top-sheet'
+  | 'monthly-salary'
+  | 'bank-mfs'
+  | 'category'
+  | 'department'
+  | 'line-shift-grade'
+  | 'attendance'
+  | 'ot'
+  | 'bonus'
+  | 'deduction'
+  | 'compliance'
+  | 'multi-month'
+  | 'employee-history'
+  | 'employee-directory';
+
+type GroupingMode = 'section' | 'shift' | 'grade';
+type PaymentFilter = 'ALL' | 'Bank' | 'MFS' | 'bKash' | 'Nagad' | 'Rocket' | 'Cash';
+type ComplianceFilter = 'ALL' | 'ISSUES' | 'ABSENT_OT' | 'NOMINEE';
+type AttendanceReportMode = 'month' | 'custom' | 'single';
+type SingleDayStatusFilter = 'ALL' | 'P' | 'A' | 'H' | 'LEAVE' | 'LATE';
+type ColFormat = 'text' | 'count' | 'hours' | 'money' | 'signed-money';
+
+interface ReportColumn {
+  label: string;
+  format: ColFormat;
+}
+
+interface ReportTableDataset {
+  title: string;
+  sheetName: string;
+  columns: ReportColumn[];
+  rows: (string | number)[][];
+  totalsRow?: (string | number)[];
+  rowEmployeeIds?: string[];
+  idColIndex?: number;
+  nameColIndex?: number;
+}
+
+interface ReportsViewProps {
+  settings: AppSettings;
+  employees: Employee[];
+  monthConfig: MonthConfig;
+  salaryRows: CalculatedSalaryRow[];
+  salaryGrades?: SalaryGrade[];
+  shifts?: ShiftDefinition[];
+  userRole?: UserRole;
+  currentUser?: AuthUser | null;
+  onOpenEmployeeProfile?: (employeeId: string) => void;
+}
+
+interface HistoryRow extends CalculatedSalaryRow {
+  monthKey: string;
+  year: number;
+  month: number;
+  isLocked: boolean;
+}
+
+interface ComplianceInspection {
+  employee: Employee;
+  salaryRow: CalculatedSalaryRow | undefined;
+  age: number | null;
+  isUnderage: boolean;
+  missingFields: string[];
+  hasHighAbsence: boolean;
+  hasHighOt: boolean;
+  hasDoubleOtRisk: boolean;
+  totalOtHours: number;
+  hasAnyFlag: boolean;
+  statusSummary: string;
+}
+
+function formatPaymentChannelDisplay(channel: PaymentChannel, isEn = false): string {
+  switch (channel) {
+    case 'Bank':
+      return isEn ? 'Bank Transfer' : 'ব্যাংক ট্রান্সফার (Bank)';
+    case 'bKash':
+      return isEn ? 'bKash' : 'বিকাশ (bKash)';
+    case 'Nagad':
+      return isEn ? 'Nagad' : 'নগদ (Nagad)';
+    case 'Rocket':
+      return isEn ? 'Rocket' : 'রকেট (Rocket)';
+    case 'Cash':
+      return isEn ? 'Cash in Hand' : 'নগদ ক্যাশ (Cash)';
+  }
+}
+
+function getLocalizedWeekday(ymd: string | undefined, fallbackBn?: string, isEn = false): string {
+  if (!isEn) return fallbackBn || '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((ymd || '').trim());
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return ENGLISH_WEEKDAYS[d.getDay()] || '';
+}
+
+function toYmdLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function buildMonthDateBounds(year: number, month: number): {firstDay: string; lastDay: string} {
+  const mm = String(month).padStart(2, '0');
+  const days = getDaysInMonth(year, month);
+  return {
+    firstDay: `${year}-${mm}-01`,
+    lastDay: `${year}-${mm}-${String(days).padStart(2, '0')}`,
+  };
+}
+
+function getDefaultSingleDateForMonth(year: number, month: number): string {
+  const now = new Date();
+  if (now.getFullYear() === year && now.getMonth() + 1 === month) {
+    return toYmdLocal(now);
+  }
+  return `${year}-${String(month).padStart(2, '0')}-01`;
+}
+
+function diffDaysInclusive(startYmd: string, endYmd: string): number | null {
+  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startYmd);
+  const m2 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endYmd);
+  if (!m1 || !m2) return null;
+  const u1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const u2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  return Math.floor((u2 - u1) / 86_400_000) + 1;
+}
+
+export default function ReportsView({
+  settings,
+  employees,
+  monthConfig,
+  salaryRows,
+  salaryGrades = [],
+  shifts = [],
+  userRole = 'admin',
+  currentUser = null,
+  onOpenEmployeeProfile,
+}: ReportsViewProps) {
+  const isEn = settings.language === 'en';
+  const effectiveUser = currentUser || userRole;
+  const effectivePerms = resolveEffectivePermissions(effectiveUser);
+  const hasFinancialReportAccess =
+    hasModulePermission(effectivePerms, 'payroll', 'view') ||
+    hasModulePermission(effectivePerms, 'overtime', 'view') ||
+    hasModulePermission(effectivePerms, 'bonus', 'view');
+  const [activeTab, setActiveTab] = useState<ReportTab>(
+    hasFinancialReportAccess ? 'top-sheet' : 'attendance'
+  );
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  // Unified filters across reports
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | StaffCategory>('ALL');
+  const [deptFilter, setDeptFilter] = useState('ALL');
+
+  // Contextual sub-filters
+  const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('ALL');
+  const [groupingMode, setGroupingMode] = useState<GroupingMode>('section');
+  const [complianceFilter, setComplianceFilter] = useState<ComplianceFilter>('ALL');
+
+  // Attendance Report (Month / Custom Range / Single Day)
+  const [attendanceMode, setAttendanceMode] = useState<AttendanceReportMode>('month');
+  const [attendanceSingleDate, setAttendanceSingleDate] = useState<string>(() =>
+    getDefaultSingleDateForMonth(monthConfig.year, monthConfig.month)
+  );
+  const [attendanceStartDate, setAttendanceStartDate] = useState<string>(
+    () => buildMonthDateBounds(monthConfig.year, monthConfig.month).firstDay
+  );
+  const [attendanceEndDate, setAttendanceEndDate] = useState<string>(
+    () => buildMonthDateBounds(monthConfig.year, monthConfig.month).lastDay
+  );
+  const [attendanceSingleStatusFilter, setAttendanceSingleStatusFilter] =
+    useState<SingleDayStatusFilter>('ALL');
+  const [attendanceReportData, setAttendanceReportData] =
+    useState<AttendanceReportResponse | null>(null);
+  const [attendanceLoading, setAttendanceLoading] = useState(false);
+  const [attendanceError, setAttendanceError] = useState('');
+
+  // Employee history state
+  const [historyEmpId, setHistoryEmpId] = useState(employees[0]?.employeeId || '');
+  const [historyRows, setHistoryRows] = useState<HistoryRow[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+
+  // Multi-month comparison state
+  const [multiMonthRows, setMultiMonthRows] = useState<MultiMonthPayrollSummaryItem[]>([]);
+  const [multiMonthLoading, setMultiMonthLoading] = useState(false);
+  const [multiMonthError, setMultiMonthError] = useState('');
+
+  useEffect(() => {
+    if (!historyEmpId && employees[0]) {
+      setHistoryEmpId(employees[0].employeeId);
+    }
+  }, [employees, historyEmpId]);
+
+  useEffect(() => {
+    const bounds = buildMonthDateBounds(monthConfig.year, monthConfig.month);
+    setAttendanceStartDate(bounds.firstDay);
+    setAttendanceEndDate(bounds.lastDay);
+    setAttendanceSingleDate(getDefaultSingleDateForMonth(monthConfig.year, monthConfig.month));
+  }, [monthConfig.year, monthConfig.month]);
+
+  const loadAttendanceReport = useCallback(async () => {
+    if (attendanceMode === 'month') {
+      setAttendanceError('');
+      return;
+    }
+
+    const params = new URLSearchParams({mode: attendanceMode});
+    if (attendanceMode === 'single') {
+      if (!attendanceSingleDate) {
+        setAttendanceReportData(null);
+        setAttendanceError(isEn ? 'Please select a valid date.' : 'একটি সঠিক তারিখ নির্বাচন করুন।');
+        return;
+      }
+      params.set('date', attendanceSingleDate);
+    } else {
+      if (!attendanceStartDate || !attendanceEndDate) {
+        setAttendanceReportData(null);
+        setAttendanceError(isEn ? 'Please select start and end dates.' : 'শুরুর এবং শেষের তারিখ নির্বাচন করুন।');
+        return;
+      }
+      const span = diffDaysInclusive(attendanceStartDate, attendanceEndDate);
+      if (span === null || span < 1) {
+        setAttendanceReportData(null);
+        setAttendanceError(
+          isEn
+            ? 'Start date cannot be later than end date.'
+            : 'শুরুর তারিখ শেষের তারিখের চেয়ে বড় হতে পারবে না।'
+        );
+        return;
+      }
+      if (span > 366) {
+        setAttendanceReportData(null);
+        setAttendanceError(
+          isEn
+            ? 'Attendance reports can span at most 366 days.'
+            : 'সর্বোচ্চ ৩৬৬ দিনের হাজিরা রিপোর্ট তৈরি করা যাবে।'
+        );
+        return;
+      }
+      params.set('startDate', attendanceStartDate);
+      params.set('endDate', attendanceEndDate);
+    }
+
+    setAttendanceLoading(true);
+    setAttendanceError('');
+    try {
+      const res = await apiFetch(`/api/reports/attendance?${params.toString()}`);
+      const data = (await res.json()) as AttendanceReportResponse & {error?: string};
+      if (!res.ok) {
+        setAttendanceReportData(null);
+        setAttendanceError(
+          data.error || (isEn ? 'Could not load attendance report.' : 'হাজিরা রিপোর্ট লোড করা যায়নি।')
+        );
+        return;
+      }
+      setAttendanceReportData(data);
+    } catch {
+      setAttendanceReportData(null);
+      setAttendanceError(
+        isEn ? 'Could not connect to the server.' : 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।'
+      );
+    } finally {
+      setAttendanceLoading(false);
+    }
+  }, [attendanceMode, attendanceSingleDate, attendanceStartDate, attendanceEndDate, isEn]);
+
+  useEffect(() => {
+    if (activeTab === 'attendance' && attendanceMode !== 'month') {
+      loadAttendanceReport();
+    }
+  }, [activeTab, attendanceMode, loadAttendanceReport]);
+
+  const loadEmployeeHistory = useCallback(async (empId: string) => {
+    if (!empId) return;
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const res = await apiFetch(`/api/employee-history/${encodeURIComponent(empId)}`);
+      const data = (await res.json()) as {history?: HistoryRow[]; error?: string};
+      if (!res.ok) {
+        setHistoryError(
+          data.error ||
+            (isEn ? 'Could not load employee salary history.' : 'কর্মীর বেতন ইতিহাস লোড করা যায়নি।')
+        );
+        return;
+      }
+      setHistoryRows(data.history || []);
+    } catch {
+      setHistoryError(
+        isEn ? 'Could not connect to the server.' : 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।'
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [isEn]);
+
+  const loadMultiMonthSummary = useCallback(async () => {
+    setMultiMonthLoading(true);
+    setMultiMonthError('');
+    try {
+      const res = await apiFetch('/api/reports/multi-month-summary?limit=24');
+      const data = (await res.json()) as {
+        months?: MultiMonthPayrollSummaryItem[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setMultiMonthError(
+          data.error ||
+            (isEn
+              ? 'Could not load multi-month comparison report.'
+              : 'বহু-মাসের তুলনামূলক রিপোর্ট লোড করা যায়নি।')
+        );
+        return;
+      }
+      setMultiMonthRows(data.months || []);
+    } catch {
+      setMultiMonthError(
+        isEn ? 'Could not connect to the server.' : 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।'
+      );
+    } finally {
+      setMultiMonthLoading(false);
+    }
+  }, [isEn]);
+
+  useEffect(() => {
+    if (activeTab === 'employee-history' && historyEmpId) {
+      loadEmployeeHistory(historyEmpId);
+    }
+  }, [activeTab, historyEmpId, loadEmployeeHistory]);
+
+  useEffect(() => {
+    loadMultiMonthSummary();
+  }, [loadMultiMonthSummary]);
+
+  const departments = useMemo(() => {
+    const s = new Set<string>();
+    employees.forEach((e) => s.add(e.department));
+    salaryRows.forEach((r) => s.add(r.employee.department));
+    return Array.from(s).filter(Boolean);
+  }, [employees, salaryRows]);
+
+  const gradeById = useMemo(() => {
+    const m = new Map<number, SalaryGrade>();
+    for (const g of salaryGrades) m.set(g.id, g);
+    return m;
+  }, [salaryGrades]);
+
+  const shiftById = useMemo(() => {
+    const m = new Map<number, ShiftDefinition>();
+    for (const s of shifts) m.set(s.id, s);
+    return m;
+  }, [shifts]);
+
+  const salaryRowByEmpId = useMemo(() => {
+    const m = new Map<string, CalculatedSalaryRow>();
+    for (const r of salaryRows) m.set(r.employee.employeeId, r);
+    return m;
+  }, [salaryRows]);
+
+  // Filtered salary rows (shared across most payroll tabs)
+  const filteredSalaryRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return salaryRows.filter((r) => {
+      const cat = normalizeStaffCategory(r.employee.staffCategory);
+      if (categoryFilter !== 'ALL' && cat !== categoryFilter) return false;
+      if (deptFilter !== 'ALL' && r.employee.department !== deptFilter) return false;
+      if (!q) return true;
+      return (
+        r.employee.employeeId.toLowerCase().includes(q) ||
+        r.employee.name.toLowerCase().includes(q) ||
+        (r.employee.punchCardId || '').toLowerCase().includes(q) ||
+        r.employee.department.toLowerCase().includes(q) ||
+        r.employee.designation.toLowerCase().includes(q) ||
+        (r.employee.section || '').toLowerCase().includes(q) ||
+        (r.employee.bankInfo || '').toLowerCase().includes(q)
+      );
+    });
+  }, [salaryRows, search, categoryFilter, deptFilter]);
+
+  // Filtered employees (for directory & compliance)
+  const filteredEmployees = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return employees.filter((e) => {
+      const cat = normalizeStaffCategory(e.staffCategory);
+      if (categoryFilter !== 'ALL' && cat !== categoryFilter) return false;
+      if (deptFilter !== 'ALL' && e.department !== deptFilter) return false;
+      if (!q) return true;
+      return (
+        e.employeeId.toLowerCase().includes(q) ||
+        e.name.toLowerCase().includes(q) ||
+        (e.punchCardId || '').toLowerCase().includes(q) ||
+        (e.mobile || '').toLowerCase().includes(q) ||
+        (e.nidNumber || '').toLowerCase().includes(q) ||
+        (e.nomineeName || '').toLowerCase().includes(q) ||
+        e.department.toLowerCase().includes(q) ||
+        e.designation.toLowerCase().includes(q) ||
+        (e.section || '').toLowerCase().includes(q)
+      );
+    });
+  }, [employees, search, categoryFilter, deptFilter]);
+
+  // Filtered custom-range attendance rows
+  const filteredCustomAttendanceRows = useMemo(() => {
+    const rows = attendanceReportData?.mode === 'custom' ? attendanceReportData.rangeRows : [];
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (categoryFilter !== 'ALL' && r.staffCategory !== categoryFilter) return false;
+      if (deptFilter !== 'ALL' && r.department !== deptFilter) return false;
+      if (!q) return true;
+      return (
+        r.employeeId.toLowerCase().includes(q) ||
+        r.name.toLowerCase().includes(q) ||
+        r.punchCardId.toLowerCase().includes(q) ||
+        r.department.toLowerCase().includes(q) ||
+        r.designation.toLowerCase().includes(q) ||
+        r.section.toLowerCase().includes(q)
+      );
+    });
+  }, [attendanceReportData, search, categoryFilter, deptFilter]);
+
+  // Base unified-filtered single-day attendance rows (used for single-day KPI summary)
+  const baseSingleDayRows = useMemo(() => {
+    const rows = attendanceReportData?.mode === 'single' ? attendanceReportData.singleDayRows : [];
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (categoryFilter !== 'ALL' && r.staffCategory !== categoryFilter) return false;
+      if (deptFilter !== 'ALL' && r.department !== deptFilter) return false;
+      if (!q) return true;
+      return (
+        r.employeeId.toLowerCase().includes(q) ||
+        r.name.toLowerCase().includes(q) ||
+        r.punchCardId.toLowerCase().includes(q) ||
+        r.department.toLowerCase().includes(q) ||
+        r.designation.toLowerCase().includes(q) ||
+        r.section.toLowerCase().includes(q) ||
+        r.shiftName.toLowerCase().includes(q) ||
+        r.shiftCode.toLowerCase().includes(q)
+      );
+    });
+  }, [attendanceReportData, search, categoryFilter, deptFilter]);
+
+  const singleDaySummary = useMemo(() => {
+    return baseSingleDayRows.reduce(
+      (acc, r) => {
+        if (r.status === 'P') acc.present += 1;
+        else if (r.status === 'A') acc.absent += 1;
+        else if (r.status === 'H') acc.half += 1;
+        else acc.leaveOrHoliday += 1;
+        if (r.lateMinutes > 0) {
+          acc.late += 1;
+          acc.totalLateMinutes += r.lateMinutes;
+        }
+        if (r.isNightShift && (r.status === 'P' || r.status === 'H')) acc.night += 1;
+        acc.totalOtHours = round2(acc.totalOtHours + r.totalOtHours);
+        return acc;
+      },
+      {
+        present: 0,
+        absent: 0,
+        half: 0,
+        leaveOrHoliday: 0,
+        late: 0,
+        totalLateMinutes: 0,
+        night: 0,
+        totalOtHours: 0,
+      }
+    );
+  }, [baseSingleDayRows]);
+
+  const filteredSingleDayRows = useMemo(() => {
+    if (attendanceSingleStatusFilter === 'ALL') return baseSingleDayRows;
+    if (attendanceSingleStatusFilter === 'LEAVE') {
+      return baseSingleDayRows.filter((r) => r.status === 'W' || r.status === 'L' || r.status === 'G');
+    }
+    if (attendanceSingleStatusFilter === 'LATE') {
+      return baseSingleDayRows.filter((r) => r.lateMinutes > 0);
+    }
+    return baseSingleDayRows.filter((r) => r.status === attendanceSingleStatusFilter);
+  }, [baseSingleDayRows, attendanceSingleStatusFilter]);
+
+  // Payment channel filtered rows + summary
+  const paymentChannelSummary = useMemo(() => {
+    const buckets: Record<'Bank' | 'MFS' | 'Cash', {count: number; amount: number}> = {
+      Bank: {count: 0, amount: 0},
+      MFS: {count: 0, amount: 0},
+      Cash: {count: 0, amount: 0},
+    };
+    const byChannel: Record<PaymentChannel, {count: number; amount: number}> = {
+      Bank: {count: 0, amount: 0},
+      bKash: {count: 0, amount: 0},
+      Nagad: {count: 0, amount: 0},
+      Rocket: {count: 0, amount: 0},
+      Cash: {count: 0, amount: 0},
+    };
+    for (const r of filteredSalaryRows) {
+      const parsed = parsePaymentChannel(r.employee.bankInfo);
+      byChannel[parsed.channel].count += 1;
+      byChannel[parsed.channel].amount = round2(byChannel[parsed.channel].amount + r.netSalary);
+      if (parsed.channel === 'Bank') {
+        buckets.Bank.count += 1;
+        buckets.Bank.amount = round2(buckets.Bank.amount + r.netSalary);
+      } else if (parsed.isMfs) {
+        buckets.MFS.count += 1;
+        buckets.MFS.amount = round2(buckets.MFS.amount + r.netSalary);
+      } else {
+        buckets.Cash.count += 1;
+        buckets.Cash.amount = round2(buckets.Cash.amount + r.netSalary);
+      }
+    }
+    return {buckets, byChannel};
+  }, [filteredSalaryRows]);
+
+  const filteredBankMfsRows = useMemo(() => {
+    return filteredSalaryRows
+      .map((r) => ({row: r, payment: parsePaymentChannel(r.employee.bankInfo)}))
+      .filter(({payment}) => {
+        if (paymentFilter === 'ALL') return true;
+        if (paymentFilter === 'MFS') return payment.isMfs;
+        return payment.channel === paymentFilter;
+      });
+  }, [filteredSalaryRows, paymentFilter]);
+
+  // Department Aggregation (uses filteredSalaryRows)
+  const deptData = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        department: string;
+        workers: number;
+        basic: number;
+        gross: number;
+        regOtAmt: number;
+        holOtAmt: number;
+        totalBonus: number;
+        totalDed: number;
+        net: number;
+      }
+    >();
+    for (const r of filteredSalaryRows) {
+      const d = r.employee.department;
+      const cur = map.get(d) ?? {
+        department: d,
+        workers: 0,
+        basic: 0,
+        gross: 0,
+        regOtAmt: 0,
+        holOtAmt: 0,
+        totalBonus: 0,
+        totalDed: 0,
+        net: 0,
+      };
+      cur.workers += 1;
+      cur.basic = round2(cur.basic + r.employee.basicSalary);
+      cur.gross = round2(cur.gross + r.grossSalary);
+      cur.regOtAmt = round2(cur.regOtAmt + r.regularOtAmount);
+      cur.holOtAmt = round2(cur.holOtAmt + r.holidayOtAmount);
+      cur.totalBonus = round2(cur.totalBonus + r.totalBonus);
+      cur.totalDed = round2(cur.totalDed + r.totalDeduction);
+      cur.net = round2(cur.net + r.netSalary);
+      map.set(d, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.net - a.net);
+  }, [filteredSalaryRows]);
+
+  // Category Aggregation (uses filteredSalaryRows)
+  const categoryData = useMemo(() => {
+    const order: StaffCategory[] = ['worker', 'staff', 'officer'];
+    const map = new Map<
+      StaffCategory,
+      {
+        category: StaffCategory;
+        workers: number;
+        basic: number;
+        gross: number;
+        regOtAmt: number;
+        holOtAmt: number;
+        totalBonus: number;
+        totalDed: number;
+        net: number;
+      }
+    >();
+    for (const cat of order) {
+      map.set(cat, {
+        category: cat,
+        workers: 0,
+        basic: 0,
+        gross: 0,
+        regOtAmt: 0,
+        holOtAmt: 0,
+        totalBonus: 0,
+        totalDed: 0,
+        net: 0,
+      });
+    }
+    for (const r of filteredSalaryRows) {
+      const cat = normalizeStaffCategory(r.employee.staffCategory);
+      const cur = map.get(cat)!;
+      cur.workers += 1;
+      cur.basic = round2(cur.basic + r.employee.basicSalary);
+      cur.gross = round2(cur.gross + r.grossSalary);
+      cur.regOtAmt = round2(cur.regOtAmt + r.regularOtAmount);
+      cur.holOtAmt = round2(cur.holOtAmt + r.holidayOtAmount);
+      cur.totalBonus = round2(cur.totalBonus + r.totalBonus);
+      cur.totalDed = round2(cur.totalDed + r.totalDeduction);
+      cur.net = round2(cur.net + r.netSalary);
+    }
+    return order.map((c) => map.get(c)!);
+  }, [filteredSalaryRows]);
+
+  // Line / Shift / Grade Aggregation
+  const buildGroupedCosting = useCallback(
+    (mode: GroupingMode) => {
+      const map = new Map<
+        string,
+        {
+          groupLabel: string;
+          workers: number;
+          basic: number;
+          gross: number;
+          otHours: number;
+          otAmount: number;
+          nightShifts: number;
+          nightAllowance: number;
+          totalBonus: number;
+          totalDed: number;
+          net: number;
+        }
+      >();
+
+      for (const r of filteredSalaryRows) {
+        let key = '';
+        if (mode === 'section') {
+          key = r.employee.section?.trim()
+            ? `${r.employee.section.trim()} (${r.employee.department})`
+            : isEn
+              ? `Unassigned Line (${r.employee.department})`
+              : `লাইন অনির্ধারিত (${r.employee.department})`;
+        } else if (mode === 'shift') {
+          const sh = r.employee.defaultShiftId ? shiftById.get(r.employee.defaultShiftId) : null;
+          key = sh
+            ? `[${sh.code}] ${sh.name}`
+            : isEn
+              ? 'Unassigned Shift'
+              : 'শিফট অনির্ধারিত';
+        } else {
+          const gr = r.employee.salaryGradeId ? gradeById.get(r.employee.salaryGradeId) : null;
+          key = gr
+            ? gr.gradeName
+            : isEn
+              ? 'Custom / Unassigned Grade'
+              : 'কাস্টম / গ্রেড অনির্ধারিত';
+        }
+
+        const cur = map.get(key) ?? {
+          groupLabel: key,
+          workers: 0,
+          basic: 0,
+          gross: 0,
+          otHours: 0,
+          otAmount: 0,
+          nightShifts: 0,
+          nightAllowance: 0,
+          totalBonus: 0,
+          totalDed: 0,
+          net: 0,
+        };
+        cur.workers += 1;
+        cur.basic = round2(cur.basic + r.employee.basicSalary);
+        cur.gross = round2(cur.gross + r.grossSalary);
+        cur.otHours = round2(cur.otHours + r.totalRegularOtHours + r.totalHolidayOtHours);
+        cur.otAmount = round2(cur.otAmount + r.totalOtAmount);
+        cur.nightShifts = round2(cur.nightShifts + (r.rosterNightShifts || 0));
+        cur.nightAllowance = round2(cur.nightAllowance + r.nightAllowance);
+        cur.totalBonus = round2(cur.totalBonus + r.totalBonus);
+        cur.totalDed = round2(cur.totalDed + r.totalDeduction);
+        cur.net = round2(cur.net + r.netSalary);
+        map.set(key, cur);
+      }
+      return Array.from(map.values()).sort((a, b) => b.net - a.net);
+    },
+    [filteredSalaryRows, shiftById, gradeById, isEn]
+  );
+
+  const groupedCostingData = useMemo(
+    () => buildGroupedCosting(groupingMode),
+    [buildGroupedCosting, groupingMode]
+  );
+
+  // Compliance & Audit Inspection
+  const complianceInspections = useMemo<ComplianceInspection[]>(() => {
+    return filteredEmployees.map((emp) => {
+      const sRow = salaryRowByEmpId.get(emp.employeeId);
+      const age = calculateAge(emp.dob);
+      const isUnderage = age !== null && age < 18;
+      const missingFields: string[] = [];
+      if (!emp.photo) missingFields.push(isEn ? 'Photo' : 'ছবি');
+      if (!emp.dob) missingFields.push(isEn ? 'Date of Birth' : 'জন্ম তারিখ');
+      if (!emp.nidNumber) missingFields.push('NID');
+      if (!emp.bloodGroup) missingFields.push(isEn ? 'Blood Group' : 'রক্তের গ্রুপ');
+      if (!emp.punchCardId) missingFields.push(isEn ? 'Punch Card' : 'পাঞ্চ কার্ড');
+      if (!emp.nomineeName || !emp.nomineeMobile) missingFields.push(isEn ? 'Nominee' : 'নমিনি');
+      if (!emp.emergencyContactName || !emp.emergencyContactMobile)
+        missingFields.push(isEn ? 'Emergency Contact' : 'জরুরি যোগাযোগ');
+
+      const totalOtHours = sRow
+        ? round2(sRow.totalRegularOtHours + sRow.totalHolidayOtHours)
+        : 0;
+      const hasHighAbsence = Boolean(sRow && sRow.effectiveAbsentDays >= 3);
+      const hasHighOt = totalOtHours > 52;
+      const hasDoubleOtRisk = Boolean(sRow?.hasDoubleOtRisk);
+
+      const flags: string[] = [];
+      if (isUnderage) flags.push(isEn ? 'Age < 18' : 'বয়স < ১৮');
+      if (missingFields.length > 0)
+        flags.push(isEn ? `Missing Docs (${missingFields.length})` : `নথি বাকি (${missingFields.length})`);
+      if (hasHighAbsence)
+        flags.push(
+          isEn
+            ? `High Absence (${formatHours(sRow!.effectiveAbsentDays)} days)`
+            : `বেশি অনুপস্থিতি (${formatHours(sRow!.effectiveAbsentDays)} দিন)`
+        );
+      if (hasHighOt)
+        flags.push(isEn ? `Excess OT (${formatHours(totalOtHours)} hrs)` : `অতিরিক্ত OT (${formatHours(totalOtHours)} ঘ.)`);
+      if (hasDoubleOtRisk) flags.push(isEn ? 'Double OT Risk' : 'ডাবল OT ঝুঁকি');
+
+      return {
+        employee: emp,
+        salaryRow: sRow,
+        age,
+        isUnderage,
+        missingFields,
+        hasHighAbsence,
+        hasHighOt,
+        hasDoubleOtRisk,
+        totalOtHours,
+        hasAnyFlag: flags.length > 0,
+        statusSummary:
+          flags.length > 0
+            ? flags.join(' · ')
+            : isEn
+              ? 'Compliance Complete'
+              : 'কমপ্লায়েন্স সম্পূর্ণ',
+      };
+    });
+  }, [filteredEmployees, salaryRowByEmpId, isEn]);
+
+  const filteredCompliance = useMemo(() => {
+    if (complianceFilter === 'ALL') return complianceInspections;
+    if (complianceFilter === 'ISSUES') {
+      return complianceInspections.filter((c) => c.isUnderage || c.missingFields.length > 0);
+    }
+    if (complianceFilter === 'ABSENT_OT') {
+      return complianceInspections.filter(
+        (c) => c.hasHighAbsence || c.hasHighOt || c.hasDoubleOtRisk
+      );
+    }
+    return complianceInspections.filter(
+      (c) => Boolean(c.employee.nomineeName || c.employee.emergencyContactMobile)
+    );
+  }, [complianceInspections, complianceFilter]);
+
+  // Executive Top Sheet Aggregates
+  const topSheetTotals = useMemo(() => {
+    return filteredSalaryRows.reduce(
+      (acc, r) => ({
+        workers: acc.workers + 1,
+        basic: round2(acc.basic + r.employee.basicSalary),
+        gross: round2(acc.gross + r.grossSalary),
+        regOtHours: round2(acc.regOtHours + r.totalRegularOtHours),
+        holOtHours: round2(acc.holOtHours + r.totalHolidayOtHours),
+        regOtAmt: round2(acc.regOtAmt + r.regularOtAmount),
+        holOtAmt: round2(acc.holOtAmt + r.holidayOtAmount),
+        otAmt: round2(acc.otAmt + r.totalOtAmount),
+        bonus: round2(acc.bonus + r.totalBonus),
+        deduction: round2(acc.deduction + r.totalDeduction),
+        net: round2(acc.net + r.netSalary),
+      }),
+      {
+        workers: 0,
+        basic: 0,
+        gross: 0,
+        regOtHours: 0,
+        holOtHours: 0,
+        regOtAmt: 0,
+        holOtAmt: 0,
+        otAmt: 0,
+        bonus: 0,
+        deduction: 0,
+        net: 0,
+      }
+    );
+  }, [filteredSalaryRows]);
+
+  // Builder helper for any ReportTab dataset (used both for rendering tables AND Multi-Sheet Excel)
+  const buildDatasetForTab = useCallback(
+    (tab: ReportTab): ReportTableDataset => {
+      switch (tab) {
+        case 'top-sheet': {
+          return {
+            title: isEn
+              ? 'Executive Payroll Top Sheet'
+              : 'নির্বাহী পে-রোল টপ-শিট (Executive Top Sheet)',
+            sheetName: 'Executive Top Sheet',
+            columns: [
+              {label: isEn ? 'Category' : 'বিভাগ (Category)', format: 'text'},
+              {label: isEn ? 'Headcount' : 'জনবল', format: 'count'},
+              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Regular OT' : 'নিয়মিত OT', format: 'money'},
+              {label: isEn ? 'Holiday OT' : 'ছুটির OT', format: 'money'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয় (Net)', format: 'money'},
+            ],
+            rows: categoryData.map((c) => {
+              const catInfo = STAFF_CATEGORY_LABELS[c.category];
+              return [
+                isEn ? catInfo.enFull : `${catInfo.bn} (${catInfo.en})`,
+                c.workers,
+                c.basic,
+                c.gross,
+                c.regOtAmt,
+                c.holOtAmt,
+                c.totalBonus,
+                c.totalDed,
+                c.net,
+              ];
+            }),
+            totalsRow: [
+              isEn ? 'Grand Total' : 'সর্বমোট (Grand Total)',
+              topSheetTotals.workers,
+              topSheetTotals.basic,
+              topSheetTotals.gross,
+              topSheetTotals.regOtAmt,
+              topSheetTotals.holOtAmt,
+              topSheetTotals.bonus,
+              topSheetTotals.deduction,
+              topSheetTotals.net,
+            ],
+          };
+        }
+
+        case 'monthly-salary': {
+          const totals = filteredSalaryRows.reduce(
+            (acc, r) => ({
+              basic: round2(acc.basic + r.employee.basicSalary),
+              gross: round2(acc.gross + r.grossSalary),
+              ot: round2(acc.ot + r.totalOtAmount),
+              bonus: round2(acc.bonus + r.totalBonus),
+              ded: round2(acc.ded + r.totalDeduction),
+              net: round2(acc.net + r.netSalary),
+            }),
+            {basic: 0, gross: 0, ot: 0, bonus: 0, ded: 0, net: 0}
+          );
+          return {
+            title: isEn
+              ? 'Monthly Salary Report'
+              : 'মাসিক বেতন রিপোর্ট (Monthly Salary Report)',
+            sheetName: 'Monthly Salary',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Category' : 'বিভাগ', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Basic Salary' : 'Basic বেতন', format: 'money'},
+              {label: isEn ? 'Gross Salary' : 'Gross বেতন', format: 'money'},
+              {label: isEn ? 'Total OT' : 'মোট OT', format: 'money'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয়', format: 'money'},
+            ],
+            rows: filteredSalaryRows.map((r) => {
+              const catInfo = STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)];
+              return [
+                r.employee.employeeId,
+                r.employee.name,
+                isEn ? catInfo.en : catInfo.bn,
+                r.employee.department,
+                r.employee.basicSalary,
+                r.grossSalary,
+                r.totalOtAmount,
+                r.totalBonus,
+                r.totalDeduction,
+                r.netSalary,
+              ];
+            }),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredSalaryRows.length} staff` : `${filteredSalaryRows.length} জন`,
+              '',
+              '',
+              totals.basic,
+              totals.gross,
+              totals.ot,
+              totals.bonus,
+              totals.ded,
+              totals.net,
+            ],
+            rowEmployeeIds: filteredSalaryRows.map((r) => r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'bank-mfs': {
+          const totalNet = round2(
+            filteredBankMfsRows.reduce((s, item) => s + item.row.netSalary, 0)
+          );
+          return {
+            title: isEn
+              ? 'Bank, Mobile Banking (bKash/Nagad) & Cash Payment Transfer Sheet'
+              : 'ব্যাংক, মোবাইল ব্যাংকিং (bKash/Nagad) ও ক্যাশ পেমেন্ট ট্রান্সফার শিট',
+            sheetName: 'Bank MFS Cash Sheet',
+            columns: [
+              {label: isEn ? 'SL' : 'ক্রমিক', format: 'count'},
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Department & Designation' : 'ডিপার্টমেন্ট ও পদবি', format: 'text'},
+              {label: isEn ? 'Payment Method' : 'পেমেন্ট মাধ্যম', format: 'text'},
+              {label: isEn ? 'Account / Wallet No.' : 'অ্যাকাউন্ট / ওয়ালেট নম্বর', format: 'text'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয় টাকা', format: 'money'},
+            ],
+            rows: filteredBankMfsRows.map(({row, payment}, idx) => [
+              idx + 1,
+              row.employee.employeeId,
+              row.employee.name,
+              `${row.employee.department} · ${row.employee.designation}`,
+              formatPaymentChannelDisplay(payment.channel, isEn),
+              isEn ? (payment.accountNumberEn ?? payment.accountNumber) : payment.accountNumber,
+              row.netSalary,
+            ]),
+            totalsRow: [
+              '',
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredBankMfsRows.length} staff` : `${filteredBankMfsRows.length} জন`,
+              '',
+              '',
+              isEn ? 'Total Disbursement' : 'মোট ডিসবার্সমেন্ট',
+              totalNet,
+            ],
+            rowEmployeeIds: filteredBankMfsRows.map((item) => item.row.employee.employeeId),
+            idColIndex: 1,
+            nameColIndex: 2,
+          };
+        }
+
+        case 'category': {
+          const totals = categoryData.reduce(
+            (acc, c) => ({
+              workers: acc.workers + c.workers,
+              basic: round2(acc.basic + c.basic),
+              gross: round2(acc.gross + c.gross),
+              regOt: round2(acc.regOt + c.regOtAmt),
+              holOt: round2(acc.holOt + c.holOtAmt),
+              bonus: round2(acc.bonus + c.totalBonus),
+              ded: round2(acc.ded + c.totalDed),
+              net: round2(acc.net + c.net),
+            }),
+            {workers: 0, basic: 0, gross: 0, regOt: 0, holOt: 0, bonus: 0, ded: 0, net: 0}
+          );
+          return {
+            title: isEn
+              ? 'Category-wise Salary Summary (Worker / Staff / Officer)'
+              : 'বিভাগভিত্তিক বেতন সারসংক্ষেপ (শ্রমিক / কর্মচারী / কর্মকর্তা)',
+            sheetName: 'Category Summary',
+            columns: [
+              {label: isEn ? 'Category' : 'বিভাগ (Category)', format: 'text'},
+              {label: isEn ? 'Headcount' : 'কর্মী সংখ্যা', format: 'count'},
+              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: 'Regular OT', format: 'money'},
+              {label: 'Holiday OT', format: 'money'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয়', format: 'money'},
+            ],
+            rows: categoryData.map((c) => {
+              const catInfo = STAFF_CATEGORY_LABELS[c.category];
+              return [
+                isEn ? catInfo.enFull : `${catInfo.bn} (${catInfo.en})`,
+                c.workers,
+                c.basic,
+                c.gross,
+                c.regOtAmt,
+                c.holOtAmt,
+                c.totalBonus,
+                c.totalDed,
+                c.net,
+              ];
+            }),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট (Total)',
+              totals.workers,
+              totals.basic,
+              totals.gross,
+              totals.regOt,
+              totals.holOt,
+              totals.bonus,
+              totals.ded,
+              totals.net,
+            ],
+          };
+        }
+
+        case 'department': {
+          const totals = deptData.reduce(
+            (acc, d) => ({
+              workers: acc.workers + d.workers,
+              basic: round2(acc.basic + d.basic),
+              gross: round2(acc.gross + d.gross),
+              regOt: round2(acc.regOt + d.regOtAmt),
+              holOt: round2(acc.holOt + d.holOtAmt),
+              bonus: round2(acc.bonus + d.totalBonus),
+              ded: round2(acc.ded + d.totalDed),
+              net: round2(acc.net + d.net),
+            }),
+            {workers: 0, basic: 0, gross: 0, regOt: 0, holOt: 0, bonus: 0, ded: 0, net: 0}
+          );
+          return {
+            title: isEn
+              ? 'Department-wise Salary Summary'
+              : 'ডিপার্টমেন্টভিত্তিক বেতন সারসংক্ষেপ',
+            sheetName: 'Department Salary',
+            columns: [
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Headcount' : 'কর্মী সংখ্যা', format: 'count'},
+              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: 'Regular OT', format: 'money'},
+              {label: 'Holiday OT', format: 'money'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয়', format: 'money'},
+            ],
+            rows: deptData.map((d) => [
+              d.department,
+              d.workers,
+              d.basic,
+              d.gross,
+              d.regOtAmt,
+              d.holOtAmt,
+              d.totalBonus,
+              d.totalDed,
+              d.net,
+            ]),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট (Total)',
+              totals.workers,
+              totals.basic,
+              totals.gross,
+              totals.regOt,
+              totals.holOt,
+              totals.bonus,
+              totals.ded,
+              totals.net,
+            ],
+          };
+        }
+
+        case 'line-shift-grade': {
+          const modeTitle = isEn
+            ? groupingMode === 'section'
+              ? 'Salary Analysis by Line / Section'
+              : groupingMode === 'shift'
+                ? 'Salary & Night Allowance Analysis by Shift'
+                : 'Headcount & Cost Analysis by Salary Grade'
+            : groupingMode === 'section'
+              ? 'লাইন / সেকশন অনুযায়ী বেতন বিশ্লেষণ'
+              : groupingMode === 'shift'
+                ? 'শিফট অনুযায়ী বেতন ও নাইট ভাতা বিশ্লেষণ'
+                : 'বেতন গ্রেড অনুযায়ী জনবল ও ব্যয় বিশ্লেষণ';
+          const firstColLabel = isEn
+            ? groupingMode === 'section'
+              ? 'Line / Section'
+              : groupingMode === 'shift'
+                ? 'Duty Shift'
+                : 'Salary Grade'
+            : groupingMode === 'section'
+              ? 'লাইন / সেকশন'
+              : groupingMode === 'shift'
+                ? 'ডিউটি শিফট'
+                : 'বেতন গ্রেড';
+          const totals = groupedCostingData.reduce(
+            (acc, g) => ({
+              workers: acc.workers + g.workers,
+              basic: round2(acc.basic + g.basic),
+              gross: round2(acc.gross + g.gross),
+              otHours: round2(acc.otHours + g.otHours),
+              otAmt: round2(acc.otAmt + g.otAmount),
+              nightShifts: round2(acc.nightShifts + g.nightShifts),
+              nightAllow: round2(acc.nightAllow + g.nightAllowance),
+              bonus: round2(acc.bonus + g.totalBonus),
+              ded: round2(acc.ded + g.totalDed),
+              net: round2(acc.net + g.net),
+            }),
+            {
+              workers: 0,
+              basic: 0,
+              gross: 0,
+              otHours: 0,
+              otAmt: 0,
+              nightShifts: 0,
+              nightAllow: 0,
+              bonus: 0,
+              ded: 0,
+              net: 0,
+            }
+          );
+          return {
+            title: modeTitle,
+            sheetName:
+              groupingMode === 'section'
+                ? 'Line Costing'
+                : groupingMode === 'shift'
+                  ? 'Shift Costing'
+                  : 'Grade Costing',
+            columns: [
+              {label: firstColLabel, format: 'text'},
+              {label: isEn ? 'Headcount' : 'জনবল', format: 'count'},
+              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'OT Amount' : 'OT টাকা', format: 'money'},
+              {label: isEn ? 'Night Shifts' : 'নাইট শিফট', format: 'hours'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয়', format: 'money'},
+            ],
+            rows: groupedCostingData.map((g) => [
+              g.groupLabel,
+              g.workers,
+              g.basic,
+              g.gross,
+              g.otHours,
+              g.otAmount,
+              g.nightShifts,
+              g.totalBonus,
+              g.totalDed,
+              g.net,
+            ]),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট (Total)',
+              totals.workers,
+              totals.basic,
+              totals.gross,
+              totals.otHours,
+              totals.otAmt,
+              totals.nightShifts,
+              totals.bonus,
+              totals.ded,
+              totals.net,
+            ],
+          };
+        }
+
+        case 'attendance': {
+          if (attendanceMode === 'single') {
+            const totals = filteredSingleDayRows.reduce(
+              (acc, r) => ({
+                lateCount: acc.lateCount + (r.lateMinutes > 0 ? 1 : 0),
+                lateMins: acc.lateMins + r.lateMinutes,
+                regOt: round2(acc.regOt + r.regularOtHours),
+                holOt: round2(acc.holOt + r.holidayOtHours),
+                totOt: round2(acc.totOt + r.totalOtHours),
+              }),
+              {lateCount: 0, lateMins: 0, regOt: 0, holOt: 0, totOt: 0}
+            );
+            const dateDisplay = attendanceReportData?.startDate || attendanceSingleDate;
+            const wd = getLocalizedWeekday(dateDisplay, attendanceReportData?.weekdayBn, isEn);
+            const dayName = wd ? ` (${wd})` : '';
+            return {
+              title: isEn
+                ? `Single-Day Attendance Report — ${dateDisplay}${dayName}`
+                : `একক দিনের হাজিরা রিপোর্ট — ${dateDisplay}${dayName}`,
+              sheetName: 'Daily Attendance',
+              columns: [
+                {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+                {label: isEn ? 'Punch Card' : 'পাঞ্চ কার্ড', format: 'text'},
+                {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+                {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+                {label: isEn ? 'Status' : 'স্ট্যাটাস', format: 'text'},
+                {label: isEn ? 'Assigned Shift & Time' : 'নির্ধারিত শিফট ও সময়', format: 'text'},
+                {label: isEn ? 'In Time' : 'ইন টাইম', format: 'text'},
+                {label: isEn ? 'Out Time' : 'আউট টাইম', format: 'text'},
+                {label: isEn ? 'Late (min)' : 'বিলম্ব (মি.)', format: 'count'},
+                {label: isEn ? 'Regular OT (hrs)' : 'সাধারণ OT (ঘ.)', format: 'hours'},
+                {label: isEn ? 'Holiday OT (hrs)' : 'ছুটির OT (ঘ.)', format: 'hours'},
+                {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
+              ],
+              rows: filteredSingleDayRows.map((r) => {
+                const stInfo = ATTENDANCE_STATUS_INFO[r.status];
+                const shiftDisplay = r.isWeeklyOff
+                  ? isEn
+                    ? 'OFF · Weekly Off'
+                    : 'OFF · সাপ্তাহিক ছুটি'
+                  : `[${r.shiftCode || '—'}] ${r.shiftName}${r.shiftTimeLabel ? ` · ${r.shiftTimeLabel}` : ''}`;
+                return [
+                  r.employeeId,
+                  r.punchCardId || '—',
+                  r.name,
+                  r.department,
+                  `${r.status} · ${isEn ? stInfo.shortEn : stInfo.shortBn}`,
+                  shiftDisplay,
+                  formatTimeDisplay12h(r.inTime),
+                  formatTimeDisplay12h(r.outTime),
+                  r.lateMinutes > 0 ? r.lateMinutes : '—',
+                  r.regularOtHours,
+                  r.holidayOtHours,
+                  r.totalOtHours,
+                ];
+              }),
+              totalsRow: [
+                isEn ? 'Total' : 'সর্বমোট',
+                isEn ? `${filteredSingleDayRows.length} staff` : `${filteredSingleDayRows.length} জন`,
+                '',
+                '',
+                `P:${singleDaySummary.present} · A:${singleDaySummary.absent} · H:${singleDaySummary.half}`,
+                '',
+                '',
+                '',
+                totals.lateMins > 0
+                  ? isEn
+                    ? `${totals.lateCount} staff (${totals.lateMins}m)`
+                    : `${totals.lateCount} জন (${totals.lateMins} মি.)`
+                  : '—',
+                totals.regOt,
+                totals.holOt,
+                totals.totOt,
+              ],
+              rowEmployeeIds: filteredSingleDayRows.map((r) => r.employeeId),
+              idColIndex: 0,
+              nameColIndex: 2,
+            };
+          }
+
+          if (attendanceMode === 'custom') {
+            const totals = filteredCustomAttendanceRows.reduce(
+              (acc, r) => ({
+                p: acc.p + r.presentDays,
+                a: acc.a + r.absentDays,
+                h: acc.h + r.halfDays,
+                w: acc.w + r.weeklyHolidayDays,
+                l: acc.l + r.paidLeaveDays,
+                g: acc.g + r.publicHolidayDays,
+                eff: round2(acc.eff + r.effectivePresentDays),
+                lateDays: acc.lateDays + r.lateDays,
+                lateMins: acc.lateMins + r.totalLateMinutes,
+                ot: round2(acc.ot + r.totalOtHours),
+              }),
+              {p: 0, a: 0, h: 0, w: 0, l: 0, g: 0, eff: 0, lateDays: 0, lateMins: 0, ot: 0}
+            );
+            const spanDays =
+              attendanceReportData?.mode === 'custom'
+                ? attendanceReportData.totalDays
+                : diffDaysInclusive(attendanceStartDate, attendanceEndDate) || 0;
+            return {
+              title: isEn
+                ? `Custom Date Range Attendance Summary (${attendanceStartDate} to ${attendanceEndDate} · ${spanDays} days)`
+                : `কাস্টম ডেট রেঞ্জ হাজিরা সারসংক্ষেপ (${attendanceStartDate} থেকে ${attendanceEndDate} · ${spanDays} দিন)`,
+              sheetName: 'Custom Attendance',
+              columns: [
+                {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+                {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+                {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+                {label: isEn ? 'Present (P)' : 'উপস্থিত (P)', format: 'count'},
+                {label: isEn ? 'Absent (A)' : 'অনুপস্থিত (A)', format: 'count'},
+                {label: isEn ? 'Half Day (H)' : 'অর্ধদিবস (H)', format: 'count'},
+                {label: isEn ? 'Weekly (W)' : 'সাপ্তাহিক (W)', format: 'count'},
+                {label: isEn ? 'Paid Leave (L)' : 'সবেতন ছুটি (L)', format: 'count'},
+                {label: isEn ? 'Public Hol. (G)' : 'সরকারি ছুটি (G)', format: 'count'},
+                {label: isEn ? 'Effective Present' : 'কার্যকর উপস্থিতি', format: 'hours'},
+                {label: isEn ? 'Late Days' : 'বিলম্বিত দিন', format: 'count'},
+                {label: isEn ? 'Total Late (min)' : 'মোট বিলম্ব (মি.)', format: 'count'},
+                {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
+              ],
+              rows: filteredCustomAttendanceRows.map((r) => [
+                r.employeeId,
+                r.name,
+                r.department,
+                r.presentDays,
+                r.absentDays,
+                r.halfDays,
+                r.weeklyHolidayDays,
+                r.paidLeaveDays,
+                r.publicHolidayDays,
+                r.effectivePresentDays,
+                r.lateDays,
+                r.totalLateMinutes,
+                r.totalOtHours,
+              ]),
+              totalsRow: [
+                isEn ? 'Total' : 'সর্বমোট',
+                isEn ? `${filteredCustomAttendanceRows.length} staff` : `${filteredCustomAttendanceRows.length} জন`,
+                '',
+                totals.p,
+                totals.a,
+                totals.h,
+                totals.w,
+                totals.l,
+                totals.g,
+                totals.eff,
+                totals.lateDays,
+                totals.lateMins,
+                totals.ot,
+              ],
+              rowEmployeeIds: filteredCustomAttendanceRows.map((r) => r.employeeId),
+              idColIndex: 0,
+              nameColIndex: 1,
+            };
+          }
+
+          const totals = filteredSalaryRows.reduce(
+            (acc, r) => ({
+              p: acc.p + r.presentDays,
+              a: acc.a + r.absentDays,
+              h: acc.h + r.halfDays,
+              w: acc.w + r.weeklyHolidayDays,
+              l: acc.l + r.paidLeaveDays,
+              g: acc.g + r.publicHolidayDays,
+              eff: round2(acc.eff + r.effectivePresentDays),
+              lateDays: acc.lateDays + (r.lateDays || 0),
+              lateMins: acc.lateMins + (r.totalLateMinutes || 0),
+              ot: round2(acc.ot + r.totalRegularOtHours + r.totalHolidayOtHours),
+            }),
+            {p: 0, a: 0, h: 0, w: 0, l: 0, g: 0, eff: 0, lateDays: 0, lateMins: 0, ot: 0}
+          );
+          return {
+            title: isEn
+              ? 'Monthly Attendance & Leave Summary'
+              : 'মাসিক হাজিরা ও ছুটি সারসংক্ষেপ (Attendance Summary)',
+            sheetName: 'Attendance Summary',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Present (P)' : 'উপস্থিত (P)', format: 'count'},
+              {label: isEn ? 'Absent (A)' : 'অনুপস্থিত (A)', format: 'count'},
+              {label: isEn ? 'Half Day (H)' : 'অর্ধদিবস (H)', format: 'count'},
+              {label: isEn ? 'Weekly (W)' : 'সাপ্তাহিক (W)', format: 'count'},
+              {label: isEn ? 'Paid Leave (L)' : 'সবেতন ছুটি (L)', format: 'count'},
+              {label: isEn ? 'Public Hol. (G)' : 'সরকারি ছুটি (G)', format: 'count'},
+              {label: isEn ? 'Effective Present' : 'কার্যকর উপস্থিতি', format: 'hours'},
+              {label: isEn ? 'Late Days' : 'বিলম্বিত দিন', format: 'count'},
+              {label: isEn ? 'Total Late (min)' : 'মোট বিলম্ব (মি.)', format: 'count'},
+              {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
+            ],
+            rows: filteredSalaryRows.map((r) => [
+              r.employee.employeeId,
+              r.employee.name,
+              r.employee.department,
+              r.presentDays,
+              r.absentDays,
+              r.halfDays,
+              r.weeklyHolidayDays,
+              r.paidLeaveDays,
+              r.publicHolidayDays,
+              r.effectivePresentDays,
+              r.lateDays || 0,
+              r.totalLateMinutes || 0,
+              round2(r.totalRegularOtHours + r.totalHolidayOtHours),
+            ]),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredSalaryRows.length} staff` : `${filteredSalaryRows.length} জন`,
+              '',
+              totals.p,
+              totals.a,
+              totals.h,
+              totals.w,
+              totals.l,
+              totals.g,
+              totals.eff,
+              totals.lateDays,
+              totals.lateMins,
+              totals.ot,
+            ],
+            rowEmployeeIds: filteredSalaryRows.map((r) => r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'ot': {
+          const totals = filteredSalaryRows.reduce(
+            (acc, r) => ({
+              regHr: round2(acc.regHr + r.totalRegularOtHours),
+              regAmt: round2(acc.regAmt + r.regularOtAmount),
+              holHr: round2(acc.holHr + r.totalHolidayOtHours),
+              holAmt: round2(acc.holAmt + r.holidayOtAmount),
+              totAmt: round2(acc.totAmt + r.totalOtAmount),
+            }),
+            {regHr: 0, regAmt: 0, holHr: 0, holAmt: 0, totAmt: 0}
+          );
+          return {
+            title: isEn
+              ? 'Monthly Overtime (OT) Report'
+              : 'মাসিক ওভারটাইম (OT) রিপোর্ট',
+            sheetName: 'Overtime Report',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Reg. OT (hrs)' : 'Reg. OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'Reg. Rate' : 'Reg. হার', format: 'money'},
+              {label: isEn ? 'Reg. OT Amount' : 'Reg. OT টাকা', format: 'money'},
+              {label: isEn ? 'Hol. OT (hrs)' : 'Hol. OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'Hol. Rate' : 'Hol. হার', format: 'money'},
+              {label: isEn ? 'Hol. OT Amount' : 'Hol. OT টাকা', format: 'money'},
+              {label: isEn ? 'Total OT Amount' : 'মোট OT টাকা', format: 'money'},
+            ],
+            rows: filteredSalaryRows.map((r) => [
+              r.employee.employeeId,
+              r.employee.name,
+              r.employee.department,
+              r.totalRegularOtHours,
+              r.regularOtRate,
+              r.regularOtAmount,
+              r.totalHolidayOtHours,
+              r.holidayOtRate,
+              r.holidayOtAmount,
+              r.totalOtAmount,
+            ]),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredSalaryRows.length} staff` : `${filteredSalaryRows.length} জন`,
+              '',
+              totals.regHr,
+              '',
+              totals.regAmt,
+              totals.holHr,
+              '',
+              totals.holAmt,
+              totals.totAmt,
+            ],
+            rowEmployeeIds: filteredSalaryRows.map((r) => r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'bonus': {
+          const totals = filteredSalaryRows.reduce(
+            (acc, r) => ({
+              att: round2(acc.att + r.attendanceBonus),
+              fest: round2(acc.fest + r.festivalBonus),
+              prod: round2(acc.prod + r.productionBonus),
+              night: round2(acc.night + r.nightAllowance),
+              other: round2(acc.other + r.otherBonus),
+              tot: round2(acc.tot + r.totalBonus),
+            }),
+            {att: 0, fest: 0, prod: 0, night: 0, other: 0, tot: 0}
+          );
+          return {
+            title: isEn ? 'Bonus & Night Allowance Report' : 'বোনাস ও নাইট ভাতা রিপোর্ট',
+            sheetName: 'Bonus & Allowance',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Attendance Bonus' : 'হাজিরা বোনাস', format: 'money'},
+              {label: isEn ? 'Festival Bonus' : 'উৎসব বোনাস', format: 'money'},
+              {label: isEn ? 'Production Bonus' : 'প্রোডাকশন বোনাস', format: 'money'},
+              {label: isEn ? 'Night Allowance' : 'নাইট ভাতা', format: 'money'},
+              {label: isEn ? 'Other Bonus' : 'অন্যান্য বোনাস', format: 'money'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+            ],
+            rows: filteredSalaryRows.map((r) => [
+              r.employee.employeeId,
+              r.employee.name,
+              r.attendanceBonus,
+              r.festivalBonus,
+              r.productionBonus,
+              r.nightAllowance,
+              r.otherBonus,
+              r.totalBonus,
+            ]),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredSalaryRows.length} staff` : `${filteredSalaryRows.length} জন`,
+              totals.att,
+              totals.fest,
+              totals.prod,
+              totals.night,
+              totals.other,
+              totals.tot,
+            ],
+            rowEmployeeIds: filteredSalaryRows.map((r) => r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'deduction': {
+          const totals = filteredSalaryRows.reduce(
+            (acc, r) => ({
+              abs: round2(acc.abs + r.effectiveAbsentDays),
+              attDed: round2(acc.attDed + r.attendanceDeduction),
+              othDed: round2(acc.othDed + r.otherDeduction),
+              totDed: round2(acc.totDed + r.totalDeduction),
+            }),
+            {abs: 0, attDed: 0, othDed: 0, totDed: 0}
+          );
+          return {
+            title: isEn
+              ? 'Absence & Other Deduction Report'
+              : 'অনুপস্থিতি ও অন্যান্য কর্তন রিপোর্ট',
+            sheetName: 'Deduction Report',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Effective Absent (days)' : 'কার্যকর অনুপস্থিতি (দিন)', format: 'hours'},
+              {label: isEn ? 'Attendance Deduction' : 'হাজিরা কর্তন', format: 'money'},
+              {label: isEn ? 'Other Deduction' : 'অন্যান্য কর্তন', format: 'money'},
+              {label: isEn ? 'Deduction Note' : 'কর্তন নোট', format: 'text'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+            ],
+            rows: filteredSalaryRows.map((r) => [
+              r.employee.employeeId,
+              r.employee.name,
+              r.employee.department,
+              r.effectiveAbsentDays,
+              r.attendanceDeduction,
+              r.otherDeduction,
+              r.deductionNote || '—',
+              r.totalDeduction,
+            ]),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredSalaryRows.length} staff` : `${filteredSalaryRows.length} জন`,
+              '',
+              totals.abs,
+              totals.attDed,
+              totals.othDed,
+              '',
+              totals.totDed,
+            ],
+            rowEmployeeIds: filteredSalaryRows.map((r) => r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'compliance': {
+          const flaggedCount = filteredCompliance.filter((c) => c.hasAnyFlag).length;
+          return {
+            title: isEn
+              ? 'Labor Law & Compliance Audit Report'
+              : 'বাংলাদেশ শ্রম আইন ও কমপ্লায়েন্স অডিট রিপোর্ট',
+            sheetName: 'Compliance Audit',
+            columns: [
+              {label: isEn ? 'ID & Punch Card' : 'আইডি ও পাঞ্চ কার্ড', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Age & Blood Group' : 'বয়স ও রক্ত', format: 'text'},
+              {label: isEn ? 'Nominee & Relation' : 'নমিনি ও সম্পর্ক', format: 'text'},
+              {label: isEn ? 'Emergency Contact' : 'জরুরি যোগাযোগ', format: 'text'},
+              {label: isEn ? 'Absent (days)' : 'অনুপস্থিত (দিন)', format: 'hours'},
+              {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'Audit Observation' : 'অডিট পর্যবেক্ষণ', format: 'text'},
+            ],
+            rows: filteredCompliance.map((c) => {
+              const e = c.employee;
+              const ageBlood = isEn
+                ? `${c.age !== null ? `${c.age} yrs` : 'No DOB'} · ${e.bloodGroup || '—'}`
+                : `${c.age !== null ? `${c.age} বছর` : 'বয়স নেই'} · ${e.bloodGroup || '—'}`;
+              const nominee = e.nomineeName
+                ? `${e.nomineeName} (${e.nomineeRelation || '—'})`
+                : isEn
+                  ? 'Incomplete'
+                  : 'অসম্পূর্ণ';
+              const emergency = e.emergencyContactMobile
+                ? `${e.emergencyContactName || ''} (${e.emergencyContactMobile})`
+                : isEn
+                  ? 'Incomplete'
+                  : 'অসম্পূর্ণ';
+              return [
+                `${e.employeeId}${e.punchCardId ? ` · ${e.punchCardId}` : ''}`,
+                e.name,
+                ageBlood,
+                nominee,
+                emergency,
+                c.salaryRow?.effectiveAbsentDays ?? 0,
+                c.totalOtHours,
+                c.statusSummary,
+              ];
+            }),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredCompliance.length} staff` : `${filteredCompliance.length} জন`,
+              '',
+              '',
+              '',
+              round2(
+                filteredCompliance.reduce(
+                  (s, c) => s + (c.salaryRow?.effectiveAbsentDays ?? 0),
+                  0
+                )
+              ),
+              round2(filteredCompliance.reduce((s, c) => s + c.totalOtHours, 0)),
+              isEn
+                ? `Flags / Missing: ${flaggedCount} staff`
+                : `সতর্কতা/বাকি: ${flaggedCount} জন`,
+            ],
+            rowEmployeeIds: filteredCompliance.map((c) => c.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'multi-month': {
+          const totals = multiMonthRows.reduce(
+            (acc, m) => ({
+              gross: round2(acc.gross + m.totalGross),
+              otHr: round2(acc.otHr + m.totalOtHours),
+              otAmt: round2(acc.otAmt + m.totalOtAmount),
+              bonus: round2(acc.bonus + m.totalBonus),
+              ded: round2(acc.ded + m.totalDeduction),
+              net: round2(acc.net + m.totalNetPayable),
+            }),
+            {gross: 0, otHr: 0, otAmt: 0, bonus: 0, ded: 0, net: 0}
+          );
+          return {
+            title: isEn
+              ? 'Multi-Month Salary & OT Comparison Report'
+              : 'বহু-মাসের বেতন ও OT তুলনামূলক রিপোর্ট',
+            sheetName: 'Multi-Month Comparison',
+            columns: [
+              {label: isEn ? 'Month & Year' : 'মাস ও বছর', format: 'text'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+              {label: isEn ? 'Active Staff' : 'সক্রিয় কর্মী', format: 'count'},
+              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'Total OT Amount' : 'মোট OT টাকা', format: 'money'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+              {label: isEn ? 'Total Net Salary' : 'মোট নিট বেতন', format: 'money'},
+              {label: isEn ? 'vs Prev. Month' : 'পূর্ব মাসের তুলনা', format: 'signed-money'},
+            ],
+            rows: multiMonthRows.map((m) => [
+              formatMonthLabel(m.year, m.month, settings.language),
+              m.isLocked
+                ? isEn
+                  ? 'Locked'
+                  : 'লক করা (Locked)'
+                : isEn
+                  ? 'Open'
+                  : 'খোলা (Open)',
+              m.activeWorkers,
+              m.totalGross,
+              m.totalOtHours,
+              m.totalOtAmount,
+              m.totalBonus,
+              m.totalDeduction,
+              m.totalNetPayable,
+              m.netChangeFromPrev ?? (isEn ? 'First Month' : 'প্রথম মাস'),
+            ]),
+            totalsRow:
+              multiMonthRows.length > 0
+                ? [
+                    isEn ? `Total ${multiMonthRows.length} months` : `মোট ${multiMonthRows.length} মাস`,
+                    '',
+                    '',
+                    totals.gross,
+                    totals.otHr,
+                    totals.otAmt,
+                    totals.bonus,
+                    totals.ded,
+                    totals.net,
+                    '',
+                  ]
+                : undefined,
+          };
+        }
+
+        case 'employee-history': {
+          const totals = historyRows.reduce(
+            (acc, h) => ({
+              pres: round2(acc.pres + h.effectivePresentDays),
+              abs: round2(acc.abs + h.effectiveAbsentDays),
+              ot: round2(acc.ot + h.totalOtAmount),
+              bonus: round2(acc.bonus + h.totalBonus),
+              ded: round2(acc.ded + h.totalDeduction),
+              net: round2(acc.net + h.netSalary),
+            }),
+            {pres: 0, abs: 0, ot: 0, bonus: 0, ded: 0, net: 0}
+          );
+          return {
+            title: isEn
+              ? `Employee Multi-Month Salary History (${historyEmpId})`
+              : `শ্রমিকের বহু-মাসের বেতন ইতিহাস (${historyEmpId})`,
+            sheetName: 'Employee History',
+            columns: [
+              {label: isEn ? 'Month & Year' : 'মাস ও বছর', format: 'text'},
+              {label: isEn ? 'Present (days)' : 'উপস্থিত (দিন)', format: 'hours'},
+              {label: isEn ? 'Absent (days)' : 'অনুপস্থিত (দিন)', format: 'hours'},
+              {label: isEn ? 'Gross Salary' : 'Gross বেতন', format: 'money'},
+              {label: isEn ? 'Total OT' : 'মোট OT', format: 'money'},
+              {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
+              {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
+              {label: isEn ? 'Net Salary' : 'নিট বেতন', format: 'money'},
+            ],
+            rows: historyRows.map((h) => [
+              formatMonthLabel(h.year, h.month, settings.language),
+              h.effectivePresentDays,
+              h.effectiveAbsentDays,
+              h.grossSalary,
+              h.totalOtAmount,
+              h.totalBonus,
+              h.totalDeduction,
+              h.netSalary,
+            ]),
+            totalsRow:
+              historyRows.length > 0
+                ? [
+                    isEn ? `Total ${historyRows.length} months` : `মোট ${historyRows.length} মাস`,
+                    totals.pres,
+                    totals.abs,
+                    '',
+                    totals.ot,
+                    totals.bonus,
+                    totals.ded,
+                    totals.net,
+                  ]
+                : undefined,
+          };
+        }
+
+        case 'employee-directory': {
+          return {
+            title: isEn
+              ? 'Complete Employee Directory (Punch Card, Blood Group, Nominee & Contacts)'
+              : 'পূর্ণাঙ্গ শ্রমিক ডিরেক্টরি (পাঞ্চ কার্ড, রক্ত, নমিনি ও ঠিকানাসহ)',
+            sheetName: 'Worker Directory',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Punch Card' : 'পাঞ্চ কার্ড', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
+              {label: isEn ? 'Category' : 'বিভাগ', format: 'text'},
+              {label: isEn ? 'Gender & Blood' : 'লিঙ্গ ও রক্ত', format: 'text'},
+              {label: isEn ? 'Date of Birth' : 'জন্ম তারিখ', format: 'text'},
+              {label: isEn ? 'Mobile' : 'মোবাইল', format: 'text'},
+              {label: isEn ? 'NID Number' : 'NID নম্বর', format: 'text'},
+              {label: isEn ? 'Nominee & Emergency' : 'নমিনি ও জরুরি', format: 'text'},
+              {label: isEn ? 'Dept & Designation' : 'ডিপার্টমেন্ট ও পদবি', format: 'text'},
+              {label: isEn ? 'Shift & Grade' : 'শিফট ও গ্রেড', format: 'text'},
+              {label: isEn ? 'Joined & Status' : 'যোগদান ও অবস্থা', format: 'text'},
+            ],
+            rows: filteredEmployees.map((e) => {
+              const catInfo = STAFF_CATEGORY_LABELS[normalizeStaffCategory(e.staffCategory)];
+              const sh = e.defaultShiftId ? shiftById.get(e.defaultShiftId) : null;
+              const gr = e.salaryGradeId ? gradeById.get(e.salaryGradeId) : null;
+              return [
+                e.employeeId,
+                e.punchCardId || '—',
+                e.name,
+                isEn ? catInfo.en : catInfo.bn,
+                `${e.gender || '—'} · ${e.bloodGroup || '—'}`,
+                e.dob || '—',
+                e.mobile || '—',
+                e.nidNumber || '—',
+                `${e.nomineeName || '—'} / ${e.emergencyContactMobile || '—'}`,
+                `${e.department} · ${e.designation}`,
+                `${sh ? `[${sh.code}] ${sh.name}` : '—'} · ${gr ? gr.gradeName : isEn ? 'Custom' : 'কাস্টম'}`,
+                `${e.joiningDate} · ${e.status}`,
+              ];
+            }),
+            totalsRow: [
+              isEn ? 'Total' : 'সর্বমোট',
+              isEn ? `${filteredEmployees.length} staff` : `${filteredEmployees.length} জন`,
+              '',
+              '',
+              '',
+              '',
+              '',
+              '',
+              '',
+              '',
+              '',
+              '',
+            ],
+            rowEmployeeIds: filteredEmployees.map((e) => e.employeeId),
+            idColIndex: 0,
+            nameColIndex: 2,
+          };
+        }
+      }
+    },
+    [
+      isEn,
+      categoryData,
+      topSheetTotals,
+      filteredSalaryRows,
+      filteredBankMfsRows,
+      deptData,
+      groupingMode,
+      groupedCostingData,
+      attendanceMode,
+      attendanceReportData,
+      attendanceSingleDate,
+      attendanceStartDate,
+      attendanceEndDate,
+      filteredSingleDayRows,
+      filteredCustomAttendanceRows,
+      singleDaySummary,
+      filteredCompliance,
+      multiMonthRows,
+      settings.language,
+      historyEmpId,
+      historyRows,
+      filteredEmployees,
+      shiftById,
+      gradeById,
+    ]
+  );
+
+  const activeDataset = useMemo(
+    () => buildDatasetForTab(activeTab),
+    [buildDatasetForTab, activeTab]
+  );
+
+  const activeExportBaseName = useMemo(() => {
+    if (activeTab === 'attendance') {
+      if (attendanceMode === 'single') {
+        return `attendance_single_${attendanceReportData?.startDate || attendanceSingleDate}`;
+      }
+      if (attendanceMode === 'custom') {
+        return `attendance_${attendanceStartDate}_to_${attendanceEndDate}`;
+      }
+    }
+    return `${activeTab}_${monthConfig.monthKey}`;
+  }, [
+    activeTab,
+    attendanceMode,
+    attendanceReportData,
+    attendanceSingleDate,
+    attendanceStartDate,
+    attendanceEndDate,
+    monthConfig.monthKey,
+  ]);
+
+  const handleExcel = () => {
+    const allRows = activeDataset.totalsRow
+      ? [...activeDataset.rows, activeDataset.totalsRow]
+      : activeDataset.rows;
+    exportToExcel(
+      `${activeExportBaseName}.xlsx`,
+      activeDataset.sheetName,
+      activeDataset.columns.map((c) => c.label),
+      allRows
+    );
+  };
+
+  const handleCsv = () => {
+    const allRows = activeDataset.totalsRow
+      ? [...activeDataset.rows, activeDataset.totalsRow]
+      : activeDataset.rows;
+    exportToCSV(
+      `${activeExportBaseName}.csv`,
+      activeDataset.columns.map((c) => c.label),
+      allRows
+    );
+  };
+
+  const handleMultiSheetExcel = () => {
+    const coreTabs: ReportTab[] = hasFinancialReportAccess
+      ? [
+          'top-sheet',
+          'monthly-salary',
+          'bank-mfs',
+          'category',
+          'department',
+          'ot',
+          'bonus',
+          'deduction',
+          'compliance',
+          'employee-directory',
+        ]
+      : ['compliance', 'employee-directory'];
+
+    const sheets: MultiSheetExcelInput[] = coreTabs.map((t) => {
+      const ds = buildDatasetForTab(t);
+      return {
+        sheetName: ds.sheetName,
+        headers: ds.columns.map((c) => c.label),
+        rows: ds.totalsRow ? [...ds.rows, ds.totalsRow] : ds.rows,
+      };
+    });
+
+    // Always include complete monthly attendance summary sheet in multi-sheet monthly workbook
+    const attTotals = filteredSalaryRows.reduce(
+      (acc, r) => ({
+        p: acc.p + r.presentDays,
+        a: acc.a + r.absentDays,
+        h: acc.h + r.halfDays,
+        w: acc.w + r.weeklyHolidayDays,
+        l: acc.l + r.paidLeaveDays,
+        g: acc.g + r.publicHolidayDays,
+        eff: round2(acc.eff + r.effectivePresentDays),
+        lateDays: acc.lateDays + (r.lateDays || 0),
+        lateMins: acc.lateMins + (r.totalLateMinutes || 0),
+        ot: round2(acc.ot + r.totalRegularOtHours + r.totalHolidayOtHours),
+      }),
+      {p: 0, a: 0, h: 0, w: 0, l: 0, g: 0, eff: 0, lateDays: 0, lateMins: 0, ot: 0}
+    );
+    const monthlyAttRows: (string | number)[][] = filteredSalaryRows.map((r) => [
+      r.employee.employeeId,
+      r.employee.name,
+      r.employee.department,
+      r.presentDays,
+      r.absentDays,
+      r.halfDays,
+      r.weeklyHolidayDays,
+      r.paidLeaveDays,
+      r.publicHolidayDays,
+      r.effectivePresentDays,
+      r.lateDays || 0,
+      r.totalLateMinutes || 0,
+      round2(r.totalRegularOtHours + r.totalHolidayOtHours),
+    ]);
+    monthlyAttRows.push([
+      isEn ? 'Total' : 'সর্বমোট',
+      isEn ? `${filteredSalaryRows.length} staff` : `${filteredSalaryRows.length} জন`,
+      '',
+      attTotals.p,
+      attTotals.a,
+      attTotals.h,
+      attTotals.w,
+      attTotals.l,
+      attTotals.g,
+      attTotals.eff,
+      attTotals.lateDays,
+      attTotals.lateMins,
+      attTotals.ot,
+    ]);
+    sheets.splice(5, 0, {
+      sheetName: 'Attendance Summary',
+      headers: [
+        isEn ? 'ID' : 'আইডি',
+        isEn ? 'Employee Name' : 'শ্রমিকের নাম',
+        isEn ? 'Department' : 'ডিপার্টমেন্ট',
+        isEn ? 'Present (P)' : 'উপস্থিত (P)',
+        isEn ? 'Absent (A)' : 'অনুপস্থিত (A)',
+        isEn ? 'Half Day (H)' : 'অর্ধদিবস (H)',
+        isEn ? 'Weekly (W)' : 'সাপ্তাহিক (W)',
+        isEn ? 'Paid Leave (L)' : 'সবেতন ছুটি (L)',
+        isEn ? 'Public Hol. (G)' : 'সরকারি ছুটি (G)',
+        isEn ? 'Effective Present' : 'কার্যকর উপস্থিতি',
+        isEn ? 'Late Days' : 'বিলম্বিত দিন',
+        isEn ? 'Total Late (min)' : 'মোট বিলম্ব (মি.)',
+        isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)',
+      ],
+      rows: monthlyAttRows,
+    });
+
+    if (hasFinancialReportAccess) {
+      // Also include all 3 Line / Shift / Grade breakdown sheets
+      (['section', 'shift', 'grade'] as GroupingMode[]).forEach((mode) => {
+        const grouped = buildGroupedCosting(mode);
+        const label =
+          mode === 'section' ? 'Line Costing' : mode === 'shift' ? 'Shift Costing' : 'Grade Costing';
+        const firstCol = isEn
+          ? mode === 'section'
+            ? 'Line / Section'
+            : mode === 'shift'
+              ? 'Duty Shift'
+              : 'Salary Grade'
+          : mode === 'section'
+            ? 'লাইন / সেকশন'
+            : mode === 'shift'
+              ? 'ডিউটি শিফট'
+              : 'বেতন গ্রেড';
+        const rows: (string | number)[][] = grouped.map((g) => [
+          g.groupLabel,
+          g.workers,
+          g.basic,
+          g.gross,
+          g.otHours,
+          g.otAmount,
+          g.nightShifts,
+          g.totalBonus,
+          g.totalDed,
+          g.net,
+        ]);
+        rows.push([
+          isEn ? 'Total' : 'সর্বমোট (Total)',
+          grouped.reduce((s, g) => s + g.workers, 0),
+          round2(grouped.reduce((s, g) => s + g.basic, 0)),
+          round2(grouped.reduce((s, g) => s + g.gross, 0)),
+          round2(grouped.reduce((s, g) => s + g.otHours, 0)),
+          round2(grouped.reduce((s, g) => s + g.otAmount, 0)),
+          round2(grouped.reduce((s, g) => s + g.nightShifts, 0)),
+          round2(grouped.reduce((s, g) => s + g.totalBonus, 0)),
+          round2(grouped.reduce((s, g) => s + g.totalDed, 0)),
+          round2(grouped.reduce((s, g) => s + g.net, 0)),
+        ]);
+        sheets.push({
+          sheetName: label,
+          headers: [
+            firstCol,
+            isEn ? 'Headcount' : 'জনবল',
+            isEn ? 'Total Basic' : 'মোট Basic',
+            isEn ? 'Total Gross' : 'মোট Gross',
+            isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)',
+            isEn ? 'OT Amount' : 'OT টাকা',
+            isEn ? 'Night Shifts' : 'নাইট শিফট',
+            isEn ? 'Total Bonus' : 'মোট বোনাস',
+            isEn ? 'Total Deduction' : 'মোট কর্তন',
+            isEn ? 'Net Payable' : 'নিট প্রদেয়',
+          ],
+          rows,
+        });
+      });
+
+      if (multiMonthRows.length > 0) {
+        const mmDs = buildDatasetForTab('multi-month');
+        sheets.push({
+          sheetName: mmDs.sheetName,
+          headers: mmDs.columns.map((c) => c.label),
+          rows: mmDs.totalsRow ? [...mmDs.rows, mmDs.totalsRow] : mmDs.rows,
+        });
+      }
+    }
+
+    exportMultiSheetExcel(`All_Payroll_Reports_${monthConfig.monthKey}.xlsx`, sheets);
+  };
+
+  const formatCell = (value: string | number, format: ColFormat): string | number => {
+    if (typeof value !== 'number') return value;
+    if (format === 'money') return formatBDT(value, settings.currency);
+    if (format === 'signed-money') {
+      const sign = value > 0 ? '+' : value < 0 ? '-' : '';
+      return `${sign}${formatBDT(Math.abs(value), settings.currency)}`;
+    }
+    if (format === 'hours') return formatHours(value);
+    return value;
+  };
+
+  const allReportOptions: {id: ReportTab; label: string}[] = [
+    {id: 'top-sheet', label: isEn ? 'Executive Top Sheet' : 'নির্বাহী টপ-শিট'},
+    {id: 'monthly-salary', label: isEn ? 'Monthly Salary' : 'মাসিক বেতন'},
+    {id: 'bank-mfs', label: isEn ? 'Bank & bKash/Nagad Sheet' : 'ব্যাংক ও বিকাশ/নগদ শিট'},
+    {id: 'category', label: isEn ? 'By Category' : 'বিভাগ অনুযায়ী'},
+    {id: 'department', label: isEn ? 'By Department' : 'ডিপার্টমেন্ট অনুযায়ী'},
+    {id: 'line-shift-grade', label: isEn ? 'Line, Shift & Grade' : 'লাইন, শিফট ও গ্রেড'},
+    {id: 'attendance', label: isEn ? 'Attendance Report' : 'হাজিরা রিপোর্ট'},
+    {id: 'ot', label: isEn ? 'Overtime (OT)' : 'ওভারটাইম (OT)'},
+    {id: 'bonus', label: isEn ? 'Bonus Report' : 'বোনাস রিপোর্ট'},
+    {id: 'deduction', label: isEn ? 'Deduction Report' : 'কর্তন রিপোর্ট'},
+    {id: 'compliance', label: isEn ? 'Compliance Audit' : 'কমপ্লায়েন্স অডিট'},
+    {id: 'multi-month', label: isEn ? 'Multi-Month Comparison' : 'বহু-মাসের তুলনা'},
+    {id: 'employee-history', label: isEn ? 'Salary History' : 'কর্মীর বেতন ইতিহাস'},
+    {id: 'employee-directory', label: isEn ? 'Employee Directory' : 'কর্মী ডিরেক্টরি'},
+  ];
+
+  const flatReportOptions = hasFinancialReportAccess
+    ? allReportOptions
+    : allReportOptions.filter((opt) =>
+        ['attendance', 'compliance', 'employee-directory'].includes(opt.id)
+      );
+
+  useEffect(() => {
+    if (!flatReportOptions.some((opt) => opt.id === activeTab)) {
+      setActiveTab('attendance');
+    }
+  }, [hasFinancialReportAccess, activeTab]);
+
+  const showUnifiedFilters =
+    activeTab !== 'multi-month' && activeTab !== 'employee-history';
+
+  const activeFilterCount =
+    (categoryFilter !== 'ALL' ? 1 : 0) + (deptFilter !== 'ALL' ? 1 : 0);
+
+  const hasActiveFilter = search.trim() !== '' || activeFilterCount > 0;
+
+  const complianceFlagCount = useMemo(
+    () => complianceInspections.filter((c) => c.hasAnyFlag).length,
+    [complianceInspections]
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Compact Two-Row Reports Toolbar (Hidden on Print) */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 no-print">
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 truncate">
+            {isEn ? 'Reports & Export' : 'রিপোর্ট ও এক্সপোর্ট'} —{' '}
+            {formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}
+          </h2>
+          <p className="hidden sm:block text-xs text-slate-500">
+            {isEn
+              ? 'Select any report below to view, export, or print A4 sheets with signatures.'
+              : 'যেকোনো রিপোর্ট নির্বাচন করে দেখুন, এক্সপোর্ট করুন অথবা স্বাক্ষরসহ A4 প্রিন্ট করুন।'}
+          </p>
+        </div>
+
+        {/* Row 1: Single Flat Report Selector + Export Dropdown + Print */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex-1 sm:max-w-sm">
+            <label htmlFor="report-selector" className="sr-only">
+              {isEn ? 'Select Report' : 'রিপোর্ট নির্বাচন করুন'}
+            </label>
+            <select
+              id="report-selector"
+              value={activeTab}
+              onChange={(e) => setActiveTab(e.target.value as ReportTab)}
+              className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none cursor-pointer"
+            >
+              {flatReportOptions.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="relative" ref={exportMenuRef}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                onClick={() => setExportMenuOpen((prev) => !prev)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                <span>{isEn ? 'Export' : 'এক্সপোর্ট'}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                    exportMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {exportMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-64 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg z-30"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={activeDataset.rows.length === 0}
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleExcel();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 text-teal-700 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900">
+                        {isEn ? 'Excel (.xlsx)' : 'Excel (.xlsx) ডাউনলোড'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {isEn ? 'Current active report' : 'বর্তমান নির্বাচিত রিপোর্ট'}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={activeDataset.rows.length === 0}
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleCsv();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <Download className="h-4 w-4 text-slate-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900">
+                        {isEn ? 'CSV Spreadsheet' : 'CSV ফাইল ডাউনলোড'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {isEn ? 'Plain comma-separated table' : 'কমা-সেপারেটেড ডাটা শিট'}
+                      </div>
+                    </div>
+                  </button>
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleMultiSheetExcel();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Layers className="h-4 w-4 text-slate-900 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900">
+                        {isEn ? 'All Reports (Multi-Sheet)' : 'সব রিপোর্ট (Multi-Sheet Excel)'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {isEn ? 'Combined workbook for the month' : 'একটি Excel ফাইলে সব শিট'}
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={triggerPrintPdf}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Printer className="h-4 w-4 text-slate-600" />
+              <span>{isEn ? 'PDF / Print' : 'প্রিন্ট / PDF'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Inline Search + Collapsible Filter Drawer */}
+        {showUnifiedFilters && (
+          <div className="space-y-2.5 border-t border-slate-100 pt-3">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Search ID, name, punch card, line or account...'
+                      : 'শ্রমিক আইডি, নাম, পাঞ্চ কার্ড, লাইন বা অ্যাকাউন্ট খুঁজুন...'
+                  }
+                  className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    aria-label={isEn ? 'Clear search' : 'সার্চ মুছুন'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((prev) => !prev)}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  filtersOpen || activeFilterCount > 0
+                    ? 'border-teal-700 bg-teal-50 text-teal-800'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Filters' : 'ফিল্টার'}</span>
+                {activeFilterCount > 0 && (
+                  <span className="font-mono-num text-[11px] font-bold">
+                    ({activeFilterCount})
+                  </span>
+                )}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                    filtersOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+
+            {filtersOpen && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 pt-0.5">
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | StaffCategory)}
+                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                >
+                  <option value="ALL">
+                    {isEn
+                      ? 'All Categories (Worker/Staff/Officer)'
+                      : 'সকল বিভাগ (শ্রমিক/কর্মচারী/কর্মকর্তা)'}
+                  </option>
+                  <option value="worker">
+                    {isEn ? STAFF_CATEGORY_LABELS.worker.enFull : 'শ্রমিক বিভাগ (তফসিল ‘ক’)'}
+                  </option>
+                  <option value="staff">
+                    {isEn ? STAFF_CATEGORY_LABELS.staff.enFull : 'কর্মচারী বিভাগ (তফসিল ‘খ’)'}
+                  </option>
+                  <option value="officer">
+                    {isEn ? STAFF_CATEGORY_LABELS.officer.enFull : 'কর্মকর্তা বিভাগ (Officer)'}
+                  </option>
+                </select>
+
+                <select
+                  value={deptFilter}
+                  onChange={(e) => setDeptFilter(e.target.value)}
+                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                >
+                  <option value="ALL">{isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}</option>
+                  {departments.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+
+                {hasActiveFilter && (
+                  <div className="flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearch('');
+                        setCategoryFilter('ALL');
+                        setDeptFilter('ALL');
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      {isEn ? 'Reset Filters' : 'ফিল্টার রিসেট করুন'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Contextual Controls per Specialized Report */}
+        {activeTab === 'bank-mfs' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Payment Method:' : 'পেমেন্ট মাধ্যম:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All Methods' : 'সব মাধ্যম'},
+                  {key: 'Bank', label: isEn ? 'Bank Transfer' : 'ব্যাংক ট্রান্সফার'},
+                  {key: 'MFS', label: isEn ? 'All Mobile Banking' : 'সকল মোবাইল ব্যাংকিং'},
+                  {key: 'bKash', label: 'bKash'},
+                  {key: 'Nagad', label: 'Nagad'},
+                  {key: 'Rocket', label: 'Rocket'},
+                  {key: 'Cash', label: isEn ? 'Cash in Hand' : 'নগদ ক্যাশ'},
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setPaymentFilter(item.key)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    paymentFilter === item.key
+                      ? 'border-teal-700 bg-teal-700 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div className="text-xs text-slate-500">
+              {isEn ? 'Total listed: ' : 'মোট তালিকাভুক্ত: '}
+              <strong className="font-mono-num text-slate-800">
+                {isEn ? `${filteredBankMfsRows.length} staff` : `${filteredBankMfsRows.length} জন`}
+              </strong>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'line-shift-grade' && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <span className="text-xs font-semibold text-slate-600 mr-1">
+              {isEn ? 'Group By:' : 'বিশ্লেষণের ধরন:'}
+            </span>
+            {(
+              [
+                {key: 'section', label: isEn ? 'By Line / Section' : 'লাইন / সেকশন অনুযায়ী'},
+                {key: 'shift', label: isEn ? 'By Duty Shift' : 'ডিউটি শিফট অনুযায়ী'},
+                {key: 'grade', label: isEn ? 'By Salary Grade' : 'বেতন গ্রেড অনুযায়ী'},
+              ] as const
+            ).map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                onClick={() => setGroupingMode(g.key)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  groupingMode === g.key
+                    ? 'border-teal-700 bg-teal-700 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'compliance' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Audit Filter:' : 'অডিট ফিল্টার:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All Staff' : 'সব কর্মী'},
+                  {key: 'ISSUES', label: isEn ? 'Incomplete Docs / Age <18' : 'নথি অসম্পূর্ণ / বয়স <১৮'},
+                  {key: 'ABSENT_OT', label: isEn ? 'High Absence / OT Alerts' : 'অতিরিক্ত অনুপস্থিতি / OT সতর্কতা'},
+                  {key: 'NOMINEE', label: isEn ? 'Nominee & Emergency Directory' : 'নমিনি ও জরুরি ডিরেক্টরি'},
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  onClick={() => setComplianceFilter(c.key)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    complianceFilter === c.key
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="text-xs text-slate-600">
+              {isEn ? 'Compliance alerts / pending: ' : 'কমপ্লায়েন্স সতর্কতা/বাকি: '}
+              <span className="font-mono-num font-bold text-amber-700">
+                {isEn ? `${complianceFlagCount} staff` : `${complianceFlagCount} জন`}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'attendance' && (
+          <div className="space-y-3 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-600 mr-1">
+                  {isEn ? 'Report Mode:' : 'হাজিরার ধরন:'}
+                </span>
+                {(
+                  [
+                    {key: 'month', label: isEn ? 'Monthly (Current Month)' : 'মাসিক (চলতি মাস)'},
+                    {key: 'custom', label: isEn ? 'Custom Date Range' : 'কাস্টম ডেট রেঞ্জ'},
+                    {key: 'single', label: isEn ? 'Single Day (Daily)' : 'একক দিন (দৈনিক)'},
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setAttendanceMode(m.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      attendanceMode === m.key
+                        ? 'border-teal-700 bg-teal-700 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {m.key === 'custom' ? (
+                      <CalendarRange className="h-3.5 w-3.5" />
+                    ) : (
+                      <Calendar className="h-3.5 w-3.5" />
+                    )}
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              {attendanceMode !== 'month' && (
+                <button
+                  type="button"
+                  onClick={loadAttendanceReport}
+                  disabled={attendanceLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${attendanceLoading ? 'animate-spin' : ''}`}
+                  />
+                  {isEn ? 'Refresh Report' : 'রিপোর্ট রিফ্রেশ'}
+                </button>
+              )}
+            </div>
+
+            {attendanceMode === 'single' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    {isEn ? 'Select Date:' : 'তারিখ নির্বাচন:'}
+                  </label>
+                  <input
+                    type="date"
+                    value={attendanceSingleDate}
+                    onChange={(e) => setAttendanceSingleDate(e.target.value)}
+                    className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                  />
+                  {attendanceReportData?.mode === 'single' &&
+                    getLocalizedWeekday(
+                      attendanceReportData.startDate || attendanceSingleDate,
+                      attendanceReportData.weekdayBn,
+                      isEn
+                    ) && (
+                      <span className="text-xs font-semibold text-teal-800">
+                        ·{' '}
+                        {getLocalizedWeekday(
+                          attendanceReportData.startDate || attendanceSingleDate,
+                          attendanceReportData.weekdayBn,
+                          isEn
+                        )}
+                      </span>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceSingleDate(toYmdLocal(new Date()))}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {isEn ? 'Today' : 'আজকের দিন'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttendanceSingleDate(
+                        buildMonthDateBounds(monthConfig.year, monthConfig.month).firstDay
+                      )
+                    }
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {isEn ? '1st of Month' : 'মাসের ১ম দিন'}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-semibold text-slate-600 mr-0.5">
+                    {isEn ? 'Status Filter:' : 'স্ট্যাটাস ফিল্টার:'}
+                  </span>
+                  {(
+                    [
+                      {key: 'ALL', label: isEn ? 'All' : 'সব'},
+                      {key: 'P', label: isEn ? 'Present (P)' : 'উপস্থিত (P)'},
+                      {key: 'A', label: isEn ? 'Absent (A)' : 'অনুপস্থিত (A)'},
+                      {key: 'H', label: isEn ? 'Half Day (H)' : 'অর্ধদিবস (H)'},
+                      {key: 'LEAVE', label: isEn ? 'Leave (W/L/G)' : 'ছুটি (W/L/G)'},
+                      {key: 'LATE', label: isEn ? 'Late' : 'বিলম্বিত (Late)'},
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.key}
+                      type="button"
+                      onClick={() => setAttendanceSingleStatusFilter(st.key)}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        attendanceSingleStatusFilter === st.key
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {attendanceMode === 'custom' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    {isEn ? 'Start:' : 'শুরু:'}
+                  </label>
+                  <input
+                    type="date"
+                    value={attendanceStartDate}
+                    onChange={(e) => setAttendanceStartDate(e.target.value)}
+                    className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                  />
+                  <label className="text-xs font-semibold text-slate-700 ml-1">
+                    {isEn ? 'End:' : 'শেষ:'}
+                  </label>
+                  <input
+                    type="date"
+                    value={attendanceEndDate}
+                    onChange={(e) => setAttendanceEndDate(e.target.value)}
+                    className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                  />
+                  {diffDaysInclusive(attendanceStartDate, attendanceEndDate) !== null &&
+                    diffDaysInclusive(attendanceStartDate, attendanceEndDate)! >= 1 && (
+                      <span className="font-mono-num text-xs font-semibold text-teal-800">
+                        · {diffDaysInclusive(attendanceStartDate, attendanceEndDate)}{' '}
+                        {isEn ? 'days' : 'দিন'}
+                      </span>
+                    )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-semibold text-slate-600 mr-0.5">
+                    {isEn ? 'Quick Range:' : 'দ্রুত সময়কাল:'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const end = new Date();
+                      const start = new Date();
+                      start.setDate(end.getDate() - 6);
+                      setAttendanceStartDate(toYmdLocal(start));
+                      setAttendanceEndDate(toYmdLocal(end));
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {isEn ? 'Last 7 Days' : 'গত ৭ দিন'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const end = new Date();
+                      const start = new Date();
+                      start.setDate(end.getDate() - 14);
+                      setAttendanceStartDate(toYmdLocal(start));
+                      setAttendanceEndDate(toYmdLocal(end));
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {isEn ? 'Last 15 Days' : 'গত ১৫ দিন'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prevMonth = monthConfig.month === 1 ? 12 : monthConfig.month - 1;
+                      const prevYear =
+                        monthConfig.month === 1 ? monthConfig.year - 1 : monthConfig.year;
+                      setAttendanceStartDate(
+                        `${prevYear}-${String(prevMonth).padStart(2, '0')}-26`
+                      );
+                      setAttendanceEndDate(
+                        `${monthConfig.year}-${String(monthConfig.month).padStart(2, '0')}-25`
+                      );
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {isEn ? 'Salary Cycle 26–25' : 'বেতন সাইকেল ২৬–২৫'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bounds = buildMonthDateBounds(monthConfig.year, monthConfig.month);
+                      setAttendanceStartDate(bounds.firstDay);
+                      setAttendanceEndDate(bounds.lastDay);
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {isEn ? 'Selected Month' : 'নির্বাচিত মাস'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'employee-history' && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+            <label className="text-xs font-semibold text-slate-700">
+              {isEn ? 'Select Employee:' : 'শ্রমিক নির্বাচন করুন:'}
+            </label>
+            <SearchableWorkerSelect
+              employees={employees}
+              value={historyEmpId}
+              onChange={setHistoryEmpId}
+              language={settings.language}
+              className="w-full sm:w-72"
+              ariaLabel={
+                isEn
+                  ? 'Select employee for salary history'
+                  : 'কর্মীর বেতন ইতিহাসের জন্য শ্রমিক নির্বাচন করুন'
+              }
+            />
+            {historyEmpId && onOpenEmployeeProfile && (
+              <button
+                type="button"
+                onClick={() => onOpenEmployeeProfile(historyEmpId)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 whitespace-nowrap"
+              >
+                {isEn ? 'View Profile' : 'প্রোফাইল দেখুন'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'multi-month' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <span className="text-xs text-slate-500">
+              {isEn
+                ? 'Comparison of salary, overtime, bonus, and deductions across all saved months.'
+                : 'ডাটাবেসে সংরক্ষিত সকল মাসের বেতন, ওভারটাইম, বোনাস ও কর্তনের তুলনামূলক হিসাব।'}
+            </span>
+            <button
+              type="button"
+              onClick={loadMultiMonthSummary}
+              disabled={multiMonthLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${multiMonthLoading ? 'animate-spin' : ''}`} />
+              {isEn ? 'Refresh Comparison' : 'তুলনা রিফ্রেশ'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Single-Day Attendance KPI Summary Strip */}
+      {activeTab === 'attendance' &&
+        attendanceMode === 'single' &&
+        !attendanceLoading &&
+        !attendanceError && (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 no-print">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="text-xs text-slate-500">{isEn ? 'Present (P)' : 'উপস্থিত (P)'}</div>
+              <div className="font-mono-num mt-1 text-lg font-bold text-emerald-700">
+                {singleDaySummary.present}{' '}
+                <span className="text-xs font-normal text-slate-500">{isEn ? 'staff' : 'জন'}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="text-xs text-slate-500">{isEn ? 'Absent (A)' : 'অনুপস্থিত (A)'}</div>
+              <div className="font-mono-num mt-1 text-lg font-bold text-rose-700">
+                {singleDaySummary.absent}{' '}
+                <span className="text-xs font-normal text-slate-500">{isEn ? 'staff' : 'জন'}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="text-xs text-slate-500">{isEn ? 'Half Day (H)' : 'অর্ধদিবস (H)'}</div>
+              <div className="font-mono-num mt-1 text-lg font-bold text-amber-700">
+                {singleDaySummary.half}{' '}
+                <span className="text-xs font-normal text-slate-500">{isEn ? 'staff' : 'জন'}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="text-xs text-slate-500">{isEn ? 'Leave / Off (W/L/G)' : 'ছুটি (W / L / G)'}</div>
+              <div className="font-mono-num mt-1 text-lg font-bold text-sky-700">
+                {singleDaySummary.leaveOrHoliday}{' '}
+                <span className="text-xs font-normal text-slate-500">{isEn ? 'staff' : 'জন'}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+              <div className="text-xs text-amber-800">{isEn ? 'Late Arrivals' : 'বিলম্বিত (Late)'}</div>
+              <div className="font-mono-num mt-1 text-lg font-bold text-amber-800">
+                {singleDaySummary.late}{' '}
+                <span className="text-xs font-normal text-amber-700">
+                  {isEn ? `staff (${singleDaySummary.totalLateMinutes}m)` : `জন (${singleDaySummary.totalLateMinutes} মি.)`}
+                </span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="text-xs text-slate-500">
+                {isEn
+                  ? `Total OT Hours (Night: ${singleDaySummary.night})`
+                  : `মোট OT ঘণ্টা (নাইট: ${singleDaySummary.night})`}
+              </div>
+              <div className="font-mono-num mt-1 text-lg font-bold text-slate-900">
+                {formatHours(singleDaySummary.totalOtHours)}{' '}
+                <span className="text-xs font-normal text-slate-500">{isEn ? 'hrs' : 'ঘণ্টা'}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Bank/MFS Payment Channel Summary Strip (Screen only) */}
+      {activeTab === 'bank-mfs' && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 no-print">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>{isEn ? 'Bank Transfer' : 'ব্যাংক ট্রান্সফার (Bank)'}</span>
+              <Building2 className="h-4 w-4 text-slate-400" />
+            </div>
+            <div className="font-mono-num mt-1.5 text-lg font-bold text-slate-900">
+              {formatBDT(paymentChannelSummary.buckets.Bank.amount, settings.currency)}
+            </div>
+            <div className="font-mono-num mt-0.5 text-xs text-slate-500">
+              {paymentChannelSummary.buckets.Bank.count} {isEn ? 'employees' : 'জন কর্মী'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>
+                {isEn
+                  ? 'Mobile Banking (bKash / Nagad / Rocket)'
+                  : 'মোবাইল ব্যাংকিং (bKash / Nagad / Rocket)'}
+              </span>
+              <Wallet className="h-4 w-4 text-teal-700" />
+            </div>
+            <div className="font-mono-num mt-1.5 text-lg font-bold text-teal-800">
+              {formatBDT(paymentChannelSummary.buckets.MFS.amount, settings.currency)}
+            </div>
+            <div className="font-mono-num mt-0.5 text-xs text-slate-500">
+              {paymentChannelSummary.buckets.MFS.count} {isEn ? 'employees' : 'জন কর্মী'} · bKash:{' '}
+              {paymentChannelSummary.byChannel.bKash.count} · Nagad:{' '}
+              {paymentChannelSummary.byChannel.Nagad.count} · Rocket:{' '}
+              {paymentChannelSummary.byChannel.Rocket.count}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>{isEn ? 'Cash in Hand (Cash Pay)' : 'নগদ ক্যাশ (Cash Pay)'}</span>
+              <Wallet className="h-4 w-4 text-slate-400" />
+            </div>
+            <div className="font-mono-num mt-1.5 text-lg font-bold text-slate-900">
+              {formatBDT(paymentChannelSummary.buckets.Cash.amount, settings.currency)}
+            </div>
+            <div className="font-mono-num mt-0.5 text-xs text-slate-500">
+              {paymentChannelSummary.buckets.Cash.count} {isEn ? 'employees' : 'জন কর্মী'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Report Body */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 print-container">
+        {/* Official Factory Report Header (Visible nicely on Print, clean compact header on Top Sheet) */}
+        <div
+          className={`${
+            activeTab === 'top-sheet' ? 'flex' : 'hidden print:flex'
+          } flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-start sm:justify-between`}
+        >
+          <div className="flex items-start gap-3">
+            {settings.factoryLogo ? (
+              <img
+                src={settings.factoryLogo}
+                alt={settings.factoryName}
+                className="h-11 w-11 rounded-lg object-contain border border-slate-200 shrink-0"
+              />
+            ) : (
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 font-bold text-teal-800 text-sm shrink-0">
+                GP
+              </div>
+            )}
+            <div>
+              <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                {settings.factoryName}
+              </h3>
+              <p className="text-xs text-slate-500">{settings.factoryAddress}</p>
+            </div>
+          </div>
+
+          <div className="sm:text-right shrink-0">
+            <div className="text-xs font-bold uppercase tracking-wider text-teal-800">
+              {activeDataset.title}
+            </div>
+            <div className="font-mono-num mt-0.5 text-xs font-semibold text-slate-800">
+              {activeTab === 'attendance' && attendanceMode === 'single'
+                ? `${isEn ? 'Date' : 'তারিখ'}: ${attendanceReportData?.startDate || attendanceSingleDate}${
+                    getLocalizedWeekday(
+                      attendanceReportData?.startDate || attendanceSingleDate,
+                      attendanceReportData?.weekdayBn,
+                      isEn
+                    )
+                      ? ` (${getLocalizedWeekday(
+                          attendanceReportData?.startDate || attendanceSingleDate,
+                          attendanceReportData?.weekdayBn,
+                          isEn
+                        )})`
+                      : ''
+                  }`
+                : activeTab === 'attendance' && attendanceMode === 'custom'
+                  ? `${isEn ? 'Period' : 'সময়কাল'}: ${attendanceStartDate} ${isEn ? 'to' : 'থেকে'} ${attendanceEndDate}${
+                      attendanceReportData?.mode === 'custom'
+                        ? ` (${attendanceReportData.totalDays} ${isEn ? 'days' : 'দিন'})`
+                        : ''
+                    }`
+                  : `${isEn ? 'Month' : 'মাস'}: ${formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}`}
+            </div>
+            {hasActiveFilter && showUnifiedFilters && (
+              <div className="text-[11px] text-slate-500">
+                {isEn ? 'Filters applied' : 'ফিল্টার প্রযোজ্য'}
+                {categoryFilter !== 'ALL'
+                  ? ` · ${isEn ? STAFF_CATEGORY_LABELS[categoryFilter].en : STAFF_CATEGORY_LABELS[categoryFilter].bn}`
+                  : ''}
+                {deptFilter !== 'ALL' ? ` · ${deptFilter}` : ''}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Special Executive Top Sheet Layout */}
+        {activeTab === 'top-sheet' ? (
+          <div className="space-y-5">
+            {/* Key Financial Totals */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <div className="text-[11px] text-slate-500">{isEn ? 'Total Headcount' : 'মোট জনবল'}</div>
+                <div className="font-mono-num text-lg font-bold text-slate-900 mt-0.5">
+                  {topSheetTotals.workers}{' '}
+                  <span className="text-xs font-normal">{isEn ? 'staff' : 'জন'}</span>
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <div className="text-[11px] text-slate-500">{isEn ? 'Total Gross Salary' : 'মোট Gross বেতন'}</div>
+                <div className="font-mono-num text-base font-bold text-slate-900 mt-0.5">
+                  {formatBDT(topSheetTotals.gross, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <div className="text-[11px] text-slate-500">{isEn ? 'Total Overtime' : 'মোট ওভারটাইম'}</div>
+                <div className="font-mono-num text-base font-bold text-slate-900 mt-0.5">
+                  {formatBDT(topSheetTotals.otAmt, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <div className="text-[11px] text-slate-500">
+                  {isEn ? 'Total Bonus & Allowances' : 'মোট বোনাস ও ভাতা'}
+                </div>
+                <div className="font-mono-num text-base font-bold text-slate-900 mt-0.5">
+                  {formatBDT(topSheetTotals.bonus, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <div className="text-[11px] text-slate-500">{isEn ? 'Total Deduction' : 'মোট কর্তন'}</div>
+                <div className="font-mono-num text-base font-bold text-rose-700 mt-0.5">
+                  -{formatBDT(topSheetTotals.deduction, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-teal-200 bg-teal-50 p-3">
+                <div className="text-[11px] font-semibold text-teal-800">
+                  {isEn ? 'Total Net Payable' : 'মোট নিট প্রদেয়'}
+                </div>
+                <div className="font-mono-num text-base font-bold text-teal-900 mt-0.5">
+                  {formatBDT(topSheetTotals.net, settings.currency)}
+                </div>
+              </div>
+            </div>
+
+            {/* Category Breakdown Table */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-slate-800">
+                {isEn
+                  ? '1. Category Breakdown'
+                  : '১. শ্রম আইন বিভাগভিত্তিক সারসংক্ষেপ (Category Breakdown)'}
+              </h4>
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                    <tr>
+                      {activeDataset.columns.map((col) => (
+                        <th
+                          key={col.label}
+                          className={`px-3 py-2.5 whitespace-nowrap ${
+                            col.format !== 'text' ? 'text-right' : ''
+                          }`}
+                        >
+                          {col.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {activeDataset.rows.map((row, rIdx) => (
+                      <tr key={rIdx} className="hover:bg-slate-50/70">
+                        {row.map((cell, cIdx) => {
+                          const fmt = activeDataset.columns[cIdx].format;
+                          return (
+                            <td
+                              key={cIdx}
+                              className={`px-3 py-2 whitespace-nowrap ${
+                                fmt !== 'text' ? 'font-mono-num text-right' : 'font-medium text-slate-900'
+                              }`}
+                            >
+                              {formatCell(cell, fmt)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                  {activeDataset.totalsRow && (
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+                        {activeDataset.totalsRow.map((cell, cIdx) => {
+                          const fmt = activeDataset.columns[cIdx].format;
+                          return (
+                            <td
+                              key={cIdx}
+                              className={`px-3 py-2.5 whitespace-nowrap ${
+                                fmt !== 'text' ? 'font-mono-num text-right' : ''
+                              }`}
+                            >
+                              {formatCell(cell, fmt)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
+
+            {/* Two-column summary: Department Breakdown + Disbursement Channels */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              <div className="lg:col-span-2 space-y-2">
+                <h4 className="text-xs font-bold text-slate-800">
+                  {isEn ? '2. Department-wise Cost Summary' : '২. ডিপার্টমেন্টভিত্তিক ব্যয় সারসংক্ষেপ'}
+                </h4>
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                      <tr>
+                        <th className="px-3 py-2">{isEn ? 'Department' : 'ডিপার্টমেন্ট'}</th>
+                        <th className="px-3 py-2 text-right">{isEn ? 'Staff' : 'কর্মী'}</th>
+                        <th className="px-3 py-2 text-right">Gross</th>
+                        <th className="px-3 py-2 text-right">{isEn ? 'OT + Bonus' : 'OT + বোনাস'}</th>
+                        <th className="px-3 py-2 text-right">{isEn ? 'Net Payable' : 'নিট প্রদেয়'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {deptData.map((d) => (
+                        <tr key={d.department}>
+                          <td className="px-3 py-2 font-medium text-slate-900">{d.department}</td>
+                          <td className="font-mono-num px-3 py-2 text-right">{d.workers}</td>
+                          <td className="font-mono-num px-3 py-2 text-right">
+                            {formatBDT(d.gross, settings.currency)}
+                          </td>
+                          <td className="font-mono-num px-3 py-2 text-right">
+                            {formatBDT(
+                              round2(d.regOtAmt + d.holOtAmt + d.totalBonus),
+                              settings.currency
+                            )}
+                          </td>
+                          <td className="font-mono-num px-3 py-2 text-right font-semibold text-teal-800">
+                            {formatBDT(d.net, settings.currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-slate-800">
+                  {isEn ? '3. Payment Method Summary' : '৩. পেমেন্ট মাধ্যম সারসংক্ষেপ'}
+                </h4>
+                <div className="rounded-lg border border-slate-200 divide-y divide-slate-100 text-xs">
+                  <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <div>
+                      <div className="font-semibold text-slate-800">
+                        {isEn ? 'Bank Transfer' : 'ব্যাংক ট্রান্সফার'}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-slate-500">
+                        {paymentChannelSummary.buckets.Bank.count} {isEn ? 'staff' : 'জন'}
+                      </div>
+                    </div>
+                    <div className="font-mono-num font-bold text-slate-900">
+                      {formatBDT(paymentChannelSummary.buckets.Bank.amount, settings.currency)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <div>
+                      <div className="font-semibold text-slate-800">
+                        {isEn ? 'Mobile Banking (MFS)' : 'মোবাইল ব্যাংকিং (MFS)'}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-slate-500">
+                        {paymentChannelSummary.buckets.MFS.count} {isEn ? 'staff' : 'জন'}
+                      </div>
+                    </div>
+                    <div className="font-mono-num font-bold text-teal-800">
+                      {formatBDT(paymentChannelSummary.buckets.MFS.amount, settings.currency)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <div>
+                      <div className="font-semibold text-slate-800">
+                        {isEn ? 'Cash in Hand' : 'নগদ ক্যাশ'}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-slate-500">
+                        {paymentChannelSummary.buckets.Cash.count} {isEn ? 'staff' : 'জন'}
+                      </div>
+                    </div>
+                    <div className="font-mono-num font-bold text-slate-900">
+                      {formatBDT(paymentChannelSummary.buckets.Cash.amount, settings.currency)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between bg-slate-50 px-3.5 py-2.5 font-bold">
+                    <span className="text-slate-900">
+                      {isEn ? 'Total Net Disbursement' : 'মোট নিট ডিসবার্সমেন্ট'}
+                    </span>
+                    <span className="font-mono-num text-teal-900">
+                      {formatBDT(topSheetTotals.net, settings.currency)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : activeTab === 'employee-history' && historyLoading ? (
+          <div className="space-y-2 py-4">
+            <div className="h-10 rounded-lg bg-slate-100 animate-pulse" />
+            <div className="h-32 rounded-lg bg-slate-100 animate-pulse" />
+          </div>
+        ) : activeTab === 'employee-history' && historyError ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{historyError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadEmployeeHistory(historyEmpId)}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-700"
+            >
+              {isEn ? 'Retry' : 'পুনরায় চেষ্টা'}
+            </button>
+          </div>
+        ) : activeTab === 'attendance' && attendanceMode !== 'month' && attendanceLoading ? (
+          <div className="space-y-2 py-4">
+            <div className="h-10 rounded-lg bg-slate-100 animate-pulse" />
+            <div className="h-44 rounded-lg bg-slate-100 animate-pulse" />
+          </div>
+        ) : activeTab === 'attendance' && attendanceMode !== 'month' && attendanceError ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{attendanceError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadAttendanceReport}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-700"
+            >
+              {isEn ? 'Retry' : 'পুনরায় চেষ্টা'}
+            </button>
+          </div>
+        ) : activeTab === 'multi-month' && multiMonthLoading && multiMonthRows.length === 0 ? (
+          <div className="space-y-2 py-4">
+            <div className="h-10 rounded-lg bg-slate-100 animate-pulse" />
+            <div className="h-40 rounded-lg bg-slate-100 animate-pulse" />
+          </div>
+        ) : activeTab === 'multi-month' && multiMonthError ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{multiMonthError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadMultiMonthSummary}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-700"
+            >
+              {isEn ? 'Retry' : 'পুনরায় চেষ্টা'}
+            </button>
+          </div>
+        ) : activeDataset.rows.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-10 text-center text-sm text-slate-500">
+            {isEn
+              ? 'No report data found for the selected filters or month.'
+              : 'নির্বাচিত ফিল্টার বা মাসের জন্য কোনো রিপোর্ট ডাটা পাওয়া যায়নি।'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                <tr>
+                  {activeDataset.columns.map((col) => (
+                    <th
+                      key={col.label}
+                      className={`px-3.5 py-2.5 whitespace-nowrap ${
+                        col.format !== 'text' ? 'text-right' : ''
+                      }`}
+                    >
+                      {col.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {activeDataset.rows.map((row, idx) => {
+                  const isComplianceFlagRow =
+                    activeTab === 'compliance' &&
+                    typeof row[7] === 'string' &&
+                    row[7] !== (isEn ? 'Compliance Complete' : 'কমপ্লায়েন্স সম্পূর্ণ');
+                  const singleStatusCode =
+                    activeTab === 'attendance' && attendanceMode === 'single'
+                      ? (filteredSingleDayRows[idx]?.status as AttendanceStatus | undefined)
+                      : undefined;
+                  return (
+                    <tr
+                      key={idx}
+                      className={
+                        isComplianceFlagRow ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-slate-50/70'
+                      }
+                    >
+                      {row.map((cell, cIdx) => {
+                        const fmt = activeDataset.columns[cIdx].format;
+                        const isLastCol = cIdx === row.length - 1;
+                        const isSingleStatusCell =
+                          activeTab === 'attendance' &&
+                          attendanceMode === 'single' &&
+                          cIdx === 4 &&
+                          Boolean(singleStatusCode);
+                        const isSingleLateCell =
+                          activeTab === 'attendance' &&
+                          attendanceMode === 'single' &&
+                          cIdx === 8 &&
+                          typeof cell === 'number' &&
+                          cell > 0;
+                        const rowEmpId = activeDataset.rowEmployeeIds?.[idx];
+                        const isClickableWorkerCell = Boolean(
+                          rowEmpId &&
+                            onOpenEmployeeProfile &&
+                            (cIdx === activeDataset.idColIndex ||
+                              cIdx === activeDataset.nameColIndex)
+                        );
+                        return (
+                          <td
+                            key={cIdx}
+                            className={`px-3.5 py-2.5 whitespace-nowrap ${
+                              fmt !== 'text' ? 'font-mono-num text-right' : ''
+                            } ${
+                              activeTab === 'compliance' && isLastCol
+                                ? isComplianceFlagRow
+                                  ? 'font-semibold text-amber-800'
+                                  : 'font-medium text-emerald-700'
+                                : ''
+                            } ${
+                              fmt === 'signed-money' && typeof cell === 'number'
+                                ? cell > 0
+                                  ? 'font-semibold text-amber-700'
+                                  : cell < 0
+                                    ? 'font-semibold text-emerald-700'
+                                    : 'text-slate-500'
+                                : ''
+                            }`}
+                          >
+                            {activeTab === 'compliance' && isLastCol ? (
+                              <span className="inline-flex items-center gap-1">
+                                {isComplianceFlagRow ? (
+                                  <ShieldAlert className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                ) : (
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                )}
+                                <span>{cell}</span>
+                              </span>
+                            ) : isSingleStatusCell && singleStatusCode ? (
+                              <span
+                                className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${ATTENDANCE_STATUS_INFO[singleStatusCode].badgeBg}`}
+                              >
+                                {cell}
+                              </span>
+                            ) : isSingleLateCell ? (
+                              <span className="inline-flex items-center justify-end gap-1 font-semibold text-amber-800">
+                                <AlertCircle className="h-3 w-3 shrink-0 text-amber-600" />
+                                <span>{cell} {isEn ? 'm' : 'মি.'}</span>
+                              </span>
+                            ) : isClickableWorkerCell && rowEmpId ? (
+                              <ClickableWorkerTrigger
+                                employeeId={rowEmpId}
+                                label={String(cell)}
+                                variant={cIdx === activeDataset.idColIndex ? 'id' : 'name'}
+                                onOpenProfile={onOpenEmployeeProfile}
+                                language={settings.language}
+                              />
+                            ) : (
+                              formatCell(cell, fmt)
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              {activeDataset.totalsRow && (
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+                    {activeDataset.totalsRow.map((cell, cIdx) => {
+                      const fmt = activeDataset.columns[cIdx].format;
+                      return (
+                        <td
+                          key={cIdx}
+                          className={`px-3.5 py-2.5 whitespace-nowrap ${
+                            fmt !== 'text' ? 'font-mono-num text-right' : ''
+                          }`}
+                        >
+                          {formatCell(cell, fmt)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        {/* Official Management Signature Blocks (Shown on Print / PDF) */}
+        <div className="hidden print:grid grid-cols-4 gap-6 pt-12 text-xs text-slate-700 print-avoid-break">
+          <div className="text-center">
+            <div className="mx-auto w-full border-t border-slate-400 pt-1.5 font-medium">
+              {isEn ? 'Prepared By' : 'প্রস্তুতকারক (Prepared By)'}
+            </div>
+          </div>
+          <div className="text-center">
+            <div className="mx-auto w-full border-t border-slate-400 pt-1.5 font-medium">
+              {isEn ? 'HR & Compliance' : 'এইচআর ও কমপ্লায়েন্স'}
+            </div>
+          </div>
+          <div className="text-center">
+            <div className="mx-auto w-full border-t border-slate-400 pt-1.5 font-medium">
+              {isEn ? 'Accounts' : 'হিসাবরক্ষক (Accounts)'}
+            </div>
+          </div>
+          <div className="text-center">
+            <div className="mx-auto w-full border-t border-slate-400 pt-1.5 font-medium">
+              {isEn ? 'Approved By (GM / MD)' : 'অনুমোদনকারী (GM / MD)'}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

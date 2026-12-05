@@ -1,0 +1,529 @@
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  EMPTY_PERMISSIONS,
+  FULL_ADMIN_PERMISSIONS,
+  hasModulePermission,
+  USER_ROLE_LABELS,
+  type AuditLog,
+  type AuthUser,
+  type LoginHistoryEntry,
+  type RoleDefinition,
+  type RolePermissions,
+  type UserRole,
+  type UserSessionInfo,
+} from '../shared/payrollEngine';
+
+let memoryToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function getAccessToken(): string | null {
+  return memoryToken;
+}
+
+export function setAccessToken(token: string | null): void {
+  memoryToken = token && token.trim() ? token.trim() : null;
+}
+
+export function clearAccessToken(): void {
+  memoryToken = null;
+}
+
+const PUBLIC_AUTH_PATHS = new Set([
+  '/api/health',
+  '/api/auth/status',
+  '/api/auth/setup-admin',
+  '/api/auth/login',
+]);
+
+function resolveSameOriginApiPath(input: RequestInfo | URL): string | null {
+  try {
+    if (typeof input === 'string') {
+      if (input.startsWith('/api/')) return input.split('?')[0];
+      const u = new URL(input, window.location.origin);
+      if (u.origin === window.location.origin && u.pathname.startsWith('/api/')) {
+        return u.pathname;
+      }
+      return null;
+    }
+    if (input instanceof URL) {
+      if (input.origin === window.location.origin && input.pathname.startsWith('/api/')) {
+        return input.pathname;
+      }
+      return null;
+    }
+    const u = new URL(input.url, window.location.origin);
+    if (u.origin === window.location.origin && u.pathname.startsWith('/api/')) {
+      return u.pathname;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const apiPath = resolveSameOriginApiPath(input);
+  if (!apiPath) {
+    return window.fetch(input, init);
+  }
+
+  const token = memoryToken;
+  const nextInit: RequestInit = init ? {...init} : {};
+  const headers = new Headers(
+    nextInit.headers || (input instanceof Request ? input.headers : undefined)
+  );
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  nextInit.headers = headers;
+
+  const response = await window.fetch(input, nextInit);
+
+  if (response.status === 401 && !PUBLIC_AUTH_PATHS.has(apiPath)) {
+    memoryToken = null;
+    unauthorizedHandler?.();
+  }
+
+  return response;
+}
+
+export function installApiAuthFetch(onUnauthorized: () => void): () => void {
+  unauthorizedHandler = onUnauthorized;
+  return () => {
+    if (unauthorizedHandler === onUnauthorized) {
+      unauthorizedHandler = null;
+    }
+  };
+}
+
+export interface PasswordStrengthResult {
+  valid: boolean;
+  hasMinLength: boolean;
+  hasMaxLength: boolean;
+  hasLetter: boolean;
+  hasNumber: boolean;
+  errorEn: string;
+  errorBn: string;
+}
+
+export function checkPasswordStrength(password: string): PasswordStrengthResult {
+  const hasMinLength = password.length >= 8;
+  const hasMaxLength = password.length <= 128;
+  const hasLetter = /[A-Za-z]/.test(password);
+  const hasNumber = /[0-9]/.test(password);
+
+  if (!hasMinLength || !hasMaxLength) {
+    return {
+      valid: false,
+      hasMinLength,
+      hasMaxLength,
+      hasLetter,
+      hasNumber,
+      errorEn: 'Password must be 8–128 characters long.',
+      errorBn: 'পাসওয়ার্ড ৮ থেকে ১২৮ অক্ষরের মধ্যে হতে হবে।',
+    };
+  }
+  if (!hasLetter || !hasNumber) {
+    return {
+      valid: false,
+      hasMinLength,
+      hasMaxLength,
+      hasLetter,
+      hasNumber,
+      errorEn: 'Password must include at least one letter and one number.',
+      errorBn: 'পাসওয়ার্ডে অন্তত একটি ইংরেজি অক্ষর (A-Z) ও একটি সংখ্যা (0-9) থাকতে হবে।',
+    };
+  }
+  return {
+    valid: true,
+    hasMinLength,
+    hasMaxLength,
+    hasLetter,
+    hasNumber,
+    errorEn: '',
+    errorBn: '',
+  };
+}
+
+export interface AuthStatusResponse {
+  needsSetup: boolean;
+  language: 'en' | 'bn';
+  factoryName: string;
+}
+
+export interface AuthSuccessResponse {
+  token: string;
+  user: AuthUser;
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  const res = await apiFetch('/api/auth/status');
+  const data = (await res.json()) as AuthStatusResponse & {error?: string};
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to check authentication status.');
+  }
+  return data;
+}
+
+export async function fetchCurrentUser(): Promise<AuthUser> {
+  const res = await apiFetch('/api/auth/me');
+  const data = (await res.json()) as {user?: AuthUser; error?: string};
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || 'Failed to load current user.');
+  }
+  return data.user;
+}
+
+export async function setupInitialAdmin(payload: {
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<AuthSuccessResponse> {
+  const res = await apiFetch('/api/auth/setup-admin', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as AuthSuccessResponse & {error?: string};
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to complete initial admin setup.');
+  }
+  setAccessToken(data.token);
+  return data;
+}
+
+export async function loginWithPassword(payload: {
+  username: string;
+  password: string;
+}): Promise<AuthSuccessResponse> {
+  const res = await apiFetch('/api/auth/login', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as AuthSuccessResponse & {error?: string};
+  if (!res.ok) {
+    throw new Error(data.error || 'Invalid credentials.');
+  }
+  setAccessToken(data.token);
+  return data;
+}
+
+export async function logoutCurrentSession(): Promise<void> {
+  if (!memoryToken) return;
+  try {
+    await apiFetch('/api/auth/logout', {method: 'POST'});
+  } catch {
+    // Best-effort server revocation
+  } finally {
+    clearAccessToken();
+  }
+}
+
+export function resolveEffectivePermissions(
+  userOrRole: AuthUser | UserRole | null | undefined
+): RolePermissions {
+  if (!userOrRole) return {...EMPTY_PERMISSIONS, dashboard: 'none'};
+  if (typeof userOrRole === 'object') {
+    if (userOrRole.role === 'admin') return {...FULL_ADMIN_PERMISSIONS};
+    return userOrRole.permissions || {...EMPTY_PERMISSIONS};
+  }
+  if (userOrRole === 'admin') return {...FULL_ADMIN_PERMISSIONS};
+  if (userOrRole === 'hr') return {...DEFAULT_ROLE_PERMISSIONS.hr};
+  if (userOrRole === 'accounts') return {...DEFAULT_ROLE_PERMISSIONS.accounts};
+  return {...EMPTY_PERMISSIONS};
+}
+
+export function getRoleDisplayLabel(
+  userOrRole: AuthUser | UserRole | null | undefined,
+  isEn: boolean
+): string {
+  if (!userOrRole) return '';
+  if (typeof userOrRole === 'object') {
+    if (isEn && userOrRole.roleNameEn) return userOrRole.roleNameEn;
+    if (!isEn && userOrRole.roleNameBn) return userOrRole.roleNameBn;
+    const preset = USER_ROLE_LABELS[userOrRole.role];
+    if (preset) return isEn ? preset.en : preset.bn;
+    return userOrRole.role;
+  }
+  const preset = USER_ROLE_LABELS[userOrRole];
+  if (preset) return isEn ? preset.en : preset.bn;
+  return userOrRole;
+}
+
+export function canAccessNavTab(
+  userOrRole: AuthUser | UserRole | null | undefined,
+  tab: string
+): boolean {
+  if (!userOrRole) return false;
+  const roleSlug = typeof userOrRole === 'object' ? userOrRole.role : userOrRole;
+  if (roleSlug === 'admin') return true;
+  const perms = resolveEffectivePermissions(userOrRole);
+
+  switch (tab) {
+    case 'dashboard':
+      return hasModulePermission(perms, 'dashboard', 'view');
+    case 'employees':
+      return hasModulePermission(perms, 'employees', 'view');
+    case 'attendance':
+      return hasModulePermission(perms, 'attendance', 'view');
+    case 'ot':
+      return hasModulePermission(perms, 'overtime', 'view');
+    case 'bonus':
+      return hasModulePermission(perms, 'bonus', 'view');
+    case 'salary-sheet':
+    case 'salary-slip':
+      return hasModulePermission(perms, 'payroll', 'view');
+    case 'reports':
+      return hasModulePermission(perms, 'reports', 'view');
+    case 'settings':
+      return (
+        hasModulePermission(perms, 'system', 'manage') ||
+        hasModulePermission(perms, 'organization', 'manage') ||
+        hasModulePermission(perms, 'payroll', 'manage')
+      );
+    case 'backup':
+      return hasModulePermission(perms, 'system', 'manage');
+    default:
+      return false;
+  }
+}
+
+export function canAccessSettingsTab(
+  userOrRole: AuthUser | UserRole | null | undefined,
+  subTab: string
+): boolean {
+  if (!userOrRole) return false;
+  const roleSlug = typeof userOrRole === 'object' ? userOrRole.role : userOrRole;
+  if (roleSlug === 'admin') return true;
+  const perms = resolveEffectivePermissions(userOrRole);
+
+  switch (subTab) {
+    case 'general':
+    case 'payroll-defaults':
+    case 'users':
+      return hasModulePermission(perms, 'system', 'manage');
+    case 'monthly':
+    case 'grades':
+      return hasModulePermission(perms, 'payroll', 'manage');
+    case 'shifts':
+    case 'departments':
+    case 'designations':
+      return hasModulePermission(perms, 'organization', 'manage');
+    default:
+      return false;
+  }
+}
+
+export function getFirstAllowedSettingsTab(
+  userOrRole: AuthUser | UserRole | null | undefined
+): 'general' | 'payroll-defaults' | 'monthly' | 'shifts' | 'departments' | 'designations' | 'grades' | 'users' {
+  const ordered: Array<
+    'general' | 'payroll-defaults' | 'monthly' | 'shifts' | 'departments' | 'designations' | 'grades' | 'users'
+  > = ['general', 'payroll-defaults', 'monthly', 'shifts', 'departments', 'designations', 'grades', 'users'];
+  for (const tab of ordered) {
+    if (canAccessSettingsTab(userOrRole, tab)) return tab;
+  }
+  return 'general';
+}
+
+export function getFirstAllowedNavTab(
+  userOrRole: AuthUser | UserRole | null | undefined
+):
+  | 'dashboard'
+  | 'employees'
+  | 'attendance'
+  | 'ot'
+  | 'bonus'
+  | 'salary-sheet'
+  | 'salary-slip'
+  | 'reports'
+  | 'settings'
+  | 'backup' {
+  const ordered: Array<
+    | 'dashboard'
+    | 'employees'
+    | 'attendance'
+    | 'ot'
+    | 'bonus'
+    | 'salary-sheet'
+    | 'salary-slip'
+    | 'reports'
+    | 'settings'
+    | 'backup'
+  > = [
+    'dashboard',
+    'employees',
+    'attendance',
+    'ot',
+    'bonus',
+    'salary-sheet',
+    'salary-slip',
+    'reports',
+    'settings',
+    'backup',
+  ];
+  for (const tab of ordered) {
+    if (canAccessNavTab(userOrRole, tab)) return tab;
+  }
+  return 'dashboard';
+}
+
+async function parseApiJson<T>(res: Response, fallbackError: string): Promise<T> {
+  const data = (await res.json()) as T & {error?: string};
+  if (!res.ok) {
+    throw new Error(data.error || fallbackError);
+  }
+  return data;
+}
+
+export async function fetchRoles(): Promise<RoleDefinition[]> {
+  const res = await apiFetch('/api/roles');
+  const data = await parseApiJson<{roles: RoleDefinition[]}>(res, 'Failed to load roles.');
+  return data.roles || [];
+}
+
+export async function createRole(payload: {
+  slug?: string;
+  nameEn: string;
+  nameBn: string;
+  descriptionEn?: string;
+  descriptionBn?: string;
+  permissions: RolePermissions;
+}): Promise<{role: RoleDefinition; roles: RoleDefinition[]}> {
+  const res = await apiFetch('/api/roles', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{role: RoleDefinition; roles: RoleDefinition[]}>(res, 'Failed to create role.');
+}
+
+export async function updateRole(
+  id: number,
+  payload: {
+    nameEn?: string;
+    nameBn?: string;
+    descriptionEn?: string;
+    descriptionBn?: string;
+    permissions?: RolePermissions;
+  }
+): Promise<{role: RoleDefinition; roles: RoleDefinition[]}> {
+  const res = await apiFetch(`/api/roles/${id}`, {
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{role: RoleDefinition; roles: RoleDefinition[]}>(res, 'Failed to update role.');
+}
+
+export async function deleteRole(id: number): Promise<RoleDefinition[]> {
+  const res = await apiFetch(`/api/roles/${id}`, {method: 'DELETE'});
+  const data = await parseApiJson<{roles: RoleDefinition[]}>(res, 'Failed to delete role.');
+  return data.roles || [];
+}
+
+export async function fetchUsersAndRoles(): Promise<{users: AuthUser[]; roles: RoleDefinition[]}> {
+  const res = await apiFetch('/api/users');
+  return parseApiJson<{users: AuthUser[]; roles: RoleDefinition[]}>(res, 'Failed to load users.');
+}
+
+export async function createUserAccount(payload: {
+  username: string;
+  displayName: string;
+  role: string;
+  password: string;
+  isActive: boolean;
+  allowedDepartments: string[];
+  mustChangePassword?: boolean;
+}): Promise<{user: AuthUser | null; users: AuthUser[]}> {
+  const res = await apiFetch('/api/users', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{user: AuthUser | null; users: AuthUser[]}>(res, 'Failed to create user.');
+}
+
+export async function updateUserAccount(
+  id: number,
+  payload: {
+    displayName?: string;
+    role?: string;
+    password?: string;
+    isActive?: boolean;
+    allowedDepartments?: string[];
+    mustChangePassword?: boolean;
+  }
+): Promise<{user: AuthUser | null; users: AuthUser[]}> {
+  const res = await apiFetch(`/api/users/${id}`, {
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{user: AuthUser | null; users: AuthUser[]}>(res, 'Failed to update user.');
+}
+
+export async function toggleUserStatus(id: number): Promise<AuthUser[]> {
+  const res = await apiFetch(`/api/users/${id}/toggle-status`, {method: 'POST'});
+  const data = await parseApiJson<{users: AuthUser[]}>(res, 'Failed to change user status.');
+  return data.users || [];
+}
+
+export async function unlockUserAccount(id: number): Promise<AuthUser[]> {
+  const res = await apiFetch(`/api/users/${id}/unlock`, {method: 'POST'});
+  const data = await parseApiJson<{users: AuthUser[]}>(res, 'Failed to unlock user account.');
+  return data.users || [];
+}
+
+export async function forceUserPasswordReset(
+  id: number,
+  tempPassword?: string
+): Promise<AuthUser[]> {
+  const res = await apiFetch(`/api/users/${id}/force-password-reset`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(tempPassword ? {tempPassword} : {}),
+  });
+  const data = await parseApiJson<{users: AuthUser[]}>(res, 'Failed to force password reset.');
+  return data.users || [];
+}
+
+export async function revokeUserSessions(
+  id: number
+): Promise<{revokedCount: number; sessions: UserSessionInfo[]}> {
+  const res = await apiFetch(`/api/users/${id}/revoke-sessions`, {method: 'POST'});
+  return parseApiJson<{revokedCount: number; sessions: UserSessionInfo[]}>(
+    res,
+    'Failed to revoke user sessions.'
+  );
+}
+
+export async function deleteUserAccount(id: number): Promise<AuthUser[]> {
+  const res = await apiFetch(`/api/users/${id}`, {method: 'DELETE'});
+  const data = await parseApiJson<{users: AuthUser[]}>(res, 'Failed to delete user.');
+  return data.users || [];
+}
+
+export async function fetchActiveSessions(): Promise<UserSessionInfo[]> {
+  const res = await apiFetch('/api/sessions');
+  const data = await parseApiJson<{sessions: UserSessionInfo[]}>(res, 'Failed to load sessions.');
+  return data.sessions || [];
+}
+
+export async function revokeSessionById(jti: string): Promise<UserSessionInfo[]> {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(jti)}`, {method: 'DELETE'});
+  const data = await parseApiJson<{sessions: UserSessionInfo[]}>(res, 'Failed to revoke session.');
+  return data.sessions || [];
+}
+
+export async function fetchSecurityLogs(): Promise<{
+  loginHistory: LoginHistoryEntry[];
+  securityAuditLogs: AuditLog[];
+}> {
+  const res = await apiFetch('/api/security/logs');
+  return parseApiJson<{loginHistory: LoginHistoryEntry[]; securityAuditLogs: AuditLog[]}>(
+    res,
+    'Failed to load security logs.'
+  );
+}

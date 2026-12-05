@@ -1,0 +1,841 @@
+import {
+  AlertCircle,
+  ArrowLeft,
+  Briefcase,
+  ClipboardList,
+  CreditCard,
+  Edit2,
+  GraduationCap,
+  History,
+  PhoneCall,
+  Receipt,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {apiFetch, resolveEffectivePermissions} from '../utils/authClient';
+import {
+  BENGALI_WEEKDAYS_SHORT,
+  ENGLISH_WEEKDAYS_SHORT,
+  formatBDT,
+  formatMonthLabel,
+} from '../shared/formatters';
+import {
+  calculateAge,
+  calculateGrossSalary,
+  hasModulePermission,
+  normalizeStaffCategory,
+  STAFF_CATEGORY_LABELS,
+  type AppSettings,
+  type AuthUser,
+  type CalculatedSalaryRow,
+  type Department,
+  type Designation,
+  type Employee,
+  type SalaryGrade,
+  type ShiftDefinition,
+  type UserRole,
+} from '../shared/payrollEngine';
+import EmployeeFormModal from './EmployeeFormModal';
+import WorkerAttendanceListView from './WorkerAttendanceListView';
+
+export type ProfileOverlaySubView = 'profile' | 'edit' | 'attendance' | 'history';
+
+interface EmployeeHistoryItem extends CalculatedSalaryRow {
+  monthKey: string;
+  year: number;
+  month: number;
+  isLocked: boolean;
+}
+
+interface GlobalEmployeeProfileOverlayProps {
+  employeeId: string | null;
+  settings: AppSettings;
+  employees: Employee[];
+  departments: Department[];
+  designations?: Designation[];
+  salaryGrades: SalaryGrade[];
+  shifts: ShiftDefinition[];
+  defaultYear: number;
+  defaultMonth: number;
+  userRole?: UserRole;
+  currentUser?: AuthUser | null;
+  onClose: () => void;
+  onChangeEmployeeId: (employeeId: string) => void;
+  onRefresh: () => Promise<void>;
+  onOpenPayslip?: (employeeId: string) => void;
+  onSubViewChange?: (subView: ProfileOverlaySubView | null) => void;
+}
+
+export default function GlobalEmployeeProfileOverlay({
+  employeeId,
+  settings,
+  employees,
+  departments,
+  designations = [],
+  salaryGrades,
+  shifts,
+  defaultYear,
+  defaultMonth,
+  userRole = 'admin',
+  currentUser = null,
+  onClose,
+  onChangeEmployeeId,
+  onRefresh,
+  onOpenPayslip,
+  onSubViewChange,
+}: GlobalEmployeeProfileOverlayProps) {
+  const isEn = settings.language === 'en';
+  const canEditEmployee = hasModulePermission(
+    resolveEffectivePermissions(currentUser || userRole),
+    'employees',
+    'manage'
+  );
+  const [subView, setSubView] = useState<ProfileOverlaySubView>('profile');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRows, setHistoryRows] = useState<EmployeeHistoryItem[]>([]);
+  const [historyError, setHistoryError] = useState('');
+
+  const employee = useMemo(
+    () => (employeeId ? employees.find((e) => e.employeeId === employeeId) || null : null),
+    [employeeId, employees]
+  );
+
+  const gradeById = useMemo(() => {
+    const map = new Map<number, SalaryGrade>();
+    salaryGrades.forEach((g) => map.set(g.id, g));
+    return map;
+  }, [salaryGrades]);
+
+  const shiftById = useMemo(() => {
+    const map = new Map<number, ShiftDefinition>();
+    shifts.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [shifts]);
+
+  useEffect(() => {
+    if (employeeId) {
+      setSubView('profile');
+      setHistoryError('');
+    }
+  }, [employeeId]);
+
+  useEffect(() => {
+    onSubViewChange?.(employeeId ? subView : null);
+  }, [employeeId, subView, onSubViewChange]);
+
+  useEffect(() => {
+    if (!employeeId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (subView !== 'profile') {
+          setSubView('profile');
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [employeeId, subView, onClose]);
+
+  const loadHistory = useCallback(async (empId: string) => {
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const res = await apiFetch(`/api/employee-history/${encodeURIComponent(empId)}`);
+      const data = (await res.json()) as {history?: EmployeeHistoryItem[]; error?: string};
+      if (!res.ok) {
+        setHistoryError(data.error || (isEn ? 'Failed to load data.' : 'তথ্য লোড করা যায়নি।'));
+        return;
+      }
+      setHistoryRows(data.history || []);
+    } catch {
+      setHistoryError(isEn ? 'Network error occurred.' : 'নেটওয়ার্ক ত্রুটি হয়েছে।');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [isEn]);
+
+  const openHistorySubView = () => {
+    if (!employee) return;
+    setSubView('history');
+    loadHistory(employee.employeeId);
+  };
+
+  if (!employeeId) return null;
+
+  if (!employee) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs no-print"
+        role="dialog"
+        aria-modal="true"
+        onClick={onClose}
+      >
+        <div
+          className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2 text-rose-700 font-bold text-sm">
+              <AlertCircle className="h-5 w-5 shrink-0" />
+              <span>{isEn ? 'Employee profile not found' : 'শ্রমিকের প্রোফাইল পাওয়া যায়নি'}</span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-600">
+            {isEn ? (
+              <>
+                No record was found for ID <span className="font-mono-num font-semibold text-slate-900">{employeeId}</span>.
+              </>
+            ) : (
+              <>
+                আইডি <span className="font-mono-num font-semibold text-slate-900">{employeeId}</span>-এর তথ্য বর্তমানে তালিকাভুক্ত নেই।
+              </>
+            )}
+          </p>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg bg-slate-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-900"
+            >
+              {isEn ? 'Close' : 'বন্ধ করুন'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (subView === 'edit') {
+    return (
+      <EmployeeFormModal
+        open
+        editingEmployee={employee}
+        employees={employees}
+        managedDepartments={departments}
+        managedDesignations={designations}
+        salaryGrades={salaryGrades}
+        shifts={shifts}
+        settings={settings}
+        onClose={() => setSubView('profile')}
+        onSaved={async (savedEmployeeId) => {
+          await onRefresh();
+          onChangeEmployeeId(savedEmployeeId);
+          setSubView('profile');
+        }}
+      />
+    );
+  }
+
+  if (subView === 'attendance') {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 overflow-hidden print:static print:inset-auto print:block print:bg-white print:p-0 print:overflow-visible"
+        role="dialog"
+        aria-modal="true"
+        onClick={onClose}
+      >
+        <div
+          className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[94dvh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-2xl print:max-h-none print:max-w-none print:overflow-visible print:rounded-none print:border-0 print:bg-white print:shadow-none"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 no-print">
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                {isEn
+                  ? `Employee Attendance & Job Card — ${employee.name}`
+                  : `শ্রমিকের অ্যাটেন্ডেন্স লিস্ট ও জব কার্ড — ${employee.name}`}
+              </h3>
+              <p className="text-xs text-slate-500 truncate">
+                <span className="font-mono-num">{employee.employeeId}</span> · {employee.department} ·{' '}
+                {employee.designation}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSubView('profile')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {isEn ? 'Back to Profile' : 'প্রোফাইলে ফিরুন'}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 print:overflow-visible print:p-0">
+            <WorkerAttendanceListView
+              settings={settings}
+              employees={employees}
+              defaultYear={defaultYear}
+              defaultMonth={defaultMonth}
+              initialEmployeeId={employee.employeeId}
+              allowEmployeeSwitch
+              isModal
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (subView === 'history') {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
+        role="dialog"
+        aria-modal="true"
+        onClick={onClose}
+      >
+        <div
+          className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                {isEn
+                  ? `Monthly Salary History — ${employee.name}`
+                  : `শ্রমিকের মাসিক বেতন ইতিহাস — ${employee.name}`}
+              </h3>
+              <p className="text-xs text-slate-500 truncate">
+                {isEn ? 'ID:' : 'আইডি:'} <span className="font-mono-num">{employee.employeeId}</span> · {employee.department}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSubView('profile')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {isEn ? 'Back to Profile' : 'প্রোফাইলে ফিরুন'}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+            {historyLoading ? (
+              <div className="space-y-2">
+                <div className="h-9 rounded-lg bg-slate-100 animate-pulse" />
+                <div className="h-32 rounded-lg bg-slate-100 animate-pulse" />
+              </div>
+            ) : historyError ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                <span>{historyError}</span>
+                <button
+                  type="button"
+                  onClick={() => loadHistory(employee.employeeId)}
+                  className="rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-700"
+                >
+                  {isEn ? 'Retry' : 'পুনরায় চেষ্টা'}
+                </button>
+              </div>
+            ) : historyRows.length === 0 ? (
+              <p className="text-sm text-slate-500">
+                {isEn ? 'No monthly salary records have been generated yet.' : 'এখনো কোনো মাসের বেতন রেকর্ড তৈরি হয়নি।'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2.5">{isEn ? 'Month & Year' : 'মাস ও বছর'}</th>
+                      <th className="px-3 py-2.5 text-right">{isEn ? 'Present' : 'উপস্থিত'}</th>
+                      <th className="px-3 py-2.5 text-right">{isEn ? 'Absent' : 'অনুপস্থিত'}</th>
+                      <th className="px-3 py-2.5 text-right">Gross</th>
+                      <th className="px-3 py-2.5 text-right">{isEn ? 'OT Pay' : 'OT টাকা'}</th>
+                      <th className="px-3 py-2.5 text-right">{isEn ? 'Bonus' : 'বোনাস'}</th>
+                      <th className="px-3 py-2.5 text-right">{isEn ? 'Deduction' : 'কর্তন'}</th>
+                      <th className="px-3 py-2.5 text-right">{isEn ? 'Net Salary' : 'নিট বেতন'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {historyRows.map((r) => (
+                      <tr key={r.monthKey} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">
+                          {formatMonthLabel(r.year, r.month, settings.language)}
+                        </td>
+                        <td className="font-mono-num px-3 py-2.5 text-right text-emerald-700">
+                          {r.effectivePresentDays}
+                        </td>
+                        <td className="font-mono-num px-3 py-2.5 text-right text-rose-700">
+                          {r.effectiveAbsentDays}
+                        </td>
+                        <td className="font-mono-num px-3 py-2.5 text-right">
+                          {formatBDT(r.grossSalary, settings.currency)}
+                        </td>
+                        <td className="font-mono-num px-3 py-2.5 text-right">
+                          {formatBDT(r.totalOtAmount, settings.currency)}
+                        </td>
+                        <td className="font-mono-num px-3 py-2.5 text-right">
+                          {formatBDT(r.totalBonus, settings.currency)}
+                        </td>
+                        <td className="font-mono-num px-3 py-2.5 text-right text-rose-700">
+                          {formatBDT(r.totalDeduction, settings.currency)}
+                        </td>
+                        <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-teal-700">
+                          {formatBDT(r.netSalary, settings.currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 overflow-hidden backdrop-blur-xs no-print"
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-teal-800 to-teal-900 p-4 sm:p-5 text-white">
+          <div className="flex items-center gap-4">
+            {employee.photo ? (
+              <img
+                src={employee.photo}
+                alt={employee.name}
+                className="h-16 w-16 sm:h-20 sm:w-20 rounded-xl object-cover border-2 border-white/80 shadow-md shrink-0 bg-white"
+              />
+            ) : (
+              <div className="flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-xl bg-teal-700 text-white font-bold text-2xl border-2 border-white/80 shadow-md shrink-0">
+                {employee.name.trim().charAt(0) || (isEn ? 'E' : 'শ')}
+              </div>
+            )}
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-lg sm:text-xl font-bold">{employee.name}</h3>
+                {employee.bloodGroup && (
+                  <span className="rounded bg-rose-500/90 px-2 py-0.5 text-xs font-bold text-white shadow-xs">
+                    {employee.bloodGroup}
+                  </span>
+                )}
+                <span
+                  className={`rounded px-2 py-0.5 text-xs font-medium ${
+                    employee.status === 'Active'
+                      ? 'bg-emerald-500/90 text-white'
+                      : 'bg-slate-400 text-white'
+                  }`}
+                >
+                  {isEn
+                    ? employee.status === 'Active'
+                      ? 'Active'
+                      : 'Inactive'
+                    : employee.status === 'Active'
+                      ? 'সক্রিয় (Active)'
+                      : 'নিষ্ক্রিয়'}
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-teal-100 mt-1">
+                {isEn ? 'ID:' : 'আইডি:'} <span className="font-mono-num font-semibold text-white">{employee.employeeId}</span>
+                {employee.punchCardId && (
+                  <>
+                    {' '}
+                    · {isEn ? 'Punch/Biometric:' : 'পাঞ্চ/বায়োমেট্রিক:'}{' '}
+                    <span className="font-mono-num font-semibold text-amber-200">
+                      {employee.punchCardId}
+                    </span>
+                  </>
+                )}
+              </p>
+              <p className="text-xs text-teal-200/90 mt-0.5">
+                {employee.department} · {employee.designation}{' '}
+                {employee.section ? `(${employee.section})` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 rounded-lg p-1.5 text-teal-200 hover:bg-teal-700/60 hover:text-white"
+            aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 text-sm">
+          {/* Personal & Compliance Overview */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block text-[11px] font-semibold text-slate-500">
+                {isEn ? 'Father / Spouse Name' : 'পিতা / স্বামীর নাম'}
+              </span>
+              <span className="font-medium text-slate-900">{employee.guardianName || '—'}</span>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block text-[11px] font-semibold text-slate-500">
+                {isEn ? 'Date of Birth & Age' : 'জন্ম তারিখ ও বয়স'}
+              </span>
+              <span className="font-medium text-slate-900">
+                {employee.dob ? (
+                  <>
+                    <span className="font-mono-num">{employee.dob}</span>
+                    {calculateAge(employee.dob) !== null && (
+                      <span className="text-xs text-teal-700 font-semibold ml-1.5">
+                        ({calculateAge(employee.dob)} {isEn ? 'yrs' : 'বছর'})
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  '—'
+                )}
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block text-[11px] font-semibold text-slate-500">
+                {isEn ? 'Gender' : 'লিঙ্গ (Gender)'}
+              </span>
+              <span className="font-medium text-slate-900">
+                {isEn
+                  ? employee.gender || '—'
+                  : employee.gender === 'Female'
+                    ? 'নারী (Female)'
+                    : employee.gender === 'Male'
+                      ? 'পুরুষ (Male)'
+                      : employee.gender || '—'}
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block text-[11px] font-semibold text-slate-500">
+                {isEn ? 'National ID (NID)' : 'জাতীয় পরিচয়পত্র (NID)'}
+              </span>
+              <span className="font-mono-num font-medium text-slate-900">
+                {employee.nidNumber || '—'}
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block text-[11px] font-semibold text-slate-500">
+                {isEn ? 'Mobile Number' : 'মোবাইল নম্বর'}
+              </span>
+              <span className="font-mono-num font-medium text-slate-900">
+                {employee.mobile || '—'}
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block text-[11px] font-semibold text-slate-500">
+                {isEn ? 'Joining Date' : 'যোগদানের তারিখ'}
+              </span>
+              <span className="font-mono-num font-medium text-slate-900">
+                {employee.joiningDate || '—'}
+              </span>
+            </div>
+          </div>
+
+          {/* Roster Shift & Work Details */}
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+              <Briefcase className="h-4 w-4 text-teal-700" />
+              {isEn ? 'Employment, Grade & Roster Shift' : 'কর্মসংস্থান, গ্রেড ও রোস্টার ডিউটি শিফট'}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div>
+                <span className="text-slate-500">{isEn ? 'Labor Category:' : 'শ্রম আইন বিভাগ:'}</span>
+                <span className="font-semibold text-slate-900 ml-1">
+                  {isEn
+                    ? STAFF_CATEGORY_LABELS[normalizeStaffCategory(employee.staffCategory)].en
+                    : STAFF_CATEGORY_LABELS[normalizeStaffCategory(employee.staffCategory)].bn}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500">{isEn ? 'Salary Grade:' : 'বেতন গ্রেড:'}</span>
+                <span className="font-semibold text-slate-900 ml-1">
+                  {employee.salaryGradeId && gradeById.get(employee.salaryGradeId)
+                    ? gradeById.get(employee.salaryGradeId)!.gradeName
+                    : isEn
+                      ? 'Custom'
+                      : 'কাস্টম'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500">{isEn ? 'Default Shift:' : 'ডিফল্ট শিফট:'}</span>
+                <span className="font-semibold text-slate-900 ml-1">
+                  {employee.defaultShiftId && shiftById.get(employee.defaultShiftId)
+                    ? `[${shiftById.get(employee.defaultShiftId)!.code}] ${shiftById.get(employee.defaultShiftId)!.name}`
+                    : isEn
+                      ? 'Unassigned'
+                      : 'অনির্ধারিত'}
+                </span>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3">
+                <span className="text-slate-500">{isEn ? 'Weekly Off:' : 'সাপ্তাহিক ছুটি:'}</span>
+                <span className="font-semibold text-slate-900 ml-1">
+                  {employee.defaultOffDays && employee.defaultOffDays.length > 0
+                    ? employee.defaultOffDays
+                        .map((d) => (isEn ? ENGLISH_WEEKDAYS_SHORT[d] : BENGALI_WEEKDAYS_SHORT[d]))
+                        .join(', ')
+                    : isEn
+                      ? 'Factory Default Holidays'
+                      : 'কারখানার সাধারণ ছুটি'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Emergency Contact & Nominee Compliance */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-rose-200 bg-rose-50/30 p-4 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                <PhoneCall className="h-4 w-4 text-rose-600" />
+                {isEn ? 'Emergency Contact' : 'জরুরি যোগাযোগ ব্যক্তি (Emergency Contact)'}
+              </div>
+              <div className="space-y-1 text-xs">
+                <div>
+                  <span className="text-slate-500">{isEn ? 'Name:' : 'নাম:'}</span>{' '}
+                  <span className="font-semibold text-slate-900">
+                    {employee.emergencyContactName || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">{isEn ? 'Relation:' : 'সম্পর্ক:'}</span>{' '}
+                  <span className="font-semibold text-slate-900">
+                    {employee.emergencyContactRelation || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">{isEn ? 'Mobile:' : 'মোবাইল:'}</span>{' '}
+                  {employee.emergencyContactMobile ? (
+                    <a
+                      href={`tel:${employee.emergencyContactMobile}`}
+                      className="font-mono-num font-bold text-teal-700 hover:underline"
+                    >
+                      {employee.emergencyContactMobile}
+                    </a>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-teal-200 bg-teal-50/30 p-4 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-teal-900">
+                <ShieldCheck className="h-4 w-4 text-teal-700" />
+                {isEn ? 'Nominee Details' : 'নমিনির তথ্য (Nominee Details)'}
+              </div>
+              <div className="space-y-1 text-xs">
+                <div>
+                  <span className="text-slate-500">{isEn ? 'Nominee Name:' : 'নমিনির নাম:'}</span>{' '}
+                  <span className="font-semibold text-slate-900">
+                    {employee.nomineeName || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">{isEn ? 'Relation:' : 'সম্পর্ক:'}</span>{' '}
+                  <span className="font-semibold text-slate-900">
+                    {employee.nomineeRelation || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">{isEn ? 'Mobile:' : 'মোবাইল:'}</span>{' '}
+                  <span className="font-mono-num font-semibold text-slate-900">
+                    {employee.nomineeMobile || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">{isEn ? 'NID Number:' : 'এনআইডি নম্বর:'}</span>{' '}
+                  <span className="font-mono-num font-semibold text-slate-900">
+                    {employee.nomineeNid || '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Education & Experience */}
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+              <GraduationCap className="h-4 w-4 text-teal-700" />
+              {isEn ? 'Education & Previous Experience' : 'শিক্ষা ও পূর্ব কাজের অভিজ্ঞতা'}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-slate-500 block mb-0.5">
+                  {isEn ? 'Educational Qualification:' : 'শিক্ষাগত যোগ্যতা:'}
+                </span>
+                <span className="font-medium text-slate-900">{employee.education || '—'}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block mb-0.5">
+                  {isEn ? 'Previous Work Experience:' : 'পূর্ব কাজের অভিজ্ঞতা:'}
+                </span>
+                <span className="font-medium text-slate-900">
+                  {employee.experienceDetails || '—'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Salary Structure */}
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                <CreditCard className="h-4 w-4 text-teal-700" />
+                {isEn ? 'Salary Structure Breakdown' : 'বেতন কাঠামো ও হিসাব (Salary Breakdown)'}
+              </span>
+              <span className="text-slate-600">
+                {isEn ? 'Gross Salary:' : 'মোট বেতন (Gross):'}{' '}
+                <span className="font-mono-num font-bold text-teal-700 text-sm">
+                  {formatBDT(calculateGrossSalary(employee), settings.currency)}
+                </span>
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs text-center">
+              <div className="rounded-lg bg-slate-50 p-2 border border-slate-200">
+                <div className="text-slate-500 text-[11px]">{isEn ? 'Basic Salary' : 'মূল বেতন'}</div>
+                <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
+                  {formatBDT(employee.basicSalary, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2 border border-slate-200">
+                <div className="text-slate-500 text-[11px]">{isEn ? 'House Rent' : 'বাড়িভাড়া'}</div>
+                <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
+                  {formatBDT(employee.houseRent, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2 border border-slate-200">
+                <div className="text-slate-500 text-[11px]">{isEn ? 'Medical' : 'চিকিৎসা'}</div>
+                <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
+                  {formatBDT(employee.medicalAllowance, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2 border border-slate-200">
+                <div className="text-slate-500 text-[11px]">{isEn ? 'Transport' : 'যাতায়াত'}</div>
+                <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
+                  {formatBDT(employee.transportAllowance, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2 border border-slate-200">
+                <div className="text-slate-500 text-[11px]">{isEn ? 'Other' : 'অন্যান্য'}</div>
+                <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
+                  {formatBDT(employee.otherAllowance, settings.currency)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-teal-50 p-2 border border-teal-200">
+                <div className="text-teal-700 text-[11px] font-semibold">
+                  {isEn ? 'Payment Account' : 'পেমেন্ট হিসাব'}
+                </div>
+                <div
+                  className="font-mono-num font-bold text-teal-900 mt-0.5 text-[11px] truncate"
+                  title={employee.bankInfo || undefined}
+                >
+                  {employee.bankInfo || (isEn ? 'Cash' : 'নগদ')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Address */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block font-semibold text-slate-700 mb-1">
+                {isEn ? 'Present Address' : 'বর্তমান ঠিকানা (Present Address)'}
+              </span>
+              <p className="text-slate-600 leading-relaxed">{employee.presentAddress || '—'}</p>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <span className="block font-semibold text-slate-700 mb-1">
+                {isEn ? 'Permanent Address' : 'স্থায়ী ঠিকানা (Permanent Address)'}
+              </span>
+              <p className="text-slate-600 leading-relaxed">{employee.permanentAddress || '—'}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer Quick Actions */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2">
+            {canEditEmployee && (
+              <button
+                type="button"
+                onClick={() => setSubView('edit')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+              >
+                <Edit2 className="h-3.5 w-3.5" />
+                {isEn ? 'Edit Profile' : 'সম্পাদনা করুন'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSubView('attendance')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 whitespace-nowrap"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+              {isEn ? 'Attendance List' : 'অ্যাটেন্ডেন্স লিস্ট'}
+            </button>
+            <button
+              type="button"
+              onClick={openHistorySubView}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 whitespace-nowrap"
+            >
+              <History className="h-3.5 w-3.5" />
+              {isEn ? 'Salary History' : 'বেতনের ইতিহাস'}
+            </button>
+            {onOpenPayslip && employee.status === 'Active' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenPayslip(employee.employeeId);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+              >
+                <Receipt className="h-3.5 w-3.5" />
+                {isEn ? 'Payslip' : 'বেতন স্লিপ'}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-slate-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-900"
+          >
+            {isEn ? 'Close' : 'বন্ধ করুন'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

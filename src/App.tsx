@@ -1,0 +1,704 @@
+import {
+  BarChart3,
+  Calendar,
+  CalendarCheck,
+  Clock,
+  Database,
+  FileSpreadsheet,
+  Gift,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Receipt,
+  Settings,
+  Users,
+  X,
+} from 'lucide-react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import AttendanceView from './components/AttendanceView';
+import AuthGateView from './components/AuthGateView';
+import BackupRestoreView from './components/BackupRestoreView';
+import BonusManagementView from './components/BonusManagementView';
+import ChangePasswordModal from './components/ChangePasswordModal';
+import DashboardView, {type NavTab} from './components/DashboardView';
+import EmployeeManagementView from './components/EmployeeManagementView';
+import GlobalEmployeeProfileOverlay, {
+  type ProfileOverlaySubView,
+} from './components/GlobalEmployeeProfileOverlay';
+import OtManagementView from './components/OtManagementView';
+import ReportsView from './components/ReportsView';
+import SalarySheetView from './components/SalarySheetView';
+import SalarySlipView from './components/SalarySlipView';
+import SettingsView, {type SettingsTab} from './components/SettingsView';
+import {BENGALI_MONTHS, ENGLISH_MONTHS, setActiveCustomCurrencySymbol} from './shared/formatters';
+import {
+  calculateEmployeeSalary,
+  hasModulePermission,
+  type AppSettings,
+  type AttendanceRecord,
+  type AuditLog,
+  type AuthUser,
+  type Department,
+  type Designation,
+  type Employee,
+  type MonthConfig,
+  type MonthlyAdjustment,
+  type RosterEntry,
+  type SalaryGrade,
+  type ShiftDefinition,
+} from './shared/payrollEngine';
+import {
+  apiFetch,
+  canAccessNavTab,
+  canAccessSettingsTab,
+  fetchAuthStatus,
+  getFirstAllowedNavTab,
+  getFirstAllowedSettingsTab,
+  getRoleDisplayLabel,
+  installApiAuthFetch,
+  logoutCurrentSession,
+  resolveEffectivePermissions,
+  type AuthStatusResponse,
+} from './utils/authClient';
+
+interface BootstrapResponse {
+  settings: AppSettings;
+  departments: Department[];
+  designations: Designation[];
+  salaryGrades: SalaryGrade[];
+  shifts: ShiftDefinition[];
+  employees: Employee[];
+  monthConfig: MonthConfig;
+  attendance: AttendanceRecord[];
+  rosterEntries: RosterEntry[];
+  adjustments: MonthlyAdjustment[];
+  auditLogs: AuditLog[];
+}
+
+export default function App() {
+  const now = new Date();
+  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsTab>('general');
+  const [payslipEmpId, setPayslipEmpId] = useState<string | undefined>(undefined);
+  const [profileEmployeeId, setProfileEmployeeId] = useState<string | null>(null);
+  const [profileOverlaySubView, setProfileOverlaySubView] =
+    useState<ProfileOverlaySubView | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse>({
+    needsSetup: false,
+    language: 'en',
+    factoryName: 'Corporate HR & Payroll',
+  });
+  const [authError, setAuthError] = useState('');
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+
+  const [data, setData] = useState<BootstrapResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const refreshAuthStatus = useCallback(async () => {
+    setAuthChecking(true);
+    setAuthError('');
+    try {
+      const status = await fetchAuthStatus();
+      setAuthStatus(status);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Disconnected from server.');
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const cleanup = installApiAuthFetch(() => {
+      setCurrentUser(null);
+      setData(null);
+      setProfileEmployeeId(null);
+      setChangePasswordOpen(false);
+      refreshAuthStatus();
+    });
+    refreshAuthStatus();
+    return cleanup;
+  }, [refreshAuthStatus]);
+
+  const fetchData = useCallback(async () => {
+    if (!currentUser || currentUser.mustChangePassword) return;
+    try {
+      setError('');
+      const res = await apiFetch(`/api/bootstrap?year=${selectedYear}&month=${selectedMonth}`);
+      if (!res.ok) {
+        throw new Error('Failed to load application data.');
+      }
+      const json = (await res.json()) as BootstrapResponse;
+      setActiveCustomCurrencySymbol(json.settings?.currencySymbol);
+      setData(json);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Disconnected from server.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedYear, selectedMonth, currentUser]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.mustChangePassword) return;
+    setLoading(true);
+    fetchData();
+  }, [fetchData, currentUser]);
+
+  useEffect(() => {
+    setActiveCustomCurrencySymbol(data?.settings?.currencySymbol);
+  }, [data?.settings?.currencySymbol]);
+
+  // Keep activeTab & settingsSubTab synchronized with user's effective permissions
+  useEffect(() => {
+    if (!currentUser) return;
+    if (!canAccessNavTab(currentUser, activeTab)) {
+      setActiveTab(getFirstAllowedNavTab(currentUser));
+    }
+    if (!canAccessSettingsTab(currentUser, settingsSubTab)) {
+      setSettingsSubTab(getFirstAllowedSettingsTab(currentUser));
+    }
+  }, [currentUser, activeTab, settingsSubTab]);
+
+  const salaryRows = useMemo(() => {
+    if (!data) return [];
+    const activeEmployees = data.employees.filter((e) => e.status === 'Active');
+
+    const attByEmp = new Map<string, AttendanceRecord[]>();
+    for (const rec of data.attendance) {
+      const list = attByEmp.get(rec.employeeId);
+      if (list) list.push(rec);
+      else attByEmp.set(rec.employeeId, [rec]);
+    }
+
+    const adjByEmp = new Map<string, MonthlyAdjustment>();
+    for (const adj of data.adjustments) {
+      adjByEmp.set(adj.employeeId, adj);
+    }
+
+    return activeEmployees.map((emp, idx) =>
+      calculateEmployeeSalary(
+        idx + 1,
+        emp,
+        data.monthConfig,
+        attByEmp.get(emp.employeeId) || [],
+        adjByEmp.get(emp.employeeId),
+        {
+          rosterEntries: data.rosterEntries || [],
+          shifts: data.shifts || [],
+        }
+      )
+    );
+  }, [data]);
+
+  const allNavItems: {id: NavTab; labelBn: string; labelEn: string; icon: typeof LayoutDashboard}[] = [
+    {id: 'dashboard', labelBn: 'ড্যাশবোর্ড', labelEn: 'Dashboard', icon: LayoutDashboard},
+    {id: 'employees', labelBn: 'কর্মী ব্যবস্থাপনা', labelEn: 'Employee Management', icon: Users},
+    {id: 'attendance', labelBn: 'দৈনিক হাজিরা', labelEn: 'Attendance', icon: CalendarCheck},
+    {id: 'ot', labelBn: 'ওভারটাইম হিসাব', labelEn: 'OT Management', icon: Clock},
+    {id: 'bonus', labelBn: 'বোনাস ও ভাতা', labelEn: 'Bonus Management', icon: Gift},
+    {id: 'salary-sheet', labelBn: 'বেতন শিট', labelEn: 'Salary Sheet', icon: FileSpreadsheet},
+    {id: 'salary-slip', labelBn: 'বেতন স্লিপ', labelEn: 'Salary Slip', icon: Receipt},
+    {id: 'reports', labelBn: 'রিপোর্ট ও এক্সপোর্ট', labelEn: 'Reports', icon: BarChart3},
+    {id: 'settings', labelBn: 'সেটিংস', labelEn: 'Settings', icon: Settings},
+    {id: 'backup', labelBn: 'ব্যাকআপ ও রিস্টোর', labelEn: 'Backup & Restore', icon: Database},
+  ];
+
+  const navItems = useMemo(() => {
+    if (!currentUser) return [];
+    return allNavItems.filter((item) => canAccessNavTab(currentUser, item.id));
+  }, [currentUser]);
+
+  const lang = data?.settings.language || authStatus.language || 'en';
+  const isEn = lang === 'en';
+  const currentNav = navItems.find((n) => n.id === activeTab);
+
+  const handleSelectNav = (tab: NavTab) => {
+    if (!currentUser || !canAccessNavTab(currentUser, tab)) return;
+    if (tab === 'settings') {
+      setSettingsSubTab(getFirstAllowedSettingsTab(currentUser));
+    }
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  };
+
+  const handleOpenPayslip = (empId: string) => {
+    if (!currentUser || !canAccessNavTab(currentUser, 'salary-slip')) return;
+    setPayslipEmpId(empId);
+    setActiveTab('salary-slip');
+  };
+
+  const handleSignOut = async () => {
+    await logoutCurrentSession();
+    setCurrentUser(null);
+    setData(null);
+    setProfileEmployeeId(null);
+    setChangePasswordOpen(false);
+    refreshAuthStatus();
+  };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-6">
+        <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+          <div className="h-5 w-40 rounded bg-slate-200 animate-pulse" />
+          <div className="h-4 w-full rounded bg-slate-100 animate-pulse" />
+          <div className="h-10 w-full rounded-lg bg-slate-100 animate-pulse" />
+        </div>
+      </div>
+    );
+  }
+
+  if (authError && !currentUser) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-xl border border-rose-200 bg-rose-50 p-6 text-center space-y-3">
+          <p className="text-sm font-medium text-rose-800">{authError}</p>
+          <button
+            type="button"
+            onClick={refreshAuthStatus}
+            className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-medium text-white hover:bg-rose-700"
+          >
+            {isEn ? 'Try Again' : 'পুনরায় চেষ্টা করুন'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <AuthGateView
+        needsSetup={authStatus.needsSetup}
+        factoryName={authStatus.factoryName}
+        initialLanguage={authStatus.language}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setActiveTab(getFirstAllowedNavTab(user));
+          setSettingsSubTab(getFirstAllowedSettingsTab(user));
+        }}
+      />
+    );
+  }
+
+  if (currentUser.mustChangePassword) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-6">
+        <ChangePasswordModal
+          open={true}
+          forced={true}
+          username={currentUser.username}
+          language={lang}
+          onClose={() => {}}
+          onPasswordChanged={(_newToken, updatedUser) => {
+            setCurrentUser(updatedUser);
+            setActiveTab(getFirstAllowedNavTab(updatedUser));
+            setSettingsSubTab(getFirstAllowedSettingsTab(updatedUser));
+          }}
+          onSignOut={handleSignOut}
+        />
+      </div>
+    );
+  }
+
+  const effectivePermissions = resolveEffectivePermissions(currentUser);
+  const roleLabel = getRoleDisplayLabel(currentUser, isEn);
+  const deptScopeCount = Array.isArray(currentUser.allowedDepartments)
+    ? currentUser.allowedDepartments.length
+    : 0;
+  const deptScopeText =
+    deptScopeCount > 0
+      ? isEn
+        ? `${deptScopeCount} ${deptScopeCount === 1 ? 'Dept' : 'Depts'}`
+        : `${deptScopeCount}টি ডিপার্টমেন্ট`
+      : '';
+
+  return (
+    <div className="min-h-screen w-full overflow-x-clip flex bg-slate-50 text-slate-900 print:block print:min-h-0 print:overflow-visible print:bg-white">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden no-print"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Sidebar Navigation */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-full flex-col">
+          {/* Brand Header */}
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <div className="min-w-0">
+              <div className="text-sm font-bold tracking-tight text-slate-900 truncate">
+                Corporate Payroll
+              </div>
+              <div className="text-[11px] font-medium text-slate-500 truncate">
+                {isEn ? 'Corporate HR & Payroll System' : 'কর্পোরেট বেতন ও মানবসম্পদ সিস্টেম'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
+              aria-label={isEn ? 'Close menu' : 'মেনু বন্ধ করুন'}
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Nav Links */}
+          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectNav(item.id)}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                    isActive
+                      ? 'bg-teal-700 text-white'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                  <span className="truncate">{lang === 'en' ? item.labelEn : item.labelBn}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Factory Footer Note */}
+          <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
+            <div className="font-semibold text-slate-800 truncate">
+              {data?.settings.factoryName || (isEn ? 'Padma Apparels Ltd.' : 'পদ্মা অ্যাপারেলস লিমিটেড')}
+            </div>
+            <div className="mt-0.5 text-[11px] truncate">
+              {currentUser.displayName} · {roleLabel}
+              {deptScopeText ? ` · ${deptScopeText}` : ''}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip print:block print:overflow-visible">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
+              aria-label={isEn ? 'Open menu' : 'মেনু খুলুন'}
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-base font-bold text-slate-900 truncate sm:text-lg">
+                {lang === 'en' ? currentNav?.labelEn : currentNav?.labelBn}
+              </h1>
+            </div>
+          </div>
+
+          {/* Right Controls: Month/Year + Account Session */}
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5">
+              <Calendar className="hidden h-4 w-4 text-slate-400 sm:block" />
+              <select
+                aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
+              >
+                {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
+                  <option key={mName} value={idx + 1}>
+                    {mName}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
+              >
+                {[2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030].map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="hidden md:flex items-center gap-2 border-l border-slate-200 pl-3 text-xs text-slate-600 whitespace-nowrap">
+              <span className="font-semibold text-slate-800 max-w-[140px] truncate">
+                {currentUser.displayName}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{roleLabel}</span>
+              {deptScopeText && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-slate-500">{deptScopeText}</span>
+                </>
+              )}
+            </div>
+
+            {currentUser.id > 0 && (
+              <button
+                type="button"
+                onClick={() => setChangePasswordOpen(true)}
+                title={isEn ? 'Change Password' : 'পাসওয়ার্ড পরিবর্তন'}
+                aria-label={isEn ? 'Change Password' : 'পাসওয়ার্ড পরিবর্তন'}
+                className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+              >
+                <KeyRound className="h-4 w-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{isEn ? 'Sign Out' : 'লগআউট'}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Viewport */}
+        <main
+          className={
+            profileOverlaySubView === 'attendance'
+              ? 'flex-1 p-4 sm:p-6 print:p-0 no-print'
+              : 'flex-1 p-4 sm:p-6 print:p-0'
+          }
+        >
+          {error ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center">
+              <p className="text-sm font-medium text-rose-800">{error}</p>
+              <button
+                type="button"
+                onClick={fetchData}
+                className="mt-3 rounded-lg bg-rose-600 px-4 py-2 text-xs font-medium text-white hover:bg-rose-700"
+              >
+                {isEn ? 'Try Again' : 'পুনরায় চেষ্টা করুন'}
+              </button>
+            </div>
+          ) : loading && !data ? (
+            <div className="space-y-4">
+              <div className="h-32 rounded-xl border border-slate-200 bg-white animate-pulse" />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-28 rounded-xl border border-slate-200 bg-white animate-pulse" />
+                ))}
+              </div>
+            </div>
+          ) : data ? (
+            <>
+              {activeTab === 'dashboard' && canAccessNavTab(currentUser, 'dashboard') && (
+                <DashboardView
+                  settings={data.settings}
+                  employees={data.employees}
+                  monthConfig={data.monthConfig}
+                  attendance={data.attendance}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  salaryRows={salaryRows}
+                  userRole={currentUser.role}
+                  currentUser={currentUser}
+                  onNavigate={handleSelectNav}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'employees' && canAccessNavTab(currentUser, 'employees') && (
+                <EmployeeManagementView
+                  settings={data.settings}
+                  departments={data.departments}
+                  designations={data.designations || []}
+                  salaryGrades={data.salaryGrades || []}
+                  shifts={data.shifts || []}
+                  employees={data.employees}
+                  defaultYear={selectedYear}
+                  defaultMonth={selectedMonth}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'employees', 'manage')
+                  }
+                  onRefresh={fetchData}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'attendance' && canAccessNavTab(currentUser, 'attendance') && (
+                <AttendanceView
+                  settings={data.settings}
+                  employees={data.employees}
+                  monthConfig={data.monthConfig}
+                  attendance={data.attendance}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  salaryRows={salaryRows}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'attendance', 'manage')
+                  }
+                  onRefresh={fetchData}
+                  onNavigateToSettings={(subTab) => {
+                    if (canAccessSettingsTab(currentUser, subTab)) {
+                      setSettingsSubTab(subTab);
+                      setActiveTab('settings');
+                    }
+                  }}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'ot' && canAccessNavTab(currentUser, 'ot') && (
+                <OtManagementView
+                  settings={data.settings}
+                  monthConfig={data.monthConfig}
+                  salaryRows={salaryRows}
+                  adjustments={data.adjustments}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'overtime', 'manage')
+                  }
+                  onRefresh={fetchData}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'bonus' && canAccessNavTab(currentUser, 'bonus') && (
+                <BonusManagementView
+                  settings={data.settings}
+                  monthConfig={data.monthConfig}
+                  salaryRows={salaryRows}
+                  adjustments={data.adjustments}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'bonus', 'manage')
+                  }
+                  onRefresh={fetchData}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'salary-sheet' && canAccessNavTab(currentUser, 'salary-sheet') && (
+                <SalarySheetView
+                  settings={data.settings}
+                  monthConfig={data.monthConfig}
+                  salaryRows={salaryRows}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  onOpenPayslip={handleOpenPayslip}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'salary-slip' && canAccessNavTab(currentUser, 'salary-slip') && (
+                <SalarySlipView
+                  settings={data.settings}
+                  monthConfig={data.monthConfig}
+                  salaryRows={salaryRows}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  initialEmployeeId={payslipEmpId}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'reports' && canAccessNavTab(currentUser, 'reports') && (
+                <ReportsView
+                  settings={data.settings}
+                  employees={data.employees}
+                  monthConfig={data.monthConfig}
+                  salaryRows={salaryRows}
+                  salaryGrades={data.salaryGrades || []}
+                  shifts={data.shifts || []}
+                  userRole={currentUser.role}
+                  currentUser={currentUser}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'settings' && canAccessNavTab(currentUser, 'settings') && (
+                <SettingsView
+                  settings={data.settings}
+                  departments={data.departments}
+                  designations={data.designations || []}
+                  salaryGrades={data.salaryGrades || []}
+                  shifts={data.shifts || []}
+                  employees={data.employees || []}
+                  monthConfig={data.monthConfig}
+                  auditLogs={data.auditLogs}
+                  initialTab={settingsSubTab}
+                  selectedYear={selectedYear}
+                  selectedMonth={selectedMonth}
+                  userRole={currentUser.role}
+                  currentUser={currentUser}
+                  onChangeMonthYear={(y, m) => {
+                    setSelectedYear(y);
+                    setSelectedMonth(m);
+                  }}
+                  onRefresh={fetchData}
+                  onGoToBackup={() => handleSelectNav('backup')}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                  onTabChange={setSettingsSubTab}
+                />
+              )}
+              {activeTab === 'backup' && canAccessNavTab(currentUser, 'backup') && (
+                <BackupRestoreView
+                  settings={data.settings}
+                  auditLogs={data.auditLogs}
+                  onRefresh={fetchData}
+                />
+              )}
+            </>
+          ) : null}
+        </main>
+      </div>
+
+      {data && (
+        <GlobalEmployeeProfileOverlay
+          employeeId={profileEmployeeId}
+          settings={data.settings}
+          employees={data.employees}
+          departments={data.departments}
+          designations={data.designations || []}
+          salaryGrades={data.salaryGrades || []}
+          shifts={data.shifts || []}
+          defaultYear={selectedYear}
+          defaultMonth={selectedMonth}
+          userRole={currentUser.role}
+          currentUser={currentUser}
+          onClose={() => setProfileEmployeeId(null)}
+          onChangeEmployeeId={setProfileEmployeeId}
+          onRefresh={fetchData}
+          onOpenPayslip={canAccessNavTab(currentUser, 'salary-slip') ? handleOpenPayslip : undefined}
+          onSubViewChange={setProfileOverlaySubView}
+        />
+      )}
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        language={lang}
+        username={currentUser.username}
+        onClose={() => setChangePasswordOpen(false)}
+        onPasswordChanged={(_newToken, updatedUser) => {
+          setCurrentUser(updatedUser);
+        }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+services:
+  payroll-app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    volumes:
+      - payroll_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  payroll_data:

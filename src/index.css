@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Hind Siliguri', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  @page {
+    margin: 8mm;
+  }
+
+  @page thermal80 {
+    size: 80mm auto;
+    margin: 2.5mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-break-after {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .payslip-80mm-page {
+    page: thermal80;
+    width: 75mm !important;
+    max-width: 75mm !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+
+  .print-container {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .print-container .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .print-container .sticky {
+    position: static !important;
+  }
+
+  .print-container table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 9px !important;
+  }
+
+  .print-container th,
+  .print-container td {
+    padding: 3px 4px !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+  }
+
+  .print-container thead {
+    display: table-header-group;
+  }
+
+  .print-container tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-container table.print-wide-table {
+    font-size: 7.5px !important;
+    line-height: 1.2 !important;
+  }
+
+  .print-container table.print-wide-table th,
+  .print-container table.print-wide-table td {
+    padding: 2px 2.5px !important;
+    min-width: 0 !important;
+  }
+}

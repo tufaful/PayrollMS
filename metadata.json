@@ -1,0 +1,8 @@
+{
+  "name": "Corporate HR \u0026 Payroll Management System BD",
+  "description": "কর্পোরেট বেতন ও মানবসম্পদ ব্যবস্থাপনা সিস্টেম — যেকোনো কোম্পানির জন্য সম্পূর্ণ মাসিক হাজিরা, ওভারটাইম, বোনাস, স্যালারি শিট ও পে-স্লিপ ম্যানেজমেন্ট সিস্টেম।",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

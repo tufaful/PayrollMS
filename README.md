@@ -8,6 +8,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4.3-38B2AC.svg)](https://tailwindcss.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-green.svg)](https://nodejs.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-node:sqlite-003B57.svg)](https://www.sqlite.org/)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-tufaful%2FPayrollMS-informational?logo=github)](https://github.com/tufaful/PayrollMS)
 
 A full-stack enterprise corporate HR, attendance, and payroll management platform built with React, TypeScript, Express, and native Node.js SQLite. Designed for end-to-end workforce administration—from daily biometric attendance and shift rosters to overtime calculation, bonus distribution, 14-view reporting, multi-sheet Excel exports, and granular Role-Based Access Control (RBAC).
 
@@ -100,8 +101,8 @@ A full-stack enterprise corporate HR, attendance, and payroll management platfor
 
 1. **Clone the Repository & Install Dependencies**
    ```bash
-   git clone <repository-url>
-   cd corporate-hr-payroll-system
+   git clone https://github.com/tufaful/PayrollMS.git
+   cd PayrollMS
    npm install
    ```
 
@@ -175,8 +176,8 @@ To run the application natively as a managed background service:
 2. **Clone and Build the Project**:
    ```bash
    cd /var/www
-   git clone <repository-url> corporate-payroll
-   cd corporate-payroll
+   git clone https://github.com/tufaful/PayrollMS.git payroll-ms
+   cd payroll-ms
    npm install
    npm run build
    ```
@@ -242,7 +243,7 @@ To run the application natively as a managed background service:
 - **Database File**: `data/payroll.db` (operates in `WAL` mode with `busy_timeout = 5000` for high concurrency).
 - **Automated Backup Cron Job**:
   ```bash
-  0 2 * * * cp /var/www/corporate-payroll/data/payroll.db /var/backups/payroll_$(date +%F).db
+  0 2 * * * cp /var/www/payroll-ms/data/payroll.db /var/backups/payroll_$(date +%F).db
   ```
 - **Restore**: Easily import full application state via the JSON Backup & Restore interface in the application or API.
 

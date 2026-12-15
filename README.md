@@ -18,14 +18,15 @@ A full-stack enterprise corporate HR, attendance, and payroll management platfor
 
 ## 📋 Table of Contents
 1. [Key Features](#1-key-features)
-2. [Project Structure](#2-project-structure)
-3. [Local Development & Usage Guide](#3-local-development--usage-guide)
-4. [Corporate Production Deployment Guide](#4-corporate-production-deployment-guide)
+2. [Application Screenshots](#-application-screenshots)
+3. [Project Structure](#2-project-structure)
+4. [Local Development & Usage Guide](#3-local-development--usage-guide)
+5. [Corporate Production Deployment Guide](#4-corporate-production-deployment-guide)
    - [Method A: Docker & Docker Compose Deployment](#method-a-docker--docker-compose-deployment)
    - [Method B: PM2 & Nginx Reverse Proxy on Linux (On-Premise / VPS)](#method-b-pm2--nginx-reverse-proxy-on-linux-on-premise--vps)
-5. [Security & Environment Configuration (.env)](#5-security--environment-configuration-env)
-6. [Database Backup & Maintenance](#6-database-backup--maintenance)
-7. [Key API Endpoints](#7-key-api-endpoints)
+6. [Security & Environment Configuration (.env)](#5-security--environment-configuration-env)
+7. [Database Backup & Maintenance](#6-database-backup--maintenance)
+8. [Key API Endpoints](#7-key-api-endpoints)
 
 ---
 
@@ -44,7 +45,7 @@ A full-stack enterprise corporate HR, attendance, and payroll management platfor
 ### 1.3 Attendance, Shift Rosters & Biometric Import
 - Interactive monthly attendance calendar supporting `Present (P)`, `Absent (A)`, `Half-Day (H)`, `Weekly Off (W)`, `Leave (L)`, and `Holiday (G)`.
 - Custom shift schedules with start/end times, break minutes, grace periods, and night-shift allowance rates.
-- **Biometric Punch & Excel/CSV Import**: Download formatted templates and import daily punch summaries with automatic late-minute and OT calculations.
+- **Biometric Punch & Excel/CSV Import**: Natively parses original **ZKTeco USB `1_attlog.dat` / `.txt` / `.log`** punch logs, **AttendGate Daily & ERP Punches CSV** (auto-excluding superseded/ineffective rows), and **ZKBioTime / ZKTime.Net / Excel (`.xlsx`, `.xls`, `.csv`)** exports with automatic late-minute, Holiday OT, and regular OT calculations.
 
 ### 1.4 Overtime, Bonus & Monthly Payroll Processing
 - Supports both **Fixed OT Rate** and **Basic-Based (`Basic ÷ 208 × 2`)** overtime formulas, plus configurable holiday OT multipliers or fixed holiday rates.
@@ -70,6 +71,42 @@ A full-stack enterprise corporate HR, attendance, and payroll management platfor
 
 ---
 
+## 📸 Application Screenshots
+
+Here are actual screenshots of the core modules and management workspaces of the Corporate HR, Attendance & Payroll System:
+
+### 1. Executive Dashboard
+![Executive Dashboard](assets/screenshots/dashboard.png)
+
+### 2. Employee Management & Onboarding
+![Employee Management](assets/screenshots/employees.png)
+
+### 3. Daily Attendance & Biometric Punch Import
+![Attendance Management](assets/screenshots/attendance.png)
+
+### 4. Overtime (OT) Management
+![OT Management](assets/screenshots/ot.png)
+
+### 5. Bonus & Allowances
+![Bonus Management](assets/screenshots/bonus.png)
+
+### 6. Monthly Salary Sheet
+![Salary Sheet](assets/screenshots/salary-sheet.png)
+
+### 7. Individual Payslip Generation
+![Salary Slip](assets/screenshots/salary-slip.png)
+
+### 8. Reports & Multi-Sheet Exports
+![Reports Workspace](assets/screenshots/reports.png)
+
+### 9. System Settings & Configuration
+![Settings View](assets/screenshots/settings.png)
+
+### 10. Backup, Restore & Data Reset
+![Backup & Restore](assets/screenshots/backup.png)
+
+---
+
 ## 2. Project Structure
 
 ```text
@@ -83,8 +120,10 @@ A full-stack enterprise corporate HR, attendance, and payroll management platfor
 │   ├── components/            # Feature views, AuthGate, Users/Roles/Sessions console & modals
 │   ├── shared/                # Pure TypeScript payroll engine, RBAC permission constants & formatters
 │   └── utils/                 # Auth API client, Excel/CSV parsers, image compression & multi-sheet exporters
-├── data/                      # SQLite database directory (created automatically at runtime)
-├── Dockerfile                 # Multi-layer Node 22 production container with healthcheck
+├── assets/screenshots/        # Actual application screenshots displayed in README
+├── data/                      # SQLite database directory (created automatically at runtime, gitignored)
+├── 1_attlog.dat               # Sample ZKTeco USB biometric punch log for quick testing
+├── Dockerfile                 # Node 22 production container with /api/health healthcheck
 ├── docker-compose.yml         # Docker Compose setup with persistent volume
 └── package.json               # Scripts and dependencies
 ```

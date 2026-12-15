@@ -117,7 +117,7 @@ const buildEmptyForm = (
   defaultOffDays: [],
   department: defaultDepartment,
   designation: defaultDesignation,
-  section: 'Line-01',
+  section: '',
   joiningDate: new Date().toISOString().slice(0, 10),
   basicSalary: '8000',
   houseRent: '4000',
@@ -390,7 +390,7 @@ export default function EmployeeFormModal({
       setFormError(
         isEn
           ? 'Employee ID and Full Name are required.'
-          : 'শ্রমিক আইডি এবং শ্রমিকের নাম অবশ্যই পূরণ করতে হবে।'
+          : 'কর্মী আইডি এবং কর্মীর নাম অবশ্যই পূরণ করতে হবে।'
       );
       return;
     }
@@ -521,8 +521,8 @@ export default function EmployeeFormModal({
                   ? 'Update Employee Profile'
                   : 'New Employee Onboarding & Registration'
                 : editingEmployee
-                  ? 'শ্রমিকের তথ্য আপডেট করুন'
-                  : 'নতুন শ্রমিক নিয়োগ ও নিবন্ধন'}
+                  ? 'কর্মীর তথ্য আপডেট করুন'
+                  : 'নতুন কর্মী নিয়োগ ও নিবন্ধন'}
             </h3>
             <p className="text-xs text-slate-500">
               {isEn
@@ -570,7 +570,7 @@ export default function EmployeeFormModal({
                       <div className="relative">
                         <img
                           src={form.photo}
-                          alt={isEn ? 'Employee photo' : 'শ্রমিকের ছবি'}
+                          alt={isEn ? 'Employee photo' : 'কর্মীর ছবি'}
                           className="h-28 w-28 rounded-xl object-cover border-2 border-teal-600 shadow-sm"
                         />
                         {photoCompressionNote && (
@@ -622,7 +622,7 @@ export default function EmployeeFormModal({
                 <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 w-full">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Employee ID *' : 'শ্রমিকের আইডি (Employee ID) *'}
+                      {isEn ? 'Employee ID *' : 'কর্মীর আইডি (Employee ID) *'}
                     </label>
                     <input
                       type="text"
@@ -642,7 +642,7 @@ export default function EmployeeFormModal({
                       type="text"
                       value={form.punchCardId}
                       onChange={(e) => setForm({...form, punchCardId: e.target.value})}
-                      placeholder={isEn ? 'Punch or RFID ID, e.g. 10429' : 'পাঞ্চ বা RFID আইডি, যেমন: 10429'}
+                      placeholder={isEn ? 'ZKTeco / Biometric ID, e.g. 1001' : 'ZKTeco / বায়োমেট্রিক আইডি, যেমন: 1001'}
                       className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                     />
                   </div>
@@ -662,7 +662,7 @@ export default function EmployeeFormModal({
 
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Employee Full Name *' : 'শ্রমিকের পূর্ণ নাম (বাংলা / English) *'}
+                      {isEn ? 'Employee Full Name *' : 'কর্মীর পূর্ণ নাম (বাংলা / English) *'}
                     </label>
                     <input
                       type="text"
@@ -671,8 +671,8 @@ export default function EmployeeFormModal({
                       onChange={(e) => setForm({...form, name: e.target.value})}
                       placeholder={
                         isEn
-                          ? 'e.g., Aklima Khatun'
-                          : 'যেমন: মোছাঃ আকলিমা খাতুন (Aklima Khatun)'
+                          ? 'e.g., Farhana Rahman'
+                          : 'যেমন: ফারহানা রহমান (Farhana Rahman)'
                       }
                       className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                     />
@@ -843,13 +843,13 @@ export default function EmployeeFormModal({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">
-                    {isEn ? 'Section / Line' : 'সেকশন / লাইন'}
+                    {isEn ? 'Section / Unit' : 'সেকশন / ইউনিট'}
                   </label>
                   <input
                     type="text"
                     value={form.section}
                     onChange={(e) => setForm({...form, section: e.target.value})}
-                    placeholder="Line-01 / Floor-A"
+                    placeholder={isEn ? 'e.g., Unit-A / Branch-01 / Floor-2' : 'যেমন: ইউনিট-এ / শাখা-০১ / ফ্লোর-২'}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                   />
                 </div>
@@ -897,8 +897,8 @@ export default function EmployeeFormModal({
                 <div className="sm:col-span-2 lg:col-span-4">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {isEn
-                      ? 'Personal Weekly Off Days (leave blank to use factory default weekly holidays)'
-                      : 'ব্যক্তিগত সাপ্তাহিক ছুটি (ফাঁকা রাখলে কারখানার সাধারণ সাপ্তাহিক ছুটি কার্যকর)'}
+                      ? 'Personal Weekly Off Days (leave blank to use organization default weekly holidays)'
+                      : 'ব্যক্তিগত সাপ্তাহিক ছুটি (ফাঁকা রাখলে প্রতিষ্ঠানের সাধারণ সাপ্তাহিক ছুটি কার্যকর)'}
                   </label>
                   <div className="grid grid-cols-7 gap-1">
                     {(isEn ? ENGLISH_WEEKDAYS_SHORT : BENGALI_WEEKDAYS_SHORT).map((dayName, idx) => {
@@ -1159,7 +1159,7 @@ export default function EmployeeFormModal({
                     {form.isAttendanceBonusEligible ? (
                       isEn ? (
                         <span>
-                          Leave blank to use factory default (
+                          Leave blank to use organization default (
                           <span className="font-mono-num font-semibold text-teal-700">
                             {formatBDT(settings.defaultAttendanceBonus, settings.currency)}
                           </span>
@@ -1167,7 +1167,7 @@ export default function EmployeeFormModal({
                         </span>
                       ) : (
                         <span>
-                          খালি রাখলে ফ্যাক্টরি ডিফল্ট (
+                          খালি রাখলে প্রতিষ্ঠানের ডিফল্ট (
                           <span className="font-mono-num font-semibold text-teal-700">
                             {formatBDT(settings.defaultAttendanceBonus, settings.currency)}
                           </span>
@@ -1218,7 +1218,7 @@ export default function EmployeeFormModal({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700">
-                        {isEn ? 'Relation to Employee' : 'শ্রমিকের সাথে সম্পর্ক'}
+                        {isEn ? 'Relation to Employee' : 'কর্মীর সাথে সম্পর্ক'}
                       </label>
                       <input
                         type="text"
@@ -1343,7 +1343,7 @@ export default function EmployeeFormModal({
                     list="education-list-modal"
                     value={form.education}
                     onChange={(e) => setForm({...form, education: e.target.value})}
-                    placeholder={isEn ? 'e.g., SSC / Class 8' : 'যেমন: এসএসসি (SSC) / ৮ম শ্রেণি'}
+                    placeholder={isEn ? 'e.g., HSC / Honors / Diploma / SSC' : 'যেমন: এইচএসসি / স্নাতক / ডিপ্লোমা / এসএসসি'}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                   />
                   <datalist id="education-list-modal">
@@ -1363,8 +1363,8 @@ export default function EmployeeFormModal({
                     onChange={(e) => setForm({...form, experienceDetails: e.target.value})}
                     placeholder={
                       isEn
-                        ? 'e.g., 2 yrs Sewing Operator at Standard Group'
-                        : 'যেমন: স্ট্যান্ডার্ড গ্রুপে ২ বছর সুইং অপারেটর'
+                        ? 'e.g., 2 yrs Executive at ABC Ltd.'
+                        : 'যেমন: এবিসি লিমিটেডে ২ বছর এক্সিকিউটিভ'
                     }
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                   />

@@ -6,3 +6,14 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local SQLite database & runtime state (do not commit credentials or production data)
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Workspace/editor temp files & lockfile drift
+.aistudio/
+public/assets/aistudio/
+bun.lock

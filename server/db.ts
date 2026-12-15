@@ -1762,7 +1762,7 @@ function ensureDemoEmployeesUpdatedToRecruitmentV2(): void {
       nomineeNid = COALESCE(NULLIF(TRIM(nomineeNid), ''), ?),
       education = COALESCE(NULLIF(TRIM(education), ''), ?),
       experienceDetails = COALESCE(NULLIF(TRIM(experienceDetails), ''), ?),
-      punchCardId = CASE WHEN TRIM(COALESCE(punchCardId, '')) IN ('', 'P-1001') THEN ? ELSE punchCardId END,
+      punchCardId = CASE WHEN TRIM(COALESCE(punchCardId, '')) IN ('', 'P-1001', 'PC-1001') THEN ? ELSE punchCardId END,
       defaultShiftId = COALESCE(defaultShiftId, ?),
       defaultOffDays = CASE WHEN defaultOffDays IS NULL OR TRIM(defaultOffDays) IN ('', '[]') THEN ? ELSE defaultOffDays END,
       salaryGradeId = COALESCE(salaryGradeId, ?),
@@ -2104,6 +2104,39 @@ export function ensureRolesInitialized(): void {
   }
 }
 
+function ensureNumericPunchCardIdsV1(): void {
+  const alreadyMigrated = db
+    .prepare("SELECT value FROM meta WHERE key = 'zkteco_numeric_punch_card_v1'")
+    .get();
+  if (alreadyMigrated) return;
+
+  const rows = db
+    .prepare("SELECT employeeId, punchCardId FROM employees WHERE TRIM(COALESCE(punchCardId, '')) != ''")
+    .all() as Array<{employeeId: string; punchCardId: string}>;
+
+  const now = new Date().toISOString();
+  const updateStmt = db.prepare(
+    'UPDATE employees SET punchCardId = ?, updatedAt = ? WHERE employeeId = ?'
+  );
+
+  db.exec('BEGIN');
+  try {
+    for (const row of rows) {
+      const m = /^(?:PC|P)-(\d+)$/i.exec(row.punchCardId.trim());
+      if (m) {
+        updateStmt.run(m[1], now, row.employeeId);
+      }
+    }
+    db.prepare(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES ('zkteco_numeric_punch_card_v1', '1')"
+    ).run();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 export function seedInitialDataIfNeeded(): void {
   ensureRolesInitialized();
   ensureDepartmentsInitialized();
@@ -2113,6 +2146,7 @@ export function seedInitialDataIfNeeded(): void {
   ensureDemoEmployeesUpdatedToRecruitmentV2();
   ensureFivePerDeptDemoSeededV3();
   ensureEnglishLabelsMigrationV1();
+  ensureNumericPunchCardIdsV1();
 
   const seeded = db.prepare("SELECT value FROM meta WHERE key = 'seeded_v1'").get();
   const empCount = db.prepare('SELECT COUNT(*) as cnt FROM employees').get() as {cnt: number};

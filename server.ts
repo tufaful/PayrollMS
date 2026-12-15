@@ -5864,10 +5864,12 @@ async function startServer() {
   });
 }
 
-// 5b. Biometric Punch Machine CSV/Excel Import Endpoint
+// 5b. Biometric Punch Machine (ZKTeco / CSV / Excel) Import Endpoint
 app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
   try {
     const monthKey = sanitizeString(req.body.monthKey, 10);
+    const conflictPolicy =
+      req.body.conflictPolicy === 'fill_missing' ? 'fill_missing' : 'overwrite';
     const summaries = req.body.summaries as Array<{
       employeeId?: unknown;
       date?: unknown;
@@ -5917,6 +5919,20 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
       rosterByEmpDay.set(`${r.employeeId}_${r.day}`, r);
     });
 
+    const existingRows = db
+      .prepare('SELECT employeeId, day, status, inTime, outTime FROM attendance WHERE monthKey = ?')
+      .all(monthKey) as Array<{
+      employeeId: string;
+      day: number;
+      status: AttendanceStatus;
+      inTime: string;
+      outTime: string;
+    }>;
+    const existingByEmpDay = new Map<string, (typeof existingRows)[number]>();
+    for (const row of existingRows) {
+      existingByEmpDay.set(`${row.employeeId}_${row.day}`, row);
+    }
+
     const upsertStmt = db.prepare(
       `INSERT INTO attendance (
          monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
@@ -5932,6 +5948,7 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
     );
 
     let updatedCount = 0;
+    let skippedCount = 0;
     const affectedEmps = new Set<string>();
 
     db.exec('BEGIN');
@@ -5950,6 +5967,20 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
 
         const inTime = sanitizeOptionalTimeHHMM(s.inTime, 'IN time');
         const outTime = sanitizeOptionalTimeHHMM(s.outTime, 'OUT time');
+        if (!inTime && !outTime) continue;
+
+        const existing = existingByEmpDay.get(`${employeeId}_${day}`);
+        if (
+          conflictPolicy === 'fill_missing' &&
+          existing &&
+          (Boolean(existing.inTime) ||
+            Boolean(existing.outTime) ||
+            existing.status === 'P' ||
+            existing.status === 'H')
+        ) {
+          skippedCount++;
+          continue;
+        }
 
         const resolved = resolveEmployeeDayRoster({
           year,
@@ -5961,7 +5992,13 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
           shiftById,
         });
 
-        const status: AttendanceStatus = resolved.isWeeklyOff ? 'P' : 'P';
+        // Preserve Government Holiday (G) or Weekly Off (W) so Holiday OT is computed accurately
+        const status: AttendanceStatus =
+          existing?.status === 'G'
+            ? 'G'
+            : resolved.isWeeklyOff
+              ? 'W'
+              : 'P';
 
         const metrics = calculateAttendanceTimeMetrics({
           status,
@@ -6007,8 +6044,8 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
         monthKey,
         'BIOMETRIC_PUNCH_IMPORT',
         msg(
-          `${monthKey} মাসে বায়োমেট্রিক পাঞ্চ মেশিন থেকে ${updatedCount}টি হাজিরা রেকর্ড সফলভাবে ইমপোর্ট করা হয়েছে`,
-          `Imported ${updatedCount} attendance records from biometric punch machine for ${monthKey}`
+          `${monthKey} মাসে বায়োমেট্রিক পাঞ্চ মেশিন থেকে ${updatedCount}টি হাজিরা রেকর্ড ইমপোর্ট করা হয়েছে${skippedCount > 0 ? ` (${skippedCount}টি বিদ্যমান রেকর্ড অপরিবর্তিত)` : ''}`,
+          `Imported ${updatedCount} attendance records from biometric punch machine for ${monthKey}${skippedCount > 0 ? ` (${skippedCount} existing skipped)` : ''}`
         )
       );
       refreshMonthHashIfUnlocked(monthKey);
@@ -6020,6 +6057,7 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
 
     res.json({
       updatedCount,
+      skippedCount,
       attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
       adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
     });

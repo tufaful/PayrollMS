@@ -1,7 +1,14 @@
 {
-  "name": "react-example",
+  "name": "corporate-payroll-ms",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Corporate HR, Attendance & Payroll Management System with ZKTeco Biometric Import and RBAC",
+  "author": "Tufaful Ambia",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tufaful/PayrollMS.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.5.0"

@@ -8,9 +8,10 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4.3-38B2AC.svg)](https://tailwindcss.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-green.svg)](https://nodejs.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-node:sqlite-003B57.svg)](https://www.sqlite.org/)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![GitHub Repo](https://img.shields.io/badge/GitHub-tufaful%2FPayrollMS-informational?logo=github)](https://github.com/tufaful/PayrollMS)
 
-A full-stack enterprise corporate HR, attendance, and payroll management platform built with React, TypeScript, Express, and native Node.js SQLite. Designed for end-to-end workforce administration—from daily biometric attendance and shift rosters to overtime calculation, bonus distribution, 14-view reporting, multi-sheet Excel exports, and granular Role-Based Access Control (RBAC).
+A full-stack enterprise corporate HR, attendance, and payroll management platform built with React, TypeScript, Express, and native Node.js SQLite. Designed for end-to-end workforce administration—from daily biometric attendance (ZKTeco USB `attlog.dat`, AttendGate & Excel/CSV) and shift rosters to overtime calculation, bonus distribution, 14-view reporting, multi-sheet Excel exports, and granular Role-Based Access Control (RBAC).
 
 </div>
 
@@ -27,6 +28,7 @@ A full-stack enterprise corporate HR, attendance, and payroll management platfor
 6. [Security & Environment Configuration (.env)](#5-security--environment-configuration-env)
 7. [Database Backup & Maintenance](#6-database-backup--maintenance)
 8. [Key API Endpoints](#7-key-api-endpoints)
+9. [License](#8-license)
 
 ---
 
@@ -113,19 +115,23 @@ Here are actual screenshots of the core modules and management workspaces of the
 ├── server.ts                  # Express server entry point, RBAC middleware & API routes
 ├── server/
 │   ├── auth.ts                # Password hashing, strength validation, session signing & RBAC helpers
-│   └── db.ts                  # SQLite schema, migrations, roles, users, sessions, audit helpers & queries
+│   ├── db.ts                  # SQLite schema, migrations, roles, users, sessions, audit helpers & queries
+│   └── demoEmployeesSeed.ts   # Initial demo workforce seed data (numeric ZKTeco punch IDs 1001–1045)
 ├── src/
 │   ├── App.tsx                # Application shell, forced password reset gate & role-aware navigation
 │   ├── index.css              # Tailwind CSS v4 entry & print rules
 │   ├── components/            # Feature views, AuthGate, Users/Roles/Sessions console & modals
 │   ├── shared/                # Pure TypeScript payroll engine, RBAC permission constants & formatters
-│   └── utils/                 # Auth API client, Excel/CSV parsers, image compression & multi-sheet exporters
-├── assets/screenshots/        # Actual application screenshots displayed in README
+│   └── utils/                 # Auth client, ZKTeco/AttendGate/Excel parsers, image compression & exporters
+├── assets/screenshots/        # Actual wide-angle module screenshots displayed in README
+├── samples/
+│   └── 1_attlog.dat           # Sample ZKTeco USB biometric punch log for quick import testing
 ├── data/                      # SQLite database directory (created automatically at runtime, gitignored)
-├── 1_attlog.dat               # Sample ZKTeco USB biometric punch log for quick testing
+├── .env.example               # Template for environment variables (no secrets)
 ├── Dockerfile                 # Node 22 production container with /api/health healthcheck
 ├── docker-compose.yml         # Docker Compose setup with persistent volume
-└── package.json               # Scripts and dependencies
+├── LICENSE                    # Apache License 2.0
+└── package.json               # Project metadata, scripts, and dependencies
 ```
 
 ---
@@ -315,3 +321,19 @@ To run the application natively as a managed background service:
 | `DELETE` | `/api/month-config/selective` | Clear specific records for a single month |
 | `GET` / `POST` | `/api/backup`, `/api/restore` | Export or restore full SQLite JSON snapshots |
 | `GET` / `POST` | `/api/system/reset-summary`, `/api/system/custom-reset`, `/api/system/reset-all` | Inspect row counts, run selective resets, or reset database |
+
+---
+
+## 8. License
+
+This project is licensed under the **Apache License 2.0** — see the [LICENSE](LICENSE) file for full details.
+
+```text
+Copyright 2026 Tufaful Ambia
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+```

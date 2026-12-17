@@ -42,10 +42,14 @@ import {
   type AttendanceStatus,
   type CalculatedSalaryRow,
   type Employee,
+  hasModulePermission,
+  type AuthUser,
   type MonthConfig,
   type RosterEntry,
   type ShiftDefinition,
+  type UserRole,
 } from '../shared/payrollEngine';
+import {canAccessNavTab, resolveEffectivePermissions} from '../utils/authClient';
 
 export type NavTab =
   | 'dashboard'
@@ -71,6 +75,8 @@ interface DashboardViewProps {
   shifts: ShiftDefinition[];
   rosterEntries: RosterEntry[];
   salaryRows: CalculatedSalaryRow[];
+  userRole?: UserRole;
+  currentUser?: AuthUser | null;
   onNavigate: (tab: NavTab) => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -166,11 +172,20 @@ export default function DashboardView({
   shifts,
   rosterEntries,
   salaryRows,
+  userRole = 'admin',
+  currentUser = null,
   onNavigate,
   onOpenEmployeeProfile,
 }: DashboardViewProps) {
   const isEn = settings.language === 'en';
-  const [dashboardMode, setDashboardMode] = useState<DashboardMode>('daily');
+  const effectiveUser = currentUser || userRole;
+  const effectivePerms = resolveEffectivePermissions(effectiveUser);
+  const [dashboardMode, setDashboardMode] = useState<DashboardMode>(() =>
+    !hasModulePermission(effectivePerms, 'attendance', 'view') &&
+    hasModulePermission(effectivePerms, 'payroll', 'view')
+      ? 'monthly'
+      : 'daily'
+  );
   const [breakdownTab, setBreakdownTab] = useState<BreakdownTab>('department');
   const [alertTab, setAlertTab] = useState<AlertTab>('absent');
   const [alertSearch, setAlertSearch] = useState('');
@@ -921,22 +936,26 @@ export default function DashboardView({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('attendance')}
-                    className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <CalendarDays className="h-4 w-4" />
-                    {isEn ? 'Open Daily In/Out Sheet' : 'দৈনিক ইন-আউট শিট'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('reports')}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="h-4 w-4" />
-                    {isEn ? 'Attendance Reports' : 'বিস্তারিত রিপোর্ট'}
-                  </button>
+                  {canAccessNavTab(effectiveUser, 'attendance') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('attendance')}
+                      className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <CalendarDays className="h-4 w-4" />
+                      {isEn ? 'Open Daily In/Out Sheet' : 'দৈনিক ইন-আউট শিট'}
+                    </button>
+                  )}
+                  {canAccessNavTab(effectiveUser, 'reports') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('reports')}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="h-4 w-4" />
+                      {isEn ? 'Attendance Reports' : 'বিস্তারিত রিপোর্ট'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1221,13 +1240,15 @@ export default function DashboardView({
                   <p className="text-sm text-slate-500">
                     {isEn ? 'No active workers found.' : 'কোনো সক্রিয় শ্রমিক পাওয়া যায়নি।'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('employees')}
-                    className="mt-3 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 cursor-pointer"
-                  >
-                    {isEn ? 'Add First Worker' : 'প্রথম শ্রমিক যোগ করুন'}
-                  </button>
+                  {canAccessNavTab(effectiveUser, 'employees') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('employees')}
+                      className="mt-3 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 cursor-pointer"
+                    >
+                      {isEn ? 'Add First Worker' : 'প্রথম শ্রমিক যোগ করুন'}
+                    </button>
+                  )}
                 </div>
               ) : breakdownTab === 'department' ? (
                 <div className="overflow-x-auto">
@@ -1539,14 +1560,16 @@ export default function DashboardView({
                     ? `Showing ${filteredAlerts.length} workers`
                     : `মোট ${filteredAlerts.length} জন`}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('attendance')}
-                  className="inline-flex items-center gap-1 font-medium text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap"
-                >
-                  {isEn ? 'Manage in Attendance' : 'হাজিরা শিটে দেখুন'}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
+                {canAccessNavTab(effectiveUser, 'attendance') && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('attendance')}
+                    className="inline-flex items-center gap-1 font-medium text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {isEn ? 'Manage in Attendance' : 'হাজিরা শিটে দেখুন'}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1607,22 +1630,26 @@ export default function DashboardView({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('salary-sheet')}
-                    className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="h-4 w-4" />
-                    {isEn ? 'View Salary Sheet' : 'বেতন শিট দেখুন'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('salary-slip')}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Receipt className="h-4 w-4" />
-                    {isEn ? 'Salary Slip' : 'স্যালারি স্লিপ'}
-                  </button>
+                  {canAccessNavTab(effectiveUser, 'salary-sheet') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('salary-sheet')}
+                      className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="h-4 w-4" />
+                      {isEn ? 'View Salary Sheet' : 'বেতন শিট দেখুন'}
+                    </button>
+                  )}
+                  {canAccessNavTab(effectiveUser, 'salary-slip') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('salary-slip')}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Receipt className="h-4 w-4" />
+                      {isEn ? 'Salary Slip' : 'স্যালারি স্লিপ'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1795,13 +1822,15 @@ export default function DashboardView({
                   <p className="text-sm text-slate-500">
                     {isEn ? 'No active workers found.' : 'কোনো সক্রিয় শ্রমিক পাওয়া যায়নি।'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('employees')}
-                    className="mt-3 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 cursor-pointer"
-                  >
-                    {isEn ? 'Add First Worker' : 'প্রথম শ্রমিক যোগ করুন'}
-                  </button>
+                  {canAccessNavTab(effectiveUser, 'employees') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('employees')}
+                      className="mt-3 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 cursor-pointer"
+                    >
+                      {isEn ? 'Add First Worker' : 'প্রথম শ্রমিক যোগ করুন'}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -1911,7 +1940,9 @@ export default function DashboardView({
                       : 'Excel, CSV বা PDF আকারে প্রিন্ট ও এক্সপোর্ট করুন',
                     tab: 'salary-sheet' as NavTab,
                   },
-                ].map((item) => (
+                ]
+                  .filter((item) => canAccessNavTab(effectiveUser, item.tab))
+                  .map((item) => (
                   <button
                     key={item.tab}
                     type="button"

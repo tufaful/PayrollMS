@@ -37,6 +37,242 @@ export type PayableDaysMode = 'fixed_30' | 'calendar_days' | 'working_days' | 'c
 export type DeductionBasis = 'basic' | 'gross';
 export type OtFormulaMode = 'fixed_rate' | 'basic_based';
 export type AppLanguage = 'bn' | 'en';
+export type UserRole = string;
+
+export type PermissionModule =
+  | 'dashboard'
+  | 'employees'
+  | 'attendance'
+  | 'overtime'
+  | 'bonus'
+  | 'payroll'
+  | 'reports'
+  | 'organization'
+  | 'system';
+
+export type PermissionLevel = 'none' | 'view' | 'manage';
+export type RolePermissions = Record<PermissionModule, PermissionLevel>;
+
+export interface PermissionModuleDefinition {
+  key: PermissionModule;
+  labelEn: string;
+  labelBn: string;
+  descEn: string;
+  descBn: string;
+  supportsManage: boolean;
+}
+
+export const PERMISSION_MODULES: PermissionModuleDefinition[] = [
+  {
+    key: 'dashboard',
+    labelEn: 'Dashboard',
+    labelBn: 'ড্যাশবোর্ড',
+    descEn: 'Overview KPIs and daily/monthly summaries',
+    descBn: 'মূল সারসংক্ষেপ ও দৈনিক/মাসিক সূচক দেখা',
+    supportsManage: false,
+  },
+  {
+    key: 'employees',
+    labelEn: 'Employees',
+    labelBn: 'কর্মী ব্যবস্থাপনা',
+    descEn: 'Worker profiles, documents, and onboarding',
+    descBn: 'কর্মীর প্রোফাইল, তথ্য ও নতুন নিয়োগ',
+    supportsManage: true,
+  },
+  {
+    key: 'attendance',
+    labelEn: 'Attendance & Roster',
+    labelBn: 'দৈনিক হাজিরা ও রোস্টার',
+    descEn: 'Daily attendance grid, shifts roster, and punch import',
+    descBn: 'দৈনিক হাজিরা, শিফট রোস্টার ও পাঞ্চ ইমপোর্ট',
+    supportsManage: true,
+  },
+  {
+    key: 'overtime',
+    labelEn: 'Overtime (OT)',
+    labelBn: 'ওভারটাইম হিসাব',
+    descEn: 'Extra OT hours and daily OT adjustments',
+    descBn: 'দৈনিক ও অতিরিক্ত ওভারটাইম হিসাব ও এডিট',
+    supportsManage: true,
+  },
+  {
+    key: 'bonus',
+    labelEn: 'Bonus & Deductions',
+    labelBn: 'বোনাস ও কর্তন',
+    descEn: 'Festival, production, attendance bonus and deductions',
+    descBn: 'উৎসব, হাজিরা, প্রোডাকশন বোনাস ও কর্তন',
+    supportsManage: true,
+  },
+  {
+    key: 'payroll',
+    labelEn: 'Payroll & Salary',
+    labelBn: 'বেতন শিট ও স্লিপ',
+    descEn: 'Salary sheets, payslips, grades, and monthly locks',
+    descBn: 'বেতন শিট, পে-স্লিপ, গ্রেড ও মাস লক',
+    supportsManage: true,
+  },
+  {
+    key: 'reports',
+    labelEn: 'Reports & Export',
+    labelBn: 'রিপোর্ট ও এক্সপোর্ট',
+    descEn: 'Compliance, attendance, payroll reports and Excel export',
+    descBn: 'কমপ্লায়েন্স, হাজিরা ও বেতন রিপোর্ট ও এক্সপোর্ট',
+    supportsManage: true,
+  },
+  {
+    key: 'organization',
+    labelEn: 'Organization & Shifts',
+    labelBn: 'প্রতিষ্ঠান ও শিফট',
+    descEn: 'Departments, designations, and shift schedules',
+    descBn: 'ডিপার্টমেন্ট, পদবি এবং শিফট সময়সূচি',
+    supportsManage: true,
+  },
+  {
+    key: 'system',
+    labelEn: 'System, Users & Backup',
+    labelBn: 'সিস্টেম, ইউজার ও ব্যাকআপ',
+    descEn: 'Company settings, backups, users, roles, and security logs',
+    descBn: 'কোম্পানি সেটিংস, ব্যাকআপ, ইউজার-রোল ও সিকিউরিটি লগ',
+    supportsManage: true,
+  },
+];
+
+export const FULL_ADMIN_PERMISSIONS: RolePermissions = {
+  dashboard: 'view',
+  employees: 'manage',
+  attendance: 'manage',
+  overtime: 'manage',
+  bonus: 'manage',
+  payroll: 'manage',
+  reports: 'manage',
+  organization: 'manage',
+  system: 'manage',
+};
+
+export const DEFAULT_ROLE_PERMISSIONS: Record<'admin' | 'hr' | 'accounts', RolePermissions> = {
+  admin: {...FULL_ADMIN_PERMISSIONS},
+  hr: {
+    dashboard: 'view',
+    employees: 'manage',
+    attendance: 'manage',
+    overtime: 'none',
+    bonus: 'none',
+    payroll: 'none',
+    reports: 'view',
+    organization: 'manage',
+    system: 'none',
+  },
+  accounts: {
+    dashboard: 'view',
+    employees: 'view',
+    attendance: 'none',
+    overtime: 'manage',
+    bonus: 'manage',
+    payroll: 'manage',
+    reports: 'manage',
+    organization: 'none',
+    system: 'none',
+  },
+};
+
+export const EMPTY_PERMISSIONS: RolePermissions = {
+  dashboard: 'view',
+  employees: 'none',
+  attendance: 'none',
+  overtime: 'none',
+  bonus: 'none',
+  payroll: 'none',
+  reports: 'none',
+  organization: 'none',
+  system: 'none',
+};
+
+export function hasModulePermission(
+  permissions: Partial<RolePermissions> | undefined | null,
+  module: PermissionModule,
+  required: 'view' | 'manage' = 'view'
+): boolean {
+  if (!permissions) return false;
+  const level = permissions[module] || 'none';
+  if (required === 'view') {
+    return level === 'view' || level === 'manage';
+  }
+  return level === 'manage';
+}
+
+export interface RoleDefinition {
+  id: number;
+  slug: string;
+  nameEn: string;
+  nameBn: string;
+  descriptionEn: string;
+  descriptionBn: string;
+  isSystem: boolean;
+  permissions: RolePermissions;
+  userCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  roleNameEn?: string;
+  roleNameBn?: string;
+  permissions: RolePermissions;
+  allowedDepartments: string[];
+  mustChangePassword: boolean;
+  isActive: boolean;
+  failedLoginAttempts: number;
+  lockedUntil: string | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserSessionInfo {
+  id: number;
+  jti: string;
+  userId: number;
+  username: string;
+  displayName: string;
+  role: string;
+  roleNameEn: string;
+  roleNameBn: string;
+  ipAddress: string;
+  userAgent: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  isCurrent?: boolean;
+}
+
+export type LoginEventType =
+  | 'LOGIN_SUCCESS'
+  | 'LOGIN_FAILED'
+  | 'ACCOUNT_LOCKED'
+  | 'LOGOUT'
+  | 'SESSION_REVOKED'
+  | 'PASSWORD_CHANGED';
+
+export interface LoginHistoryEntry {
+  id: number;
+  userId: number | null;
+  username: string;
+  eventType: LoginEventType;
+  details: string;
+  ipAddress: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+export const USER_ROLE_LABELS: Record<string, {en: string; bn: string}> = {
+  admin: {en: 'Admin', bn: 'অ্যাডমিন'},
+  hr: {en: 'HR', bn: 'এইচআর (HR)'},
+  accounts: {en: 'Accounts', bn: 'অ্যাকাউন্টস'},
+};
 
 export interface AppSettings {
   factoryName: string;
@@ -515,6 +751,8 @@ export interface AuditLog {
   monthKey: string;
   action: string;
   details: string;
+  actorUsername?: string;
+  targetUsername?: string;
   createdAt: string;
 }
 

@@ -1,13 +1,22 @@
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Download,
-  FileSpreadsheet,
+  FileDown,
+  Fingerprint,
+  Info,
   Upload,
   X,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
-import * as XLSX from 'xlsx';
+import {apiFetch} from '../utils/authClient';
+import {
+  buildSampleZktecoDatContent,
+  parseZktecoPunchFile,
+  type DateOrderPreference,
+  type ZkParseResult,
+} from '../utils/zktecoParser';
 import {formatMonthLabel} from '../shared/formatters';
 import type {
   AppSettings,
@@ -26,25 +35,7 @@ interface PunchImportModalProps {
   onSuccess: () => Promise<void>;
 }
 
-interface ParsedPunchRow {
-  rowIdx: number;
-  rawIdentifier: string;
-  matchedEmployee?: Employee;
-  date: string;
-  time: string;
-  punchType?: 'IN' | 'OUT';
-  isValid: boolean;
-  errorReason?: string;
-}
-
-interface ProcessedDaySummary {
-  employeeId: string;
-  employeeName: string;
-  date: string;
-  inTime: string;
-  outTime: string;
-  punchCount: number;
-}
+type ConflictPolicy = 'overwrite' | 'fill_missing';
 
 export default function PunchImportModal({
   open,
@@ -57,26 +48,40 @@ export default function PunchImportModal({
 }: PunchImportModalProps) {
   const isEn = settings.language === 'en';
   const fileInputRef = useRef<HTMLInputElement>(null);
+
   const [fileName, setFileName] = useState('');
+  const [rawBuffer, setRawBuffer] = useState<ArrayBuffer | null>(null);
+  const [dateOrder, setDateOrder] = useState<DateOrderPreference>('auto_dmy');
+  const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>('overwrite');
+  const [parseResult, setParseResult] = useState<ZkParseResult | null>(null);
+
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  const [parsedPunches, setParsedPunches] = useState<ParsedPunchRow[]>([]);
-  const [daySummaries, setDaySummaries] = useState<ProcessedDaySummary[]>([]);
-  const [unmatchedIdentifiers, setUnmatchedIdentifiers] = useState<string[]>([]);
-
   if (!open) return null;
 
-  const empByCardId = new Map<string, Employee>();
-  const empById = new Map<string, Employee>();
-  employees.forEach((e) => {
-    empById.set(e.employeeId.toLowerCase().trim(), e);
-    if (e.punchCardId) {
-      empByCardId.set(e.punchCardId.toLowerCase().trim(), e);
+  const runParse = (
+    name: string,
+    buffer: ArrayBuffer,
+    order: DateOrderPreference
+  ) => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    const result = parseZktecoPunchFile({
+      fileName: name,
+      buffer,
+      employees,
+      activeMonthKey: monthConfig.monthKey,
+      dateOrder: order,
+      isEn,
+    });
+    setParseResult(result);
+    if (result.parseError) {
+      setErrorMsg(result.parseError);
     }
-  });
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg('');
@@ -90,202 +95,110 @@ export default function PunchImportModal({
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const data = new Uint8Array(evt.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, {type: 'array'});
-        const firstSheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[firstSheetName];
-        const rows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {header: 1});
-
-        if (rows.length < 2) {
-          setErrorMsg(
-            isEn
-              ? 'Not enough data in file (missing header or rows).'
-              : 'ফাইলে যথেষ্ট ডাটা নেই (হেডার বা রো অনুপস্থিত)।'
+        const buffer = evt.target?.result;
+        if (!(buffer instanceof ArrayBuffer)) {
+          throw new Error(
+            isEn ? 'Could not read uploaded file.' : 'আপলোড করা ফাইলটি পড়া যায়নি।'
           );
-          setLoading(false);
-          return;
         }
-
-        const headers = (rows[0] as unknown[]).map((h) => String(h || '').trim().toLowerCase());
-        
-        // Find column indices
-        const idIdx = headers.findIndex((h) =>
-          /id|emp|punch|card|no|code|badgenumber|userid/i.test(h)
-        );
-        const dateIdx = headers.findIndex((h) =>
-          /date|day|time|timestamp|datetime/i.test(h)
-        );
-        const timeIdx = headers.findIndex((h) =>
-          /time|hour|clock/i.test(h) && h !== 'date'
-        );
-        const typeIdx = headers.findIndex((h) =>
-          /state|type|status|in\/out|io|mode/i.test(h)
-        );
-
-        if (idIdx === -1 || dateIdx === -1) {
-          setErrorMsg(
-            isEn
-              ? 'Could not detect required columns (e.g., Employee ID / Punch ID and Date) in the file.'
-              : 'ফাইলে প্রয়োজনীয় কলাম (যেমন Employee ID / Punch ID এবং Date) সনাক্ত করা যায়নি।'
-          );
-          setLoading(false);
-          return;
-        }
-
-        const parsed: ParsedPunchRow[] = [];
-        const unmatchedSet = new Set<string>();
-
-        for (let i = 1; i < rows.length; i++) {
-          const r = rows[i] as unknown[];
-          if (!r || r.length === 0) continue;
-
-          const rawId = String(r[idIdx] ?? '').trim();
-          if (!rawId) continue;
-
-          let rawDateVal = String(r[dateIdx] ?? '').trim();
-          let timeVal = timeIdx !== -1 ? String(r[timeIdx] ?? '').trim() : '';
-
-          // If date column has full timestamp (e.g., "2026-12-01 08:30:00")
-          let dateVal = rawDateVal;
-          if (rawDateVal.includes(' ') || rawDateVal.includes('T')) {
-            const parts = rawDateVal.split(/[\sT]+/);
-            dateVal = parts[0];
-            if (!timeVal && parts[1]) {
-              timeVal = parts[1];
-            }
-          }
-
-          // Normalize date to YYYY-MM-DD
-          const dateMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(dateVal);
-          let normalizedDate = dateVal;
-          if (dateMatch) {
-            normalizedDate = `${dateMatch[1]}-${dateMatch[2].padStart(2, '0')}-${dateMatch[3].padStart(2, '0')}`;
-          }
-
-          // Normalize time to HH:MM
-          let normalizedTime = '08:00';
-          if (timeVal) {
-            const timeMatch = /(\d{1,2}):(\d{2})/.exec(timeVal);
-            if (timeMatch) {
-              normalizedTime = `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`;
-            }
-          }
-
-          // Determine punch type
-          let punchType: 'IN' | 'OUT' | undefined = undefined;
-          if (typeIdx !== -1) {
-            const tStr = String(r[typeIdx] ?? '').toUpperCase();
-            if (tStr.includes('IN') || tStr === '0' || tStr === 'C_IN') punchType = 'IN';
-            else if (tStr.includes('OUT') || tStr === '1' || tStr === 'C_OUT') punchType = 'OUT';
-          }
-
-          const matched =
-            empById.get(rawId.toLowerCase()) ||
-            empByCardId.get(rawId.toLowerCase());
-
-          if (!matched) {
-            unmatchedSet.add(rawId);
-          }
-
-          parsed.push({
-            rowIdx: i + 1,
-            rawIdentifier: rawId,
-            matchedEmployee: matched,
-            date: normalizedDate,
-            time: normalizedTime,
-            punchType,
-            isValid: Boolean(matched && normalizedDate),
-            errorReason: !matched
-              ? isEn
-                ? 'Employee or punch ID mismatch'
-                : 'শ্রমিক বা পাঞ্চ আইডি মিলছে না'
-              : !normalizedDate
-                ? isEn
-                  ? 'Invalid date'
-                  : 'তারিখ ভুল'
-                : undefined,
-          });
-        }
-
-        setParsedPunches(parsed);
-        setUnmatchedIdentifiers(Array.from(unmatchedSet));
-
-        // Group by employee and date to build summaries (Earliest IN, Latest OUT)
-        const summaryMap = new Map<string, {employeeId: string; employeeName: string; date: string; times: string[]}>();
-        for (const p of parsed) {
-          if (!p.isValid || !p.matchedEmployee) continue;
-          const key = `${p.matchedEmployee.employeeId}_${p.date}`;
-          let cur = summaryMap.get(key);
-          if (!cur) {
-            cur = {
-              employeeId: p.matchedEmployee.employeeId,
-              employeeName: p.matchedEmployee.name,
-              date: p.date,
-              times: [],
-            };
-            summaryMap.set(key, cur);
-          }
-          cur.times.push(p.time);
-        }
-
-        const summaries: ProcessedDaySummary[] = Array.from(summaryMap.values()).map((s) => {
-          s.times.sort();
-          return {
-            employeeId: s.employeeId,
-            employeeName: s.employeeName,
-            date: s.date,
-            inTime: s.times[0] || '08:00',
-            outTime: s.times[s.times.length - 1] || '17:00',
-            punchCount: s.times.length,
-          };
-        });
-
-        setDaySummaries(summaries);
+        setRawBuffer(buffer);
+        runParse(file.name, buffer, dateOrder);
       } catch (err) {
+        setParseResult(null);
         setErrorMsg(
           err instanceof Error
             ? err.message
             : isEn
-              ? 'Failed to read file. Please upload a valid CSV or Excel file.'
-              : 'ফাইল রিড করতে সমস্যা হয়েছে। সঠিক CSV বা Excel ফাইল আপলোড করুন।'
+              ? 'Failed to read file. Please upload a valid ZKTeco (.dat, .txt) or Excel/CSV file.'
+              : 'ফাইল রিড করতে সমস্যা হয়েছে। সঠিক ZKTeco (.dat, .txt) অথবা Excel/CSV ফাইল আপলোড করুন।'
         );
       } finally {
         setLoading(false);
         if (fileInputRef.current) fileInputRef.current.value = '';
       }
     };
+    reader.onerror = () => {
+      setLoading(false);
+      setErrorMsg(
+        isEn ? 'Error reading file from device.' : 'ডিভাইস থেকে ফাইল পড়তে ত্রুটি হয়েছে।'
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    };
     reader.readAsArrayBuffer(file);
   };
 
+  const handleDateOrderChange = (nextOrder: DateOrderPreference) => {
+    setDateOrder(nextOrder);
+    if (rawBuffer && fileName) {
+      runParse(fileName, rawBuffer, nextOrder);
+    }
+  };
+
+  const handleDownloadSampleDat = () => {
+    const content = buildSampleZktecoDatContent(
+      employees,
+      monthConfig.year,
+      monthConfig.month
+    );
+    const blob = new Blob([content], {type: 'text/plain;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `1_attlog_${monthConfig.monthKey}.dat`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const activeSummaries = parseResult?.activeMonthSummaries ?? [];
+
   const handleConfirmImport = async () => {
-    if (daySummaries.length === 0) return;
+    if (activeSummaries.length === 0) return;
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
 
     try {
-      const res = await fetch('/api/attendance/import-punch', {
+      const res = await apiFetch('/api/attendance/import-punch', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           monthKey: monthConfig.monthKey,
-          summaries: daySummaries,
+          conflictPolicy,
+          summaries: activeSummaries.map((s) => ({
+            employeeId: s.employeeId,
+            date: s.date,
+            inTime: s.inTime,
+            outTime: s.outTime,
+          })),
         }),
       });
-      const data = (await res.json()) as {updatedCount?: number; error?: string};
+      const data = (await res.json()) as {
+        updatedCount?: number;
+        skippedCount?: number;
+        error?: string;
+      };
       if (!res.ok) {
         setErrorMsg(
           data.error ||
-            (isEn ? 'Failed to import punch data.' : 'পাঞ্চ ডাটা ইমপোর্ট ব্যর্থ হয়েছে।')
+            (isEn
+              ? 'Failed to import punch data.'
+              : 'পাঞ্চ ডাটা ইমপোর্ট ব্যর্থ হয়েছে।')
         );
         return;
       }
 
-      const cnt = data.updatedCount || daySummaries.length;
+      const updated = data.updatedCount ?? 0;
+      const skipped = data.skippedCount ?? 0;
       setSuccessMsg(
         isEn
-          ? `Successfully updated attendance and IN/OUT times for ${cnt} day record(s)!`
-          : `সফলভাবে ${cnt}টি দিনের হাজিরা ও ইন-আউট টাইম আপডেট করা হয়েছে!`
+          ? skipped > 0
+            ? `Updated ${updated} attendance record(s) and skipped ${skipped} existing record(s).`
+            : `Successfully synced attendance & IN/OUT times for ${updated} day record(s)!`
+          : skipped > 0
+            ? `সফলভাবে ${updated}টি হাজিরা রেকর্ড আপডেট হয়েছে এবং বিদ্যমান ${skipped}টি রেকর্ড অপরিবর্তিত রাখা হয়েছে।`
+            : `সফলভাবে ${updated}টি দিনের হাজিরা ও ইন-আউট টাইম সিঙ্ক করা হয়েছে!`
       );
       await onSuccess();
       setTimeout(() => {
@@ -293,7 +206,9 @@ export default function PunchImportModal({
       }, 1500);
     } catch {
       setErrorMsg(
-        isEn ? 'Could not connect to server.' : 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।'
+        isEn
+          ? 'Could not connect to server.'
+          : 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।'
       );
     } finally {
       setSubmitting(false);
@@ -311,173 +226,415 @@ export default function PunchImportModal({
         className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-900 px-5 py-4 text-white">
-          <div className="flex items-center gap-2.5">
-            <FileSpreadsheet className="h-5 w-5 text-teal-400" />
-            <div>
-              <h3 className="text-base font-bold">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Fingerprint className="h-5 w-5 shrink-0 text-teal-400" />
+            <div className="min-w-0">
+              <h3 className="text-base font-bold truncate">
                 {isEn
-                  ? 'Biometric Punch Machine Import'
-                  : 'বায়োমেট্রিক পাঞ্চ মেশিন ফাইল ইমপোর্ট (Punch Machine Import)'}
+                  ? 'Biometric Punch Machine Import (ZKTeco)'
+                  : 'বায়োমেট্রিক পাঞ্চ মেশিন ইমপোর্ট (ZKTeco)'}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate">
                 {isEn ? 'Month: ' : 'মাস: '}
                 {formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)} ·{' '}
                 {isEn
-                  ? 'ZKTeco or Excel/CSV Punch Log'
-                  : 'ZKTeco বা Excel/CSV পাঞ্চ লগ'}
+                  ? 'Native ZKTeco USB (.dat/.txt) & ZKBioTime Excel/CSV'
+                  : 'অরিজিনাল ZKTeco USB (.dat/.txt) ও ZKBioTime Excel/CSV'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5 text-sm">
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-sm">
           {errorMsg && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+            <div className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {successMsg && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <div className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
               <span>{successMsg}</span>
             </div>
           )}
 
-          {/* Upload Box */}
-          <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 text-center space-y-3">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-teal-100 text-teal-800">
-              <Upload className="h-6 w-6" />
+          {/* Upload Zone */}
+          <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-5 text-center space-y-3">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-teal-50 border border-teal-200 text-teal-700">
+              <Upload className="h-5 w-5" />
             </div>
-            <div>
+            <div className="space-y-1">
               <h4 className="font-bold text-slate-800 text-base">
-                {isEn ? 'Select Punch Log File' : 'পাঞ্চ লগ ফাইল নির্বাচন করুন'}
-              </h4>
-              <p className="text-xs text-slate-500 mt-0.5">
                 {isEn
-                  ? 'Supported formats: .csv, .xlsx, .xls (must include Employee ID / Punch ID and Date/Time columns)'
-                  : 'ফাইল ফরম্যাট: .csv, .xlsx, .xls (যাতে Employee ID / Punch ID এবং Date/Time কলাম থাকে)'}
+                  ? 'Upload ZKTeco Punch File'
+                  : 'ZKTeco বা বায়োমেট্রিক পাঞ্চ ফাইল নির্বাচন করুন'}
+              </h4>
+              <p className="text-xs text-slate-600 max-w-2xl mx-auto leading-relaxed">
+                {isEn
+                  ? 'Directly supports original ZKTeco USB attlog.dat / .txt / .log files, AttendGate Daily & ERP Punches CSV, and ZKBioTime / ZKTime.Net / Excel (.xlsx, .xls, .csv) exports.'
+                  : 'সরাসরি অরিজিনাল ZKTeco USB (attlog.dat, 1_attlog.dat, .txt, .log), AttendGate / ERP পাঞ্চ CSV এবং ZKBioTime / ZKTime.Net / Excel (.xlsx, .xls, .csv) ফাইল সাপোর্ট করে।'}
               </p>
             </div>
-            <div>
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 shadow-sm">
-                <FileSpreadsheet className="h-4 w-4" />
-                {fileName
-                  ? isEn
-                    ? `Change File (${fileName})`
-                    : `ফাইল বদলান (${fileName})`
-                  : isEn
-                    ? 'Upload File'
-                    : 'ফাইল আপলোড করুন'}
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+              <label className="inline-flex min-h-[44px] w-full sm:w-auto cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 shadow-xs">
+                <Upload className="h-4 w-4 shrink-0" />
+                <span className="truncate max-w-[220px]">
+                  {loading
+                    ? isEn
+                      ? 'Reading file...'
+                      : 'ফাইল পড়া হচ্ছে...'
+                    : fileName
+                      ? isEn
+                        ? `Change File (${fileName})`
+                        : `ফাইল বদলান (${fileName})`
+                      : isEn
+                        ? 'Choose Punch File'
+                        : 'পাঞ্চ ফাইল আপলোড করুন'}
+                </span>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
+                  accept=".dat,.txt,.log,.csv,.tsv,.xlsx,.xls,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                   onChange={handleFileUpload}
                   className="hidden"
                 />
               </label>
+
+              <button
+                type="button"
+                onClick={handleDownloadSampleDat}
+                className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <FileDown className="h-4 w-4 shrink-0 text-teal-700" />
+                <span>
+                  {isEn
+                    ? 'Download Sample ZKTeco .dat'
+                    : 'নমুনা ZKTeco .dat ডাউনলোড'}
+                </span>
+              </button>
             </div>
-            {fileName && (
-              <div className="text-xs text-slate-600 font-mono">
-                {isEn ? 'Selected File: ' : 'নির্বাচিত ফাইল: '}
-                <span className="font-semibold text-slate-900">{fileName}</span>
-              </div>
-            )}
           </div>
 
-          {/* Summary Preview */}
-          {daySummaries.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="font-bold text-slate-900 text-sm">
+          {/* Import Settings Controls */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {isEn ? 'Conflict Policy (Existing Attendance)' : 'বিদ্যমান হাজিরা নীতি'}
+              </label>
+              <select
+                value={conflictPolicy}
+                onChange={(e) => setConflictPolicy(e.target.value as ConflictPolicy)}
+                className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+              >
+                <option value="overwrite">
                   {isEn
-                    ? `Import Preview (${daySummaries.length} daily attendance records ready)`
-                    : `ইমপোর্ট প্রিভিউ (মোট ${daySummaries.length}টি দৈনিক হাজিরা রেকর্ড প্রস্তুত)`}
-                </h4>
-                {unmatchedIdentifiers.length > 0 && (
-                  <span className="rounded bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                    ? 'Update existing attendance (Overwrite)'
+                    : 'বিদ্যমান হাজিরা আপডেট করুন (Overwrite)'}
+                </option>
+                <option value="fill_missing">
+                  {isEn
+                    ? 'Fill blank days only (Keep manual edits)'
+                    : 'শুধু ফাঁকা দিনের হাজিরা পূরণ করুন (Fill Missing Only)'}
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {isEn ? 'Ambiguous Date Format (DD/MM vs MM/DD)' : 'তারিখের ফরম্যাট (DD/MM বনাম MM/DD)'}
+              </label>
+              <select
+                value={dateOrder}
+                onChange={(e) =>
+                  handleDateOrderChange(e.target.value as DateOrderPreference)
+                }
+                className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+              >
+                <option value="auto_dmy">
+                  {isEn
+                    ? 'DD/MM/YYYY (Standard / Bangladesh)'
+                    : 'DD/MM/YYYY (বাংলাদেশ / স্ট্যান্ডার্ড)'}
+                </option>
+                <option value="auto_mdy">
+                  {isEn
+                    ? 'MM/DD/YYYY (US Excel Export)'
+                    : 'MM/DD/YYYY (US Excel ফরম্যাট)'}
+                </option>
+              </select>
+            </div>
+          </div>
+
+          {/* Parsed Format & Stats Summary */}
+          {parseResult && !parseResult.parseError && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                  <div className="text-[11px] font-medium text-slate-500">
+                    {isEn ? 'Detected Format' : 'সনাক্তকৃত ফরম্যাট'}
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 mt-0.5 leading-snug">
                     {isEn
-                      ? `Warning: ${unmatchedIdentifiers.length} unknown ID(s) not matched (${unmatchedIdentifiers.slice(0, 5).join(', ')}...)`
-                      : `সতর্কতা: ${unmatchedIdentifiers.length}টি অজানা আইডি পাওয়া যায়নি (${unmatchedIdentifiers.slice(0, 5).join(', ')}...)`}
-                  </span>
-                )}
+                      ? parseResult.detectedFormatLabelEn
+                      : parseResult.detectedFormatLabelBn}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-teal-200 bg-teal-50/50 px-3 py-2.5">
+                  <div className="text-[11px] font-medium text-teal-800">
+                    {isEn ? 'Ready for Active Month' : 'চলতি মাসের প্রস্তুত রেকর্ড'}
+                  </div>
+                  <div className="font-mono-num text-base font-bold text-teal-900 mt-0.5">
+                    {activeSummaries.length}{' '}
+                    <span className="text-[11px] font-normal text-teal-700">
+                      ({parseResult.totalRawLines} {isEn ? 'lines' : 'লাইন'})
+                    </span>
+                  </div>
+                </div>
+                <div
+                  className={`rounded-lg border px-3 py-2.5 ${
+                    parseResult.singlePunchCount > 0
+                      ? 'border-amber-200 bg-amber-50/70'
+                      : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="text-[11px] font-medium text-slate-600">
+                    {isEn ? 'Single-Punch Days' : 'একক পাঞ্চ দিন'}
+                  </div>
+                  <div
+                    className={`font-mono-num text-base font-bold mt-0.5 ${
+                      parseResult.singlePunchCount > 0
+                        ? 'text-amber-800'
+                        : 'text-slate-800'
+                    }`}
+                  >
+                    {parseResult.singlePunchCount}
+                  </div>
+                </div>
+                <div
+                  className={`rounded-lg border px-3 py-2.5 ${
+                    parseResult.unmatchedIdentifiers.length > 0
+                      ? 'border-rose-200 bg-rose-50/70'
+                      : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="text-[11px] font-medium text-slate-600">
+                    {isEn ? 'Unmatched Machine IDs' : 'অমিল মেশিন আইডি'}
+                  </div>
+                  <div
+                    className={`font-mono-num text-base font-bold mt-0.5 ${
+                      parseResult.unmatchedIdentifiers.length > 0
+                        ? 'text-rose-700'
+                        : 'text-slate-800'
+                    }`}
+                  >
+                    {parseResult.unmatchedIdentifiers.length}
+                  </div>
+                </div>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
-                    <tr>
-                      <th className="px-3 py-2.5">{isEn ? 'Date' : 'তারিখ'}</th>
-                      <th className="px-3 py-2.5">{isEn ? 'Employee ID' : 'শ্রমিক আইডি'}</th>
-                      <th className="px-3 py-2.5">{isEn ? 'Name' : 'নাম'}</th>
-                      <th className="px-3 py-2.5">{isEn ? 'IN Time' : 'ইন টাইম (IN)'}</th>
-                      <th className="px-3 py-2.5">{isEn ? 'OUT Time' : 'আউট টাইম (OUT)'}</th>
-                      <th className="px-3 py-2.5 text-right">
-                        {isEn ? 'Punch Count' : 'পাঞ্চ সংখ্যা'}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {daySummaries.slice(0, 50).map((s, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50">
-                        <td className="font-mono-num px-3 py-2 font-medium">{s.date}</td>
-                        <td className="font-mono-num px-3 py-2 text-teal-800 font-bold">{s.employeeId}</td>
-                        <td className="px-3 py-2 text-slate-900">{s.employeeName}</td>
-                        <td className="font-mono-num px-3 py-2 text-emerald-700 font-semibold">{s.inTime}</td>
-                        <td className="font-mono-num px-3 py-2 text-rose-700 font-semibold">{s.outTime}</td>
-                        <td className="font-mono-num px-3 py-2 text-right">
-                          {s.punchCount} {isEn ? 'punches' : 'বার'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {daySummaries.length > 50 && (
-                <p className="text-xs text-slate-500 text-center">
-                  {isEn
-                    ? `... and ${daySummaries.length - 50} more records.`
-                    : `... এবং আরও ${daySummaries.length - 50}টি রেকর্ড।`}
-                </p>
+              {/* Out-of-month records info */}
+              {parseResult.otherMonthSummariesCount > 0 && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900">
+                  <Info className="h-4 w-4 shrink-0 mt-0.5 text-sky-600" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold">
+                      {isEn
+                        ? `${parseResult.otherMonthSummariesCount} day record(s) from other month(s) (${parseResult.otherMonthKeys.join(', ')}) were automatically excluded.`
+                        : `অন্য মাসের (${parseResult.otherMonthKeys.join(', ')}) মোট ${parseResult.otherMonthSummariesCount}টি দিনের রেকর্ড স্বয়ংক্রিয়ভাবে বাদ দেওয়া হয়েছে।`}
+                    </p>
+                    {activeSummaries.length === 0 && (
+                      <p className="text-sky-800">
+                        {isEn
+                          ? 'No records matched the currently selected month. Switch the active month from the top bar to import those dates.'
+                          : 'বর্তমান নির্বাচিত মাসের কোনো রেকর্ড এই ফাইলে পাওয়া যায়নি। ওই তারিখগুলো ইমপোর্ট করতে উপরের বার থেকে সংশ্লিষ্ট মাস নির্বাচন করুন।'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Unmatched IDs warning */}
+              {parseResult.unmatchedIdentifiers.length > 0 && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold">
+                      {isEn
+                        ? `${parseResult.unmatchedIdentifiers.length} ZKTeco ID(s) did not match any employee: `
+                        : `মোট ${parseResult.unmatchedIdentifiers.length}টি ZKTeco আইডির সাথে কোনো কর্মীর মিল পাওয়া যায়নি: `}
+                      <span className="font-mono-num">
+                        {parseResult.unmatchedIdentifiers.slice(0, 8).join(', ')}
+                        {parseResult.unmatchedIdentifiers.length > 8
+                          ? ` (+${parseResult.unmatchedIdentifiers.length - 8})`
+                          : ''}
+                      </span>
+                    </p>
+                    <p className="text-amber-800">
+                      {isEn
+                        ? 'Tip: Enter each employee’s ZKTeco Enroll ID in the "Punch Card ID" field inside Employee Management.'
+                        : 'টিপস: কর্মী ব্যবস্থাপনায় গিয়ে সংশ্লিষ্ট কর্মীর প্রোফাইলে "Punch Card ID" ঘরে ZKTeco মেশিনের আইডিটি যুক্ত করুন।'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Superseded / ineffective punches info */}
+              {parseResult.skippedSupersededCount > 0 && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                  <Info className="h-4 w-4 shrink-0 mt-0.5 text-teal-600" />
+                  <span>
+                    {isEn
+                      ? `${parseResult.skippedSupersededCount} superseded / ineffective punch row(s) were automatically excluded so only final effective punches are imported.`
+                      : `${parseResult.skippedSupersededCount}টি পুরোনো/বাতিল (Superseded / Ineffective) পাঞ্চ স্বয়ংক্রিয়ভাবে বাদ দেওয়া হয়েছে এবং কেবল চূড়ান্ত কার্যকর পাঞ্চগুলো নেওয়া হয়েছে।`}
+                  </span>
+                </div>
+              )}
+
+              {/* Single-punch explanation */}
+              {parseResult.singlePunchCount > 0 && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                  <Info className="h-4 w-4 shrink-0 mt-0.5 text-slate-500" />
+                  <span>
+                    {isEn
+                      ? `${parseResult.singlePunchCount} day record(s) have only 1 punch. Missing IN or OUT times are kept blank (never fabricated) so you can review them in Daily IN/OUT.`
+                      : `${parseResult.singlePunchCount}টি রেকর্ডে মাত্র ১ বার পাঞ্চ পাওয়া গেছে। অনুপস্থিত ইন বা আউট টাইম ফাঁকা রাখা হয়েছে যাতে আপনি ডেইলি ইন-আউট শিটে সহজে যাচাই করতে পারেন।`}
+                  </span>
+                </div>
+              )}
+
+              {/* Preview Table */}
+              {activeSummaries.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold text-slate-900 text-sm">
+                      {isEn
+                        ? `Import Preview (${activeSummaries.length} daily records)`
+                        : `ইমপোর্ট প্রিভিউ (মোট ${activeSummaries.length}টি দৈনিক রেকর্ড)`}
+                    </h4>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                        <tr>
+                          <th className="px-3 py-2.5">{isEn ? 'Date' : 'তারিখ'}</th>
+                          <th className="px-3 py-2.5">
+                            {isEn ? 'Employee ID' : 'কর্মী আইডি'}
+                          </th>
+                          <th className="px-3 py-2.5">{isEn ? 'Name' : 'নাম'}</th>
+                          <th className="px-3 py-2.5">
+                            {isEn ? 'IN Time' : 'ইন টাইম (IN)'}
+                          </th>
+                          <th className="px-3 py-2.5">
+                            {isEn ? 'OUT Time' : 'আউট টাইম (OUT)'}
+                          </th>
+                          <th className="px-3 py-2.5 text-right">
+                            {isEn ? 'Punches' : 'পাঞ্চ'}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {activeSummaries.slice(0, 50).map((s) => (
+                          <tr
+                            key={`${s.employeeId}_${s.date}`}
+                            className={`hover:bg-slate-50 ${
+                              s.isSinglePunch ? 'bg-amber-50/40' : ''
+                            }`}
+                          >
+                            <td className="font-mono-num px-3 py-2 font-medium whitespace-nowrap">
+                              {s.date}
+                            </td>
+                            <td className="font-mono-num px-3 py-2 whitespace-nowrap">
+                              <span className="font-bold text-teal-800">
+                                {s.employeeId}
+                              </span>
+                              {s.punchCardId &&
+                                s.punchCardId.toLowerCase() !==
+                                  s.employeeId.toLowerCase() && (
+                                  <span className="ml-1.5 text-[11px] text-slate-500">
+                                    (#{s.punchCardId})
+                                  </span>
+                                )}
+                            </td>
+                            <td className="px-3 py-2 text-slate-900">
+                              {s.employeeName}
+                            </td>
+                            <td className="font-mono-num px-3 py-2 font-semibold whitespace-nowrap">
+                              {s.inTime ? (
+                                <span className="text-emerald-700">{s.inTime}</span>
+                              ) : (
+                                <span className="text-amber-700 font-normal">
+                                  {isEn ? 'Missing' : 'অনুপস্থিত'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="font-mono-num px-3 py-2 font-semibold whitespace-nowrap">
+                              {s.outTime ? (
+                                <span className="text-rose-700">{s.outTime}</span>
+                              ) : (
+                                <span className="text-amber-700 font-normal">
+                                  {isEn ? 'Missing' : 'অনুপস্থিত'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="font-mono-num px-3 py-2 text-right whitespace-nowrap text-slate-700">
+                              {s.punchCount} {isEn ? 'x' : 'বার'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {activeSummaries.length > 50 && (
+                    <p className="text-xs text-slate-500 text-center">
+                      {isEn
+                        ? `Showing first 50 of ${activeSummaries.length} records.`
+                        : `মোট ${activeSummaries.length}টি রেকর্ডের মধ্যে প্রথম ৫০টি দেখানো হচ্ছে।`}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+        {/* Footer */}
+        <div className="grid grid-cols-2 sm:flex shrink-0 items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50 px-4 sm:px-5 py-3.5">
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
           >
             {isEn ? 'Cancel' : 'বাতিল করুন'}
           </button>
           <button
             type="button"
             onClick={handleConfirmImport}
-            disabled={daySummaries.length === 0 || submitting || loading}
-            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 shadow-sm"
+            disabled={activeSummaries.length === 0 || submitting || loading}
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 sm:px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 shadow-xs"
           >
-            <Download className={`h-4 w-4 ${submitting ? 'animate-bounce' : ''}`} />
-            {submitting
-              ? isEn
-                ? 'Saving...'
-                : 'সংরক্ষণ হচ্ছে...'
-              : isEn
-                ? 'Sync Attendance & IN/OUT to Database'
-                : 'ডাটাবেসে হাজিরা ও ইন-আউট সিঙ্ক করুন'}
+            <Download className={`h-4 w-4 shrink-0 ${submitting ? 'animate-bounce' : ''}`} />
+            <span className="truncate">
+              {submitting
+                ? isEn
+                  ? 'Syncing...'
+                  : 'সংরক্ষণ হচ্ছে...'
+                : isEn
+                  ? 'Sync to Database'
+                  : 'ডাটাবেসে সিঙ্ক করুন'}
+            </span>
           </button>
         </div>
       </div>

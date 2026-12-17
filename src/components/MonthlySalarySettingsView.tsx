@@ -1,5 +1,6 @@
 import {AlertTriangle, CheckCircle2, Lock, Save, ShieldCheck, Trash2, Unlock, X} from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
+import {apiFetch} from '../utils/authClient';
 import {
   BENGALI_MONTHS,
   BENGALI_WEEKDAYS,
@@ -134,7 +135,7 @@ export default function MonthlySalarySettingsView({
 
     setSaving(true);
     try {
-      const res = await fetch('/api/month-config', {
+      const res = await apiFetch('/api/month-config', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -177,7 +178,7 @@ export default function MonthlySalarySettingsView({
     setMessage('');
     setErrorMsg('');
     try {
-      const res = await fetch('/api/month-config/toggle-lock', {
+      const res = await apiFetch('/api/month-config/toggle-lock', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -730,7 +731,7 @@ export default function MonthlySalarySettingsView({
                 onClick={async () => {
                   setCleaningUp(true);
                   try {
-                    const res = await fetch('/api/month-config/selective', {
+                    const res = await apiFetch('/api/month-config/selective', {
                       method: 'DELETE',
                       headers: {'Content-Type': 'application/json'},
                       body: JSON.stringify({

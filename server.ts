@@ -1,37 +1,72 @@
-import express from 'express';
+import 'dotenv/config';
+import express, {type NextFunction, type Response} from 'express';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer as createViteServer} from 'vite';
+import {
+  extractClientMeta,
+  getAllowedDepartmentSet,
+  getConfiguredAdminPasscode,
+  hashPassword,
+  isDepartmentAllowed,
+  issueTrackedSession,
+  LOGIN_LOCKOUT_MS,
+  MAX_FAILED_LOGIN_ATTEMPTS,
+  requireAnyPermission,
+  requireAuth,
+  validatePasswordStrength,
+  verifyConstantTimePasscode,
+  verifyPassword,
+  type AuthenticatedRequest,
+} from './server/auth.ts';
 import {
   addAuditLog,
   bulkAssignDefaultShiftAndOffDays,
   clearFutureAttendance,
   computeMonthDataHash,
+  countActiveAdmins,
+  countUsers,
+  countUsersWithRole,
   db,
   ensureDepartmentsInitialized,
   ensureDesignationsInitialized,
   ensureSalaryGradesInitialized,
   ensureShiftsInitialized,
   executeCustomReset,
+  findRoleById,
+  findRoleBySlug,
+  findUserById,
+  findUserByUsername,
   getDatabaseResetSummary,
   getMonthAdjustments,
   getMonthAttendance,
   getMonthRosterEntries,
   getOrCreateMonthConfig,
   getSettings,
+  listActiveSessions,
   listDepartments,
   listDesignations,
   listEmployees,
+  listLoginHistory,
+  listRoles,
   listSalaryGrades,
+  listSecurityAuditLogs,
   listShifts,
+  listUsers,
+  normalizeRolePermissions,
   normalizeShiftColor,
+  parseAllowedDepartments,
   parseDefaultOffDays,
+  recordLoginHistory,
   refreshMonthHashIfUnlocked,
   resetAllApplicationData,
   resetSalaryGradesToGazette2023,
+  revokeAllSessionsForUser,
+  revokeSessionByJti,
   saveSettings,
   seedInitialDataIfNeeded,
   syncRosterToAttendanceAndNightAllowance,
+  toAuthUser,
   type CustomResetCategories,
 } from './server/db.ts';
 import {
@@ -43,8 +78,10 @@ import {
 import {
   calculateAttendanceTimeMetrics,
   calculateEmployeeSalary,
+  FULL_ADMIN_PERMISSIONS,
   getDaysInMonth,
   getMonthKey,
+  hasModulePermission,
   normalizeStaffCategory,
   normalizeTimeHHMM,
   resolveEmployeeDayRoster,
@@ -56,6 +93,7 @@ import {
   type AttendanceReportDailyCell,
   type AttendanceReportDateColumn,
   type AttendanceStatus,
+  type AuthUser,
   type Department,
   type Designation,
   type Employee,
@@ -64,6 +102,7 @@ import {
   type MonthConfig,
   type MonthlyAdjustment,
   type MultiMonthPayrollSummaryItem,
+  type PermissionModule,
   type RosterEntry,
   type SalaryGrade,
   type ShiftDefinition,
@@ -147,8 +186,1322 @@ function checkMonthUnlocked(monthKey: string): {ok: boolean; message?: string} {
   return {ok: true};
 }
 
+function isValidUsername(username: string): boolean {
+  return /^[a-zA-Z0-9_.-]{3,40}$/.test(username);
+}
+
+function normalizeRoleSlug(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  return val
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+}
+
+function filterEmployeesForUser(user: AuthUser | undefined, employees: Employee[]): Employee[] {
+  const allowed = getAllowedDepartmentSet(user);
+  if (!allowed) return employees;
+  return employees.filter((e) => allowed.has(e.department.trim().toLowerCase()));
+}
+
+function getAllowedEmployeeIdSet(user: AuthUser | undefined): Set<string> | null {
+  const allowedDepts = getAllowedDepartmentSet(user);
+  if (!allowedDepts) return null;
+  const permitted = listEmployees().filter((e) =>
+    allowedDepts.has(e.department.trim().toLowerCase())
+  );
+  return new Set(permitted.map((e) => e.employeeId));
+}
+
+function filterMonthAttendanceForUser(user: AuthUser | undefined, monthKey: string) {
+  const rows = getMonthAttendance(monthKey);
+  const idSet = getAllowedEmployeeIdSet(user);
+  return idSet ? rows.filter((r) => idSet.has(r.employeeId)) : rows;
+}
+
+function filterMonthRosterForUser(user: AuthUser | undefined, monthKey: string) {
+  const rows = getMonthRosterEntries(monthKey);
+  const idSet = getAllowedEmployeeIdSet(user);
+  return idSet ? rows.filter((r) => idSet.has(r.employeeId)) : rows;
+}
+
+function filterMonthAdjustmentsForUser(user: AuthUser | undefined, monthKey: string) {
+  const rows = getMonthAdjustments(monthKey);
+  const idSet = getAllowedEmployeeIdSet(user);
+  return idSet ? rows.filter((r) => idSet.has(r.employeeId)) : rows;
+}
+
+function assertDepartmentAccess(
+  req: AuthenticatedRequest,
+  res: Response,
+  department: string
+): boolean {
+  if (isDepartmentAllowed(req.authUser, department)) return true;
+  res.status(403).json({
+    error: msg(
+      `আপনার অ্যাকাউন্টে "${department}" ডিপার্টমেন্টের ডেটা পরিবর্তনের অনুমতি নেই।`,
+      `Your account does not have permission to modify data in the "${department}" department.`
+    ),
+  });
+  return false;
+}
+
+// 0. Public Healthcheck & Authentication Endpoints
+app.get('/api/health', (_req, res) => {
+  try {
+    db.prepare('SELECT 1').get();
+    res.json({ok: true, status: 'healthy'});
+  } catch {
+    res.status(500).json({ok: false, status: 'unhealthy'});
+  }
+});
+
+app.get('/api/auth/status', (_req, res) => {
+  try {
+    const settings = getSettings();
+    const envPasscode = getConfiguredAdminPasscode();
+    const needsSetup = !envPasscode && countUsers() === 0;
+    res.json({
+      needsSetup,
+      language: settings.language,
+      factoryName: settings.factoryName,
+    });
+  } catch {
+    res.status(500).json({error: msg('সার্ভার স্ট্যাটাস লোড করা যায়নি।', 'Failed to load server status.')});
+  }
+});
+
+app.post('/api/auth/setup-admin', (req, res) => {
+  try {
+    const envPasscode = getConfiguredAdminPasscode();
+    if (envPasscode) {
+      res.status(409).json({
+        error: msg(
+          'সার্ভার কনফিগারেশনে ইতিমধ্যেই অ্যাডমিন পাসকোড নির্ধারিত আছে। সাইন ইন করুন।',
+          'Admin passcode is configured on the server. Please sign in.'
+        ),
+      });
+      return;
+    }
+
+    const username = sanitizeString(req.body?.username, 40) || 'admin';
+    const displayName = sanitizeString(req.body?.displayName, 100) || 'System Admin';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!isValidUsername(username)) {
+      res.status(400).json({
+        error: msg(
+          'ইউজারনেম ৩–৪০ অক্ষরের হতে হবে (শুধু ইংরেজি অক্ষর, সংখ্যা, _, ., -)।',
+          'Username must be 3-40 characters (letters, numbers, _, ., -).'
+        ),
+      });
+      return;
+    }
+
+    const pwCheck = validatePasswordStrength(password);
+    if (!pwCheck.ok) {
+      res.status(400).json({error: pwCheck.message});
+      return;
+    }
+
+    const passwordHash = hashPassword(password);
+    const now = new Date().toISOString();
+    let createdId = 0;
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (countUsers() > 0) {
+        db.exec('ROLLBACK');
+        res.status(409).json({
+          error: msg(
+            'অ্যাডমিন অ্যাকাউন্ট ইতিমধ্যেই তৈরি হয়েছে। অনুগ্রহ করে সাইন ইন করুন।',
+            'Initial admin account has already been claimed. Please sign in.'
+          ),
+        });
+        return;
+      }
+
+      const info = db
+        .prepare(
+          `INSERT INTO users (
+             username, displayName, role, passwordHash, isActive, allowedDepartments,
+             mustChangePassword, failedLoginAttempts, lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
+           ) VALUES (?, ?, 'admin', ?, 1, '[]', 0, 0, NULL, ?, 1, ?, ?)`
+        )
+        .run(username, displayName, passwordHash, now, now, now);
+      createdId = Number(info.lastInsertRowid);
+
+      addAuditLog(
+        getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+        'AUTH_ADMIN_SETUP',
+        msg(`প্রাথমিক অ্যাডমিন অ্যাকাউন্ট তৈরি করা হয়েছে: ${username}`, `Initial admin account created: ${username}`),
+        username,
+        username
+      );
+      db.exec('COMMIT');
+    } catch (e) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback if already rolled back
+      }
+      throw e;
+    }
+
+    const createdUser = findUserById(createdId);
+    if (!createdUser) {
+      res.status(500).json({error: msg('অ্যাকাউন্ট তৈরি করা যায়নি।', 'Failed to create admin account.')});
+      return;
+    }
+    const authUser = toAuthUser(createdUser);
+    const {token} = issueTrackedSession({
+      user: authUser,
+      tokenVersion: createdUser.tokenVersion,
+      req,
+      isEnvAdmin: false,
+    });
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: authUser.id,
+      username: authUser.username,
+      eventType: 'LOGIN_SUCCESS',
+      details: 'Initial admin account setup & sign-in',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    res.status(201).json({token, user: authUser});
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : msg('অ্যাডমিন সেটআপ ব্যর্থ হয়েছে।', 'Admin setup failed.'),
+    });
+  }
+});
+
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const username = sanitizeString(req.body?.username, 40);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const meta = extractClientMeta(req);
+
+    if (!username || !password) {
+      res.status(400).json({
+        error: msg('ইউজারনেম এবং পাসওয়ার্ড উভয়ই লিখুন।', 'Username and password are required.'),
+      });
+      return;
+    }
+
+    const envPasscode = getConfiguredAdminPasscode();
+    if (envPasscode && username.toLowerCase() === 'admin') {
+      if (!verifyConstantTimePasscode(password, envPasscode)) {
+        recordLoginHistory({
+          userId: null,
+          username,
+          eventType: 'LOGIN_FAILED',
+          details: 'Invalid server admin passcode',
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        res.status(401).json({
+          error: msg('ইউজারনেম বা পাসওয়ার্ড সঠিক নয়।', 'Invalid username or password.'),
+        });
+        return;
+      }
+      const existingAdmin = findUserByUsername('admin');
+      const now = new Date().toISOString();
+      if (existingAdmin) {
+        db.prepare('UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, lastLoginAt = ? WHERE id = ?').run(
+          now,
+          existingAdmin.id
+        );
+      }
+      const refreshedAdmin = existingAdmin ? findUserById(existingAdmin.id) : null;
+      const authUser: AuthUser = refreshedAdmin
+        ? toAuthUser(refreshedAdmin)
+        : {
+            id: 0,
+            username: 'admin',
+            displayName: 'System Admin',
+            role: 'admin',
+            roleNameEn: 'Admin',
+            roleNameBn: 'অ্যাডমিন',
+            permissions: {...FULL_ADMIN_PERMISSIONS},
+            allowedDepartments: [],
+            mustChangePassword: false,
+            isActive: true,
+            failedLoginAttempts: 0,
+            lockedUntil: null,
+            lastLoginAt: now,
+            createdAt: now,
+            updatedAt: now,
+          };
+      const {token} = issueTrackedSession({
+        user: authUser,
+        tokenVersion: refreshedAdmin?.tokenVersion ?? 1,
+        req,
+        isEnvAdmin: !refreshedAdmin,
+      });
+      recordLoginHistory({
+        userId: authUser.id || null,
+        username: authUser.username,
+        eventType: 'LOGIN_SUCCESS',
+        details: 'Signed in via server ADMIN_PASSCODE',
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      res.json({token, user: authUser});
+      return;
+    }
+
+    const userRow = findUserByUsername(username);
+
+    if (userRow && userRow.lockedUntil) {
+      const lockExpiry = Date.parse(userRow.lockedUntil);
+      if (Number.isFinite(lockExpiry) && lockExpiry > Date.now()) {
+        const remainingMins = Math.max(1, Math.ceil((lockExpiry - Date.now()) / 60_000));
+        recordLoginHistory({
+          userId: userRow.id,
+          username: userRow.username,
+          eventType: 'ACCOUNT_LOCKED',
+          details: `Blocked attempt while account locked (${remainingMins}m remaining)`,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        res.status(423).json({
+          error: msg(
+            `অতিরিক্ত ভুল পাসওয়ার্ডের কারণে অ্যাকাউন্টটি সাময়িকভাবে লক করা আছে। ${remainingMins} মিনিট পর চেষ্টা করুন অথবা অ্যাডমিনকে আনলক করতে বলুন।`,
+            `Account temporarily locked due to too many failed attempts. Try again in ${remainingMins} minute(s) or ask an Admin to unlock.`
+          ),
+        });
+        return;
+      }
+    }
+
+    if (!userRow || !verifyPassword(password, userRow.passwordHash)) {
+      if (userRow) {
+        const nextAttempts =
+          userRow.lockedUntil && Date.parse(userRow.lockedUntil) <= Date.now()
+            ? 1
+            : userRow.failedLoginAttempts + 1;
+        if (nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+          const lockedUntil = new Date(Date.now() + LOGIN_LOCKOUT_MS).toISOString();
+          db.prepare('UPDATE users SET failedLoginAttempts = ?, lockedUntil = ? WHERE id = ?').run(
+            nextAttempts,
+            lockedUntil,
+            userRow.id
+          );
+          recordLoginHistory({
+            userId: userRow.id,
+            username: userRow.username,
+            eventType: 'ACCOUNT_LOCKED',
+            details: `Locked for 15 minutes after ${nextAttempts} failed login attempts`,
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          });
+          addAuditLog(
+            getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+            'AUTH_LOCKOUT',
+            msg(
+              `${nextAttempts} বার ভুল পাসওয়ার্ডের কারণে ${userRow.username} অ্যাকাউন্ট ১৫ মিনিটের জন্য লক হয়েছে`,
+              `Locked ${userRow.username} for 15 minutes after ${nextAttempts} failed attempts`
+            ),
+            userRow.username,
+            userRow.username
+          );
+          res.status(423).json({
+            error: msg(
+              'পরপর ৫ বার ভুল পাসওয়ার্ড দেওয়ার কারণে অ্যাকাউন্টটি ১৫ মিনিটের জন্য লক করা হয়েছে।',
+              'Account locked for 15 minutes after 5 consecutive failed sign-in attempts.'
+            ),
+          });
+          return;
+        }
+        db.prepare('UPDATE users SET failedLoginAttempts = ?, lockedUntil = NULL WHERE id = ?').run(
+          nextAttempts,
+          userRow.id
+        );
+        recordLoginHistory({
+          userId: userRow.id,
+          username: userRow.username,
+          eventType: 'LOGIN_FAILED',
+          details: `Invalid password (attempt ${nextAttempts} of ${MAX_FAILED_LOGIN_ATTEMPTS})`,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+      } else {
+        recordLoginHistory({
+          userId: null,
+          username,
+          eventType: 'LOGIN_FAILED',
+          details: 'Unknown username',
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+      }
+      res.status(401).json({
+        error: msg('ইউজারনেম বা পাসওয়ার্ড সঠিক নয়।', 'Invalid username or password.'),
+      });
+      return;
+    }
+
+    if (!userRow.isActive) {
+      recordLoginHistory({
+        userId: userRow.id,
+        username: userRow.username,
+        eventType: 'LOGIN_FAILED',
+        details: 'Attempted sign-in on deactivated account',
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      res.status(403).json({
+        error: msg(
+          'এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।',
+          'This account has been deactivated. Contact an administrator.'
+        ),
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, lastLoginAt = ? WHERE id = ?'
+    ).run(now, userRow.id);
+
+    const freshUser = findUserById(userRow.id) || userRow;
+    const authUser = toAuthUser(freshUser);
+    const {token} = issueTrackedSession({
+      user: authUser,
+      tokenVersion: freshUser.tokenVersion,
+      req,
+      isEnvAdmin: false,
+    });
+    recordLoginHistory({
+      userId: authUser.id,
+      username: authUser.username,
+      eventType: 'LOGIN_SUCCESS',
+      details: authUser.mustChangePassword
+        ? 'Signed in (password reset required)'
+        : 'Signed in successfully',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    res.json({token, user: authUser});
+  } catch {
+    res.status(500).json({error: msg('লগইন করা যায়নি।', 'Failed to sign in.')});
+  }
+});
+
+// Centralized Authentication & Dynamic Module-Based RBAC for all /api/* routes
+function getRequiredChecksForRoute(
+  method: string,
+  reqPath: string
+): Array<{module: PermissionModule; level: 'view' | 'manage'}> {
+  const m = method.toUpperCase();
+  const p = reqPath;
+
+  if (
+    p === '/auth/me' ||
+    p === '/auth/logout' ||
+    p === '/auth/change-password' ||
+    (p === '/bootstrap' && m === 'GET')
+  ) {
+    return [];
+  }
+
+  if ((p === '/departments' || p === '/designations' || p === '/shifts') && m === 'GET') {
+    return [];
+  }
+
+  if (p === '/employees' && m === 'GET') {
+    return [
+      {module: 'employees', level: 'view'},
+      {module: 'attendance', level: 'view'},
+      {module: 'overtime', level: 'view'},
+      {module: 'bonus', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/employees' || p.startsWith('/employees/')) {
+    return [{module: 'employees', level: 'manage'}];
+  }
+
+  if (
+    p === '/departments' ||
+    p.startsWith('/departments/') ||
+    p === '/designations' ||
+    p.startsWith('/designations/') ||
+    p === '/shifts' ||
+    p.startsWith('/shifts/')
+  ) {
+    return [{module: 'organization', level: 'manage'}];
+  }
+
+  if (p === '/salary-grades' && m === 'GET') {
+    return [
+      {module: 'payroll', level: 'view'},
+      {module: 'employees', level: 'view'},
+      {module: 'employees', level: 'manage'},
+    ];
+  }
+  if (p === '/salary-grades' || p.startsWith('/salary-grades/')) {
+    return [{module: 'payroll', level: 'manage'}];
+  }
+
+  if (p === '/roster' || p.startsWith('/roster/')) {
+    return [{module: 'attendance', level: 'manage'}];
+  }
+
+  if (p === '/attendance/cell' && m === 'PUT') {
+    return [
+      {module: 'attendance', level: 'manage'},
+      {module: 'overtime', level: 'manage'},
+    ];
+  }
+  if (p.startsWith('/attendance/')) {
+    return [{module: 'attendance', level: 'manage'}];
+  }
+
+  if (p === '/adjustments' || p.startsWith('/adjustments/')) {
+    return [
+      {module: 'overtime', level: 'manage'},
+      {module: 'bonus', level: 'manage'},
+    ];
+  }
+
+  if (p === '/month-config' || p === '/month-config/toggle-lock') {
+    return [{module: 'payroll', level: 'manage'}];
+  }
+  if (p === '/month-config/selective') {
+    return [{module: 'system', level: 'manage'}];
+  }
+
+  if (p.startsWith('/employee-history/')) {
+    return [
+      {module: 'employees', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/employee-attendance-log') {
+    return [
+      {module: 'employees', level: 'view'},
+      {module: 'attendance', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/reports/attendance') {
+    return [
+      {module: 'reports', level: 'view'},
+      {module: 'attendance', level: 'view'},
+    ];
+  }
+  if (p === '/reports/multi-month-summary') {
+    return [
+      {module: 'reports', level: 'view'},
+      {module: 'payroll', level: 'view'},
+    ];
+  }
+
+  return [{module: 'system', level: 'manage'}];
+}
+
+function rbacMiddleware(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const user = req.authUser;
+  if (!user) {
+    res.status(401).json({error: msg('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.')});
+    return;
+  }
+  if (user.role === 'admin') {
+    next();
+    return;
+  }
+  const requiredAny = getRequiredChecksForRoute(req.method, req.path);
+  if (requiredAny.length === 0) {
+    next();
+    return;
+  }
+  const allowed = requiredAny.some((check) =>
+    hasModulePermission(user.permissions, check.module, check.level)
+  );
+  if (!allowed) {
+    res.status(403).json({
+      error: msg(
+        'এই কাজটি করার অনুমতি আপনার রোলে নেই।',
+        'Your role does not have permission to access this resource.'
+      ),
+    });
+    return;
+  }
+  next();
+}
+
+app.use('/api', requireAuth, rbacMiddleware);
+
+app.get('/api/auth/me', (req: AuthenticatedRequest, res) => {
+  res.json({user: req.authUser});
+});
+
+app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
+  try {
+    const meta = extractClientMeta(req);
+    if (req.authSessionJti) {
+      revokeSessionByJti(req.authSessionJti);
+    }
+    if (req.authUser) {
+      recordLoginHistory({
+        userId: req.authUser.id || null,
+        username: req.authUser.username,
+        eventType: 'LOGOUT',
+        details: 'Signed out by user',
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+    }
+    res.json({success: true});
+  } catch {
+    res.json({success: true});
+  }
+});
+
+app.post('/api/auth/change-password', (req: AuthenticatedRequest, res) => {
+  try {
+    const authUser = req.authUser;
+    if (!authUser) {
+      res.status(401).json({error: msg('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.')});
+      return;
+    }
+    if (req.isEnvAdmin) {
+      res.status(400).json({
+        error: msg(
+          'সার্ভার এনভায়রনমেন্ট পাসকোডের পাসওয়ার্ড এখান থেকে পরিবর্তন করা যাবে না।',
+          'Password for server-configured ADMIN_PASSCODE cannot be changed in the UI.'
+        ),
+      });
+      return;
+    }
+
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    const pwCheck = validatePasswordStrength(newPassword);
+    if (!pwCheck.ok) {
+      res.status(400).json({error: pwCheck.message});
+      return;
+    }
+
+    const userRow = findUserById(authUser.id);
+    if (!userRow || !verifyPassword(currentPassword, userRow.passwordHash)) {
+      res.status(400).json({
+        error: msg('বর্তমান পাসওয়ার্ড সঠিক নয়।', 'Current password is incorrect.'),
+      });
+      return;
+    }
+    if (userRow.mustChangePassword && verifyPassword(newPassword, userRow.passwordHash)) {
+      res.status(400).json({
+        error: msg(
+          'নতুন পাসওয়ার্ড অস্থায়ী পাসওয়ার্ডের চেয়ে আলাদা হতে হবে।',
+          'New password must be different from your temporary password.'
+        ),
+      });
+      return;
+    }
+
+    const nextHash = hashPassword(newPassword);
+    const nextTokenVersion = userRow.tokenVersion + 1;
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE users SET passwordHash = ?, mustChangePassword = 0, tokenVersion = ?, updatedAt = ? WHERE id = ?'
+    ).run(nextHash, nextTokenVersion, now, userRow.id);
+
+    revokeAllSessionsForUser(userRow.id);
+    const updatedUser = findUserById(userRow.id)!;
+    const nextAuthUser = toAuthUser(updatedUser);
+    const {token} = issueTrackedSession({
+      user: nextAuthUser,
+      tokenVersion: nextTokenVersion,
+      req,
+      isEnvAdmin: false,
+    });
+
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: userRow.id,
+      username: userRow.username,
+      eventType: 'PASSWORD_CHANGED',
+      details: userRow.mustChangePassword
+        ? 'Completed forced password reset'
+        : 'Updated account password',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_PASSWORD_CHANGE',
+      msg(
+        `${userRow.username} নিজস্ব পাসওয়ার্ড পরিবর্তন করেছেন`,
+        `${userRow.username} updated their own password`
+      ),
+      userRow.username,
+      userRow.username
+    );
+
+    res.json({success: true, token, user: nextAuthUser});
+  } catch {
+    res.status(500).json({error: msg('পাসওয়ার্ড পরিবর্তন করা যায়নি।', 'Failed to update password.')});
+  }
+});
+
+// 0B. Custom Roles & Permission Matrix CRUD (System Admin)
+app.get('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]), (_req, res) => {
+  try {
+    res.json({roles: listRoles()});
+  } catch {
+    res.status(500).json({error: msg('রোল তালিকা লোড করা যায়নি।', 'Failed to load roles.')});
+  }
+});
+
+app.post('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const nameEn = sanitizeString(req.body?.nameEn, 60);
+    const nameBn = sanitizeString(req.body?.nameBn, 60) || nameEn;
+    const descriptionEn = sanitizeString(req.body?.descriptionEn, 180);
+    const descriptionBn = sanitizeString(req.body?.descriptionBn, 180) || descriptionEn;
+    const rawSlug = sanitizeString(req.body?.slug, 40) || nameEn;
+    const slug = normalizeRoleSlug(rawSlug);
+
+    if (!nameEn) {
+      res.status(400).json({error: msg('রোলের নাম অবশ্যই দিতে হবে।', 'Role name is required.')});
+      return;
+    }
+    if (!slug || slug.length < 2 || !/^[a-z0-9][a-z0-9_-]*$/.test(slug)) {
+      res.status(400).json({
+        error: msg(
+          'রোলের ইংরেজি স্লাগ ২-৪০ অক্ষরের হতে হবে (ইংরেজি অক্ষর, সংখ্যা, _ বা -)।',
+          'Role key must be 2-40 characters (letters, numbers, _, -).'
+        ),
+      });
+      return;
+    }
+    if (findRoleBySlug(slug)) {
+      res.status(409).json({
+        error: msg(`"${slug}" রোলটি ইতিমধ্যেই বিদ্যমান।`, `Role "${slug}" already exists.`),
+      });
+      return;
+    }
+
+    const permissions = normalizeRolePermissions(req.body?.permissions);
+    const now = new Date().toISOString();
+    const info = db
+      .prepare(
+        `INSERT INTO roles (slug, nameEn, nameBn, descriptionEn, descriptionBn, isSystem, permissions, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`
+      )
+      .run(slug, nameEn, nameBn, descriptionEn, descriptionBn, JSON.stringify(permissions), now, now);
+
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'ROLE_CREATE',
+      msg(
+        `${req.authUser?.username || 'admin'} নতুন কাস্টম রোল তৈরি করেছেন: ${nameEn} (${slug})`,
+        `${req.authUser?.username || 'admin'} created custom role ${nameEn} (${slug})`
+      ),
+      req.authUser?.username || 'admin',
+      slug
+    );
+
+    const created = findRoleById(Number(info.lastInsertRowid));
+    res.status(201).json({role: created, roles: listRoles()});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('রোল তৈরি করা যায়নি।', 'Failed to create role.')});
+  }
+});
+
+app.put('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ রোল আইডি।', 'Invalid role ID.')});
+      return;
+    }
+    const current = findRoleById(id);
+    if (!current) {
+      res.status(404).json({error: msg('রোল খুঁজে পাওয়া যায়নি।', 'Role not found.')});
+      return;
+    }
+
+    const nameEn = sanitizeString(req.body?.nameEn ?? current.nameEn, 60) || current.nameEn;
+    const nameBn = sanitizeString(req.body?.nameBn ?? current.nameBn, 60) || nameEn;
+    const descriptionEn = sanitizeString(req.body?.descriptionEn ?? current.descriptionEn, 180);
+    const descriptionBn = sanitizeString(req.body?.descriptionBn ?? current.descriptionBn, 180);
+    const permissions =
+      current.slug === 'admin'
+        ? {...FULL_ADMIN_PERMISSIONS}
+        : normalizeRolePermissions(req.body?.permissions, current.permissions);
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE roles
+       SET nameEn = ?, nameBn = ?, descriptionEn = ?, descriptionBn = ?, permissions = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(nameEn, nameBn, descriptionEn, descriptionBn, JSON.stringify(permissions), now, id);
+
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'ROLE_UPDATE',
+      msg(
+        `${req.authUser?.username || 'admin'} রোল পারমিশন আপডেট করেছেন: ${current.slug}`,
+        `${req.authUser?.username || 'admin'} updated role permissions for ${current.slug}`
+      ),
+      req.authUser?.username || 'admin',
+      current.slug
+    );
+
+    const updated = findRoleById(id);
+    res.json({role: updated, roles: listRoles()});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('রোল আপডেট করা যায়নি।', 'Failed to update role.')});
+  }
+});
+
+app.delete('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ রোল আইডি।', 'Invalid role ID.')});
+      return;
+    }
+    const current = findRoleById(id);
+    if (!current) {
+      res.status(404).json({error: msg('রোল খুঁজে পাওয়া যায়নি।', 'Role not found.')});
+      return;
+    }
+    if (current.isSystem || current.slug === 'admin') {
+      res.status(409).json({
+        error: msg('সিস্টেমের ডিফল্ট রোল মুছে ফেলা যাবে না।', 'Built-in system roles cannot be deleted.'),
+      });
+      return;
+    }
+    const assignedCount = countUsersWithRole(current.slug);
+    if (assignedCount > 0) {
+      res.status(409).json({
+        error: msg(
+          `এই রোলে এখনো ${assignedCount} জন ইউজার যুক্ত আছেন। আগে তাদের রোল পরিবর্তন করুন।`,
+          `Cannot delete this role while ${assignedCount} user(s) are assigned to it.`
+        ),
+      });
+      return;
+    }
+
+    db.prepare('DELETE FROM roles WHERE id = ?').run(id);
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'ROLE_DELETE',
+      msg(
+        `${req.authUser?.username || 'admin'} কাস্টম রোল মুছে ফেলেছেন: ${current.slug}`,
+        `${req.authUser?.username || 'admin'} deleted custom role ${current.slug}`
+      ),
+      req.authUser?.username || 'admin',
+      current.slug
+    );
+    res.json({success: true, roles: listRoles()});
+  } catch {
+    res.status(500).json({error: msg('রোল মুছে ফেলা যায়নি।', 'Failed to delete role.')});
+  }
+});
+
+// 0C. Admin User & Access Control Management
+app.get('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]), (_req, res) => {
+  try {
+    res.json({users: listUsers(), roles: listRoles()});
+  } catch {
+    res.status(500).json({error: msg('ইউজার তালিকা লোড করা যায়নি।', 'Failed to load users.')});
+  }
+});
+
+app.post('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const username = sanitizeString(req.body?.username, 40);
+    const displayName = sanitizeString(req.body?.displayName, 100);
+    const roleSlug = normalizeRoleSlug(req.body?.role);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const isActive = req.body?.isActive !== false ? 1 : 0;
+    const mustChangePassword = req.body?.mustChangePassword ? 1 : 0;
+
+    if (!isValidUsername(username)) {
+      res.status(400).json({
+        error: msg(
+          'ইউজারনেম ৩–৪০ অক্ষরের হতে হবে (ইংরেজি অক্ষর, সংখ্যা, _, ., -)।',
+          'Username must be 3-40 characters (letters, numbers, _, ., -).'
+        ),
+      });
+      return;
+    }
+    if (!displayName) {
+      res.status(400).json({error: msg('পূর্ণ নাম অবশ্যই দিতে হবে।', 'Display name is required.')});
+      return;
+    }
+    const roleDef = roleSlug ? findRoleBySlug(roleSlug) : null;
+    if (!roleDef) {
+      res.status(400).json({error: msg('সঠিক রোল নির্বাচন করুন।', 'Select a valid role.')});
+      return;
+    }
+    const pwCheck = validatePasswordStrength(password);
+    if (!pwCheck.ok) {
+      res.status(400).json({error: pwCheck.message});
+      return;
+    }
+
+    if (findUserByUsername(username)) {
+      res.status(409).json({
+        error: msg(`এই ইউজারনেম (${username}) ইতিমধ্যেই ব্যবহৃত হচ্ছে।`, `Username "${username}" already exists.`),
+      });
+      return;
+    }
+
+    const allowedDepartments =
+      roleDef.slug === 'admin' ? [] : parseAllowedDepartments(req.body?.allowedDepartments);
+
+    const now = new Date().toISOString();
+    const info = db
+      .prepare(
+        `INSERT INTO users (
+           username, displayName, role, passwordHash, isActive, allowedDepartments,
+           mustChangePassword, failedLoginAttempts, lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 1, ?, ?)`
+      )
+      .run(
+        username,
+        displayName,
+        roleDef.slug,
+        hashPassword(password),
+        isActive,
+        JSON.stringify(allowedDepartments),
+        mustChangePassword,
+        now,
+        now
+      );
+
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_CREATE',
+      msg(
+        `${req.authUser?.username || 'admin'} নতুন ইউজার যুক্ত করেছেন: ${username} (${roleDef.slug})`,
+        `${req.authUser?.username || 'admin'} created user ${username} (${roleDef.slug})`
+      ),
+      req.authUser?.username || 'admin',
+      username
+    );
+
+    const created = findUserById(Number(info.lastInsertRowid));
+    res.status(201).json({
+      user: created ? toAuthUser(created) : null,
+      users: listUsers(),
+    });
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ইউজার তৈরি করা যায়নি।', 'Failed to create user.')});
+  }
+});
+
+app.put('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ ইউজার আইডি।', 'Invalid user ID.')});
+      return;
+    }
+    const current = findUserById(id);
+    if (!current) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+
+    const displayName = sanitizeString(req.body?.displayName ?? current.displayName, 100);
+    const requestedRoleSlug =
+      req.body?.role !== undefined ? normalizeRoleSlug(req.body.role) : current.role;
+    const roleDef = requestedRoleSlug ? findRoleBySlug(requestedRoleSlug) : null;
+    const isActive = req.body?.isActive !== undefined ? Boolean(req.body.isActive) : current.isActive;
+    const newPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    const mustChangePassword =
+      req.body?.mustChangePassword !== undefined
+        ? Boolean(req.body.mustChangePassword)
+        : current.mustChangePassword;
+
+    if (!displayName) {
+      res.status(400).json({error: msg('পূর্ণ নাম খালি রাখা যাবে না।', 'Display name cannot be empty.')});
+      return;
+    }
+    if (!roleDef) {
+      res.status(400).json({error: msg('সঠিক রোল নির্বাচন করুন।', 'Select a valid role.')});
+      return;
+    }
+    if (newPassword) {
+      const pwCheck = validatePasswordStrength(newPassword);
+      if (!pwCheck.ok) {
+        res.status(400).json({error: pwCheck.message});
+        return;
+      }
+    }
+
+    const wasActiveAdmin = current.role === 'admin' && current.isActive;
+    const willBeActiveAdmin = roleDef.slug === 'admin' && isActive;
+    if (wasActiveAdmin && !willBeActiveAdmin && countActiveAdmins() <= 1) {
+      res.status(409).json({
+        error: msg(
+          'সিস্টেমে অন্তত একজন সক্রিয় অ্যাডমিন থাকতে হবে।',
+          'Cannot deactivate or demote the last active Admin account.'
+        ),
+      });
+      return;
+    }
+    if (req.authUser?.id === id && !isActive) {
+      res.status(409).json({
+        error: msg('আপনি নিজের অ্যাকাউন্ট নিষ্ক্রিয় করতে পারবেন না।', 'You cannot deactivate your own account.'),
+      });
+      return;
+    }
+
+    const allowedDepartments =
+      roleDef.slug === 'admin'
+        ? []
+        : req.body?.allowedDepartments !== undefined
+          ? parseAllowedDepartments(req.body.allowedDepartments)
+          : current.allowedDepartments;
+
+    const passwordHash = newPassword ? hashPassword(newPassword) : current.passwordHash;
+    const shouldBumpTokenVersion = Boolean(newPassword) || !isActive || roleDef.slug !== current.role;
+    const tokenVersion = shouldBumpTokenVersion ? current.tokenVersion + 1 : current.tokenVersion;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `UPDATE users
+       SET displayName = ?, role = ?, passwordHash = ?, isActive = ?, allowedDepartments = ?,
+           mustChangePassword = ?, tokenVersion = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(
+      displayName,
+      roleDef.slug,
+      passwordHash,
+      isActive ? 1 : 0,
+      JSON.stringify(allowedDepartments),
+      mustChangePassword ? 1 : 0,
+      tokenVersion,
+      now,
+      id
+    );
+
+    if (!isActive || newPassword) {
+      revokeAllSessionsForUser(id, req.authUser?.id === id ? req.authSessionJti : undefined);
+    }
+
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_UPDATE',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার আপডেট করেছেন: ${current.username} (${roleDef.slug})`,
+        `${req.authUser?.username || 'admin'} updated user ${current.username} (${roleDef.slug})`
+      ),
+      req.authUser?.username || 'admin',
+      current.username
+    );
+
+    const updated = findUserById(id);
+    res.json({
+      user: updated ? toAuthUser(updated) : null,
+      users: listUsers(),
+    });
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ইউজার আপডেট করা যায়নি।', 'Failed to update user.')});
+  }
+});
+
+app.post('/api/users/:id/toggle-status', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ ইউজার আইডি।', 'Invalid user ID.')});
+      return;
+    }
+    const current = findUserById(id);
+    if (!current) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+    const nextActive = !current.isActive;
+    if (req.authUser?.id === id && !nextActive) {
+      res.status(409).json({
+        error: msg('আপনি নিজের অ্যাকাউন্ট নিষ্ক্রিয় করতে পারবেন না।', 'You cannot deactivate your own account.'),
+      });
+      return;
+    }
+    if (current.role === 'admin' && current.isActive && !nextActive && countActiveAdmins() <= 1) {
+      res.status(409).json({
+        error: msg(
+          'সিস্টেমে অন্তত একজন সক্রিয় অ্যাডমিন থাকতে হবে।',
+          'Cannot deactivate the last active Admin account.'
+        ),
+      });
+      return;
+    }
+
+    const nextVersion = nextActive ? current.tokenVersion : current.tokenVersion + 1;
+    db.prepare(
+      'UPDATE users SET isActive = ?, tokenVersion = ?, updatedAt = ? WHERE id = ?'
+    ).run(nextActive ? 1 : 0, nextVersion, new Date().toISOString(), id);
+
+    if (!nextActive) {
+      revokeAllSessionsForUser(id);
+    }
+
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_STATUS_TOGGLE',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার ${current.username}-কে ${nextActive ? 'সক্রিয়' : 'নিষ্ক্রিয়'} করেছেন`,
+        `${req.authUser?.username || 'admin'} ${nextActive ? 'activated' : 'deactivated'} user ${current.username}`
+      ),
+      req.authUser?.username || 'admin',
+      current.username
+    );
+    res.json({users: listUsers()});
+  } catch {
+    res.status(500).json({error: msg('অবস্থা পরিবর্তন করা যায়নি।', 'Failed to toggle user status.')});
+  }
+});
+
+app.post('/api/users/:id/unlock', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
+    if (!current) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+    db.prepare(
+      'UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, updatedAt = ? WHERE id = ?'
+    ).run(new Date().toISOString(), id);
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_UNLOCK',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার ${current.username}-এর লকআউট আনলক করেছেন`,
+        `${req.authUser?.username || 'admin'} unlocked user ${current.username}`
+      ),
+      req.authUser?.username || 'admin',
+      current.username
+    );
+    res.json({users: listUsers()});
+  } catch {
+    res.status(500).json({error: msg('অ্যাকাউন্ট আনলক করা যায়নি।', 'Failed to unlock user.')});
+  }
+});
+
+app.post('/api/users/:id/force-password-reset', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
+    if (!current) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+    if (req.authUser?.id === id) {
+      res.status(409).json({
+        error: msg(
+          'নিজের অ্যাকাউন্টে ফোর্স পাসওয়ার্ড রিসেট ব্যবহার না করে হেডার থেকে পাসওয়ার্ড পরিবর্তন করুন।',
+          'Use Change Password from the header for your own account.'
+        ),
+      });
+      return;
+    }
+
+    const tempPassword = typeof req.body?.tempPassword === 'string' ? req.body.tempPassword : '';
+    let passwordHash = current.passwordHash;
+    if (tempPassword) {
+      const pwCheck = validatePasswordStrength(tempPassword);
+      if (!pwCheck.ok) {
+        res.status(400).json({error: pwCheck.message});
+        return;
+      }
+      passwordHash = hashPassword(tempPassword);
+    }
+
+    const nextVersion = current.tokenVersion + 1;
+    db.prepare(
+      `UPDATE users
+       SET passwordHash = ?, mustChangePassword = 1, tokenVersion = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(passwordHash, nextVersion, new Date().toISOString(), id);
+
+    revokeAllSessionsForUser(id);
+
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_FORCE_RESET',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার ${current.username}-এর জন্য বাধ্যতামূলক পাসওয়ার্ড পরিবর্তন সেট করেছেন`,
+        `${req.authUser?.username || 'admin'} required password change on next sign-in for ${current.username}`
+      ),
+      req.authUser?.username || 'admin',
+      current.username
+    );
+    res.json({users: listUsers()});
+  } catch {
+    res.status(500).json({error: msg('ফোর্স পাসওয়ার্ড রিসেট সেট করা যায়নি।', 'Failed to force password reset.')});
+  }
+});
+
+app.post('/api/users/:id/revoke-sessions', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
+    if (!current) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+    const exceptJti = req.authUser?.id === id ? req.authSessionJti : undefined;
+    const revokedCount = revokeAllSessionsForUser(id, exceptJti);
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: current.id,
+      username: current.username,
+      eventType: 'SESSION_REVOKED',
+      details: `${revokedCount} active session(s) signed out by ${req.authUser?.username || 'admin'}`,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'SESSION_REVOKE_ALL',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার ${current.username}-এর ${revokedCount}টি সেশন লগআউট করেছেন`,
+        `${req.authUser?.username || 'admin'} signed out ${revokedCount} active session(s) for ${current.username}`
+      ),
+      req.authUser?.username || 'admin',
+      current.username
+    );
+    res.json({
+      revokedCount,
+      sessions: listActiveSessions(req.authSessionJti),
+    });
+  } catch {
+    res.status(500).json({error: msg('সেশন বাতিল করা যায়নি।', 'Failed to revoke user sessions.')});
+  }
+});
+
+app.delete('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ ইউজার আইডি।', 'Invalid user ID.')});
+      return;
+    }
+    if (req.authUser?.id === id) {
+      res.status(409).json({
+        error: msg('আপনি নিজের অ্যাকাউন্ট মুছে ফেলতে পারবেন না।', 'You cannot delete your own active account.'),
+      });
+      return;
+    }
+    const current = findUserById(id);
+    if (!current) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+    if (current.role === 'admin' && current.isActive && countActiveAdmins() <= 1) {
+      res.status(409).json({
+        error: msg(
+          'সিস্টেমের শেষ সক্রিয় অ্যাডমিন অ্যাকাউন্ট মুছে ফেলা যাবে না।',
+          'Cannot delete the last active Admin account.'
+        ),
+      });
+      return;
+    }
+
+    revokeAllSessionsForUser(id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_DELETE',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার মুছে ফেলেছেন: ${current.username}`,
+        `${req.authUser?.username || 'admin'} deleted user ${current.username}`
+      ),
+      req.authUser?.username || 'admin',
+      current.username
+    );
+    res.json({success: true, users: listUsers()});
+  } catch {
+    res.status(500).json({error: msg('ইউজার মুছে ফেলা যায়নি।', 'Failed to delete user.')});
+  }
+});
+
+// 0D. Active Sessions & Security Logs (System Admin)
+app.get('/api/sessions', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    res.json({sessions: listActiveSessions(req.authSessionJti)});
+  } catch {
+    res.status(500).json({error: msg('অ্যাক্টিভ সেশন লোড করা যায়নি।', 'Failed to load active sessions.')});
+  }
+});
+
+app.delete('/api/sessions/:jti', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  try {
+    const jti = sanitizeString(req.params.jti, 80);
+    if (!jti) {
+      res.status(400).json({error: msg('অবৈধ সেশন আইডি।', 'Invalid session ID.')});
+      return;
+    }
+    if (jti === req.authSessionJti) {
+      res.status(409).json({
+        error: msg(
+          'আপনার নিজের বর্তমান সেশন এখান থেকে বাতিল করতে পারবেন না; হেডার থেকে Sign Out ব্যবহার করুন।',
+          'Cannot revoke your current active session here; use Sign Out in the header.'
+        ),
+      });
+      return;
+    }
+    const result = revokeSessionByJti(jti);
+    if (result.changed === 0) {
+      res.status(404).json({error: msg('সক্রিয় সেশনটি খুঁজে পাওয়া যায়নি।', 'Active session not found.')});
+      return;
+    }
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: result.session?.userId ?? null,
+      username: result.session?.username || 'unknown',
+      eventType: 'SESSION_REVOKED',
+      details: `Session revoked remotely by ${req.authUser?.username || 'admin'}`,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'SESSION_REVOKED',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার ${result.session?.username || ''}-এর একটি সেশন বাতিল করেছেন`,
+        `${req.authUser?.username || 'admin'} revoked a session for ${result.session?.username || ''}`
+      ),
+      req.authUser?.username || 'admin',
+      result.session?.username || ''
+    );
+    res.json({success: true, sessions: listActiveSessions(req.authSessionJti)});
+  } catch {
+    res.status(500).json({error: msg('সেশন বাতিল করা যায়নি।', 'Failed to revoke session.')});
+  }
+});
+
+app.get('/api/security/logs', requireAnyPermission([{module: 'system', level: 'manage'}]), (_req, res) => {
+  try {
+    res.json({
+      loginHistory: listLoginHistory(150),
+      securityAuditLogs: listSecurityAuditLogs(150),
+    });
+  } catch {
+    res.status(500).json({error: msg('সিকিউরিটি লগ লোড করা যায়নি।', 'Failed to load security logs.')});
+  }
+});
+
 // 1. Bootstrap endpoint for selected month/year
-app.get('/api/bootstrap', (req, res) => {
+app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
   try {
     const now = new Date();
     const year = Math.min(2050, Math.max(2000, Number(req.query.year) || now.getFullYear()));
@@ -160,14 +1513,41 @@ app.get('/api/bootstrap', (req, res) => {
     const designations = listDesignations();
     const salaryGrades = listSalaryGrades();
     const shifts = listShifts();
-    const employees = listEmployees();
+    const allEmployees = listEmployees();
+    const employees = filterEmployeesForUser(req.authUser, allEmployees);
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts ? new Set(employees.map((e) => e.employeeId)) : null;
+
     const monthConfig = getOrCreateMonthConfig(year, month);
-    const attendance = getMonthAttendance(monthKey);
-    const rosterEntries = getMonthRosterEntries(monthKey);
-    const adjustments = getMonthAdjustments(monthKey);
-    const auditLogs = db
-      .prepare('SELECT id, monthKey, action, details, createdAt FROM audit_logs ORDER BY id DESC LIMIT 40')
-      .all();
+    const rawAttendance = getMonthAttendance(monthKey);
+    const rawRoster = getMonthRosterEntries(monthKey);
+    const rawAdjustments = getMonthAdjustments(monthKey);
+
+    const attendance = allowedEmpIds
+      ? rawAttendance.filter((a) => allowedEmpIds.has(a.employeeId))
+      : rawAttendance;
+    const rosterEntries = allowedEmpIds
+      ? rawRoster.filter((r) => allowedEmpIds.has(r.employeeId))
+      : rawRoster;
+    const adjustments = allowedEmpIds
+      ? rawAdjustments.filter((adj) => allowedEmpIds.has(adj.employeeId))
+      : rawAdjustments;
+
+    const canSeeSecurityLogs =
+      req.authUser?.role === 'admin' ||
+      hasModulePermission(req.authUser?.permissions, 'system', 'manage');
+    const auditLogs = canSeeSecurityLogs
+      ? db
+          .prepare('SELECT id, monthKey, action, details, createdAt FROM audit_logs ORDER BY id DESC LIMIT 40')
+          .all()
+      : db
+          .prepare(
+            `SELECT id, monthKey, action, details, createdAt
+             FROM audit_logs
+             WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
+             ORDER BY id DESC LIMIT 40`
+          )
+          .all();
 
     res.json({
       settings,
@@ -189,15 +1569,15 @@ app.get('/api/bootstrap', (req, res) => {
 });
 
 // 2. Employees CRUD
-app.get('/api/employees', (_req, res) => {
+app.get('/api/employees', (req: AuthenticatedRequest, res) => {
   try {
-    res.json({employees: listEmployees()});
+    res.json({employees: filterEmployeesForUser(req.authUser, listEmployees())});
   } catch {
     res.status(500).json({error: msg('শ্রমিক তালিকা লোড করা যায়নি।', 'Failed to load employee list.')});
   }
 });
 
-app.post('/api/employees', (req, res) => {
+app.post('/api/employees', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body as Partial<Employee>;
     const employeeId = sanitizeString(body.employeeId, 40);
@@ -233,6 +1613,7 @@ app.post('/api/employees', (req, res) => {
       });
       return;
     }
+    if (!assertDepartmentAccess(req, res, deptRecord.name)) return;
 
     const desigRecord = db
       .prepare('SELECT name FROM designations WHERE name = ?')
@@ -380,7 +1761,7 @@ app.post('/api/employees', (req, res) => {
   }
 });
 
-app.put('/api/employees/:id', (req, res) => {
+app.put('/api/employees/:id', (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -393,6 +1774,7 @@ app.put('/api/employees/:id', (req, res) => {
       res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
       return;
     }
+    if (!assertDepartmentAccess(req, res, current.department)) return;
 
     const body = req.body as Partial<Employee>;
     const employeeId = sanitizeString(body.employeeId, 40);
@@ -422,6 +1804,7 @@ app.put('/api/employees/:id', (req, res) => {
       });
       return;
     }
+    if (!assertDepartmentAccess(req, res, deptRecord.name)) return;
 
     const desigRecord = db
       .prepare('SELECT name FROM designations WHERE name = ?')
@@ -568,20 +1951,21 @@ app.put('/api/employees/:id', (req, res) => {
   }
 });
 
-app.delete('/api/employees/:id', (req, res) => {
+app.delete('/api/employees/:id', (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid ID.')});
       return;
     }
-    const current = db.prepare('SELECT employeeId, name FROM employees WHERE id = ?').get(id) as
-      | {employeeId: string; name: string}
+    const current = db.prepare('SELECT employeeId, name, department FROM employees WHERE id = ?').get(id) as
+      | {employeeId: string; name: string; department: string}
       | undefined;
     if (!current) {
       res.status(404).json({error: msg('শ্রমিক পাওয়া যায়নি।', 'Employee not found.')});
       return;
     }
+    if (!assertDepartmentAccess(req, res, current.department)) return;
 
     db.prepare('DELETE FROM employees WHERE id = ?').run(id);
     addAuditLog(
@@ -1405,7 +2789,7 @@ app.delete('/api/shifts/:id', (req, res) => {
   }
 });
 
-app.post('/api/shifts/bulk-assign', (req, res) => {
+app.post('/api/shifts/bulk-assign', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body as {
       employeeIds?: string[];
@@ -1419,6 +2803,13 @@ app.post('/api/shifts/bulk-assign', (req, res) => {
     if (employeeIds.length === 0) {
       res.status(400).json({error: msg('অন্তত একজন কর্মী নির্বাচন করুন।', 'Select at least one employee.')});
       return;
+    }
+
+    const empMap = new Map<string, Employee>();
+    listEmployees().forEach((e) => empMap.set(e.employeeId, e));
+    for (const eid of employeeIds) {
+      const emp = empMap.get(eid);
+      if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
     }
 
     const defaultShiftId =
@@ -1447,7 +2838,7 @@ app.post('/api/shifts/bulk-assign', (req, res) => {
     res.json({
       success: true,
       updatedCount: result.updatedCount,
-      employees: listEmployees(),
+      employees: filterEmployeesForUser(req.authUser, listEmployees()),
       shifts: listShifts(),
     });
   } catch (err) {
@@ -1457,7 +2848,7 @@ app.post('/api/shifts/bulk-assign', (req, res) => {
   }
 });
 
-app.put('/api/roster/cell', (req, res) => {
+app.put('/api/roster/cell', (req: AuthenticatedRequest, res) => {
   try {
     const monthKey = sanitizeString(req.body.monthKey, 10);
     const employeeId = sanitizeString(req.body.employeeId, 40);
@@ -1478,12 +2869,13 @@ app.put('/api/roster/cell', (req, res) => {
     }
 
     const empExists = db
-      .prepare('SELECT employeeId FROM employees WHERE employeeId = ?')
-      .get(employeeId);
+      .prepare('SELECT employeeId, department FROM employees WHERE employeeId = ?')
+      .get(employeeId) as {employeeId: string; department: string} | undefined;
     if (!empExists) {
       res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
       return;
     }
+    if (!assertDepartmentAccess(req, res, empExists.department)) return;
 
     let shiftId: number | null = null;
     if (!isWeeklyOff && rawShiftId != null && Number.isInteger(rawShiftId) && rawShiftId > 0) {
@@ -1517,16 +2909,16 @@ app.put('/api/roster/cell', (req, res) => {
     }
 
     res.json({
-      rosterEntries: getMonthRosterEntries(monthKey),
-      attendance: getMonthAttendance(monthKey),
-      adjustments: getMonthAdjustments(monthKey),
+      rosterEntries: filterMonthRosterForUser(req.authUser, monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
     });
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : msg('রোস্টার সংরক্ষণ করা যায়নি।', 'Failed to save roster.')});
   }
 });
 
-app.delete('/api/roster/cell', (req, res) => {
+app.delete('/api/roster/cell', (req: AuthenticatedRequest, res) => {
   try {
     const monthKey = sanitizeString(req.body?.monthKey ?? req.query?.monthKey, 10);
     const employeeId = sanitizeString(req.body?.employeeId ?? req.query?.employeeId, 40);
@@ -1543,6 +2935,11 @@ app.delete('/api/roster/cell', (req, res) => {
       return;
     }
 
+    const empExists = db
+      .prepare('SELECT employeeId, department FROM employees WHERE employeeId = ?')
+      .get(employeeId) as {employeeId: string; department: string} | undefined;
+    if (empExists && !assertDepartmentAccess(req, res, empExists.department)) return;
+
     db.prepare(
       'DELETE FROM roster_entries WHERE monthKey = ? AND employeeId = ? AND day = ?'
     ).run(monthKey, employeeId, day);
@@ -1558,13 +2955,13 @@ app.delete('/api/roster/cell', (req, res) => {
       });
     }
 
-    res.json({rosterEntries: getMonthRosterEntries(monthKey)});
+    res.json({rosterEntries: filterMonthRosterForUser(req.authUser, monthKey)});
   } catch {
     res.status(400).json({error: msg('রোস্টার এন্ট্রি রিসেট করা যায়নি।', 'Failed to reset roster entry.')});
   }
 });
 
-app.put('/api/roster/bulk', (req, res) => {
+app.put('/api/roster/bulk', (req: AuthenticatedRequest, res) => {
   try {
     const year = Number(req.body.year);
     const month = Number(req.body.month);
@@ -1581,10 +2978,19 @@ app.put('/api/roster/bulk', (req, res) => {
       return;
     }
 
-    const activeEmployees = listEmployees().filter((e) => e.status === 'Active');
+    const allEmps = listEmployees();
+    const empById = new Map<string, Employee>();
+    allEmps.forEach((e) => empById.set(e.employeeId, e));
+
     const reqEmpIds = Array.isArray(req.body.employeeIds)
       ? req.body.employeeIds.map((x: unknown) => sanitizeString(x, 40)).filter(Boolean)
       : [];
+    for (const eid of reqEmpIds) {
+      const emp = empById.get(eid);
+      if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
+    }
+
+    const activeEmployees = filterEmployeesForUser(req.authUser, allEmps).filter((e) => e.status === 'Active');
     const targetEmployees =
       reqEmpIds.length > 0
         ? activeEmployees.filter((e) => reqEmpIds.includes(e.employeeId))
@@ -1694,13 +3100,13 @@ app.put('/api/roster/bulk', (req, res) => {
       throw e;
     }
 
-    res.json({rosterEntries: getMonthRosterEntries(monthKey)});
+    res.json({rosterEntries: filterMonthRosterForUser(req.authUser, monthKey)});
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : msg('রোস্টার বাল্ক আপডেট ব্যর্থ হয়েছে।', 'Bulk roster update failed.')});
   }
 });
 
-app.post('/api/roster/sync-attendance', (req, res) => {
+app.post('/api/roster/sync-attendance', (req: AuthenticatedRequest, res) => {
   try {
     const year = Number(req.body.year);
     const month = Number(req.body.month);
@@ -1720,9 +3126,24 @@ app.post('/api/roster/sync-attendance', (req, res) => {
     const syncHolidays = req.body.syncHolidays !== false;
     const syncNightAllowance = req.body.syncNightAllowance !== false;
     const overwriteManualAttendance = Boolean(req.body.overwriteManualAttendance);
-    const employeeIds = Array.isArray(req.body.employeeIds)
+    const rawEmployeeIds = Array.isArray(req.body.employeeIds)
       ? req.body.employeeIds.map((x: unknown) => sanitizeString(x, 40)).filter(Boolean)
       : undefined;
+
+    const allEmps = listEmployees();
+    const empById = new Map<string, Employee>();
+    allEmps.forEach((e) => empById.set(e.employeeId, e));
+    if (rawEmployeeIds) {
+      for (const eid of rawEmployeeIds) {
+        const emp = empById.get(eid);
+        if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
+      }
+    }
+
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const employeeIds = allowedDepts
+      ? rawEmployeeIds ?? filterEmployeesForUser(req.authUser, allEmps).map((e) => e.employeeId)
+      : rawEmployeeIds;
 
     let result = {updatedAttendanceCells: 0, updatedNightEmployees: 0};
     db.exec('BEGIN');
@@ -1749,8 +3170,8 @@ app.post('/api/roster/sync-attendance', (req, res) => {
 
     res.json({
       ...result,
-      attendance: getMonthAttendance(monthKey),
-      adjustments: getMonthAdjustments(monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
       monthConfig: getOrCreateMonthConfig(year, month),
     });
   } catch (err) {
@@ -1962,12 +3383,12 @@ app.post('/api/month-config/toggle-lock', (req, res) => {
 });
 
 // 5. Attendance Updates
-app.put('/api/attendance/cell', (req, res) => {
+app.put('/api/attendance/cell', (req: AuthenticatedRequest, res) => {
   try {
     const monthKey = sanitizeString(req.body.monthKey, 10);
     const employeeId = sanitizeString(req.body.employeeId, 40);
     const day = Number(req.body.day);
-    const status = req.body.status as AttendanceStatus;
+    let status = req.body.status as AttendanceStatus;
     let regularOtHours = assertHoursRange(req.body.regularOtHours ?? 0, 'Regular OT');
     let holidayOtHours = assertHoursRange(req.body.holidayOtHours ?? 0, 'Holiday OT');
     let inTime = sanitizeOptionalTimeHHMM(req.body.inTime, msg('ইন টাইম', 'IN Time'));
@@ -1996,6 +3417,27 @@ app.put('/api/attendance/cell', (req, res) => {
     if (!emp) {
       res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
       return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const canManageAttendance =
+      req.authUser?.role === 'admin' ||
+      hasModulePermission(req.authUser?.permissions, 'attendance', 'manage');
+    const existingRow = db
+      .prepare('SELECT status, inTime, outTime FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ?')
+      .get(monthKey, employeeId, day) as {status: AttendanceStatus; inTime: string; outTime: string} | undefined;
+    if (!canManageAttendance) {
+      // Overtime-only user: keep existing attendance status & punch times intact
+      if (existingRow) {
+        status = existingRow.status;
+        inTime = existingRow.inTime || '';
+        outTime = existingRow.outTime || '';
+      } else if (status !== 'P' && status !== 'W') {
+        res.status(403).json({
+          error: msg('হাজিরার স্ট্যাটাস পরিবর্তনের অনুমতি আপনার রোলে নেই।', 'Your role cannot modify attendance status.'),
+        });
+        return;
+      }
     }
 
     const shifts = listShifts();
@@ -2066,15 +3508,15 @@ app.put('/api/attendance/cell', (req, res) => {
 
     refreshMonthHashIfUnlocked(monthKey);
     res.json({
-      attendance: getMonthAttendance(monthKey),
-      adjustments: getMonthAdjustments(monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
     });
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : msg('হাজিরা সংরক্ষণ করা যায়নি।', 'Failed to save attendance.')});
   }
 });
 
-app.put('/api/attendance/bulk-time-sheet', (req, res) => {
+app.put('/api/attendance/bulk-time-sheet', (req: AuthenticatedRequest, res) => {
   try {
     const monthKey = sanitizeString(req.body.monthKey, 10);
     const day = Number(req.body.day);
@@ -2143,6 +3585,7 @@ app.put('/api/attendance/bulk-time-sheet', (req, res) => {
         res.status(400).json({error: msg(`অজানা শ্রমিক আইডি: ${employeeId || '(খালি)'}`, `Unknown employee ID: ${employeeId || '(empty)'}`)});
         return;
       }
+      if (!assertDepartmentAccess(req, res, emp.department)) return;
       const status = raw.status as AttendanceStatus;
       if (!VALID_ATTENDANCE_STATUSES.has(status)) {
         res.status(400).json({error: msg(`${employeeId} এর জন্য অবৈধ হাজিরা স্ট্যাটাস।`, `Invalid attendance status for ${employeeId}.`)});
@@ -2264,8 +3707,8 @@ app.put('/api/attendance/bulk-time-sheet', (req, res) => {
 
     res.json({
       updatedCount: sanitizedRows.length,
-      attendance: getMonthAttendance(monthKey),
-      adjustments: getMonthAdjustments(monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
     });
   } catch (err) {
     res.status(400).json({
@@ -2274,7 +3717,7 @@ app.put('/api/attendance/bulk-time-sheet', (req, res) => {
   }
 });
 
-app.put('/api/attendance/bulk-cells', (req, res) => {
+app.put('/api/attendance/bulk-cells', (req: AuthenticatedRequest, res) => {
   try {
     const conflictMode =
       req.body?.conflictMode === 'skip_existing' ? 'skip_existing' : 'overwrite';
@@ -2335,6 +3778,7 @@ app.put('/api/attendance/bulk-cells', (req, res) => {
         res.status(400).json({error: msg(`অজানা শ্রমিক আইডি: ${employeeId || '(খালি)'}`, `Unknown employee ID: ${employeeId || '(empty)'}`)});
         return;
       }
+      if (!assertDepartmentAccess(req, res, emp.department)) return;
 
       let monthKey = sanitizeString(raw.monthKey, 10);
       let day = Number(raw.day);
@@ -2579,7 +4023,7 @@ app.put('/api/attendance/bulk-cells', (req, res) => {
   }
 });
 
-app.put('/api/attendance/bulk-day', (req, res) => {
+app.put('/api/attendance/bulk-day', (req: AuthenticatedRequest, res) => {
   try {
     const monthKey = sanitizeString(req.body.monthKey, 10);
     const day = Number(req.body.day);
@@ -2599,10 +4043,21 @@ app.put('/api/attendance/bulk-day', (req, res) => {
       return;
     }
 
+    const allEmps = listEmployees();
+    const empById = new Map<string, Employee>();
+    allEmps.forEach((e) => empById.set(e.employeeId, e));
+
+    if (employeeIds.length > 0) {
+      for (const eid of employeeIds) {
+        const emp = empById.get(eid);
+        if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
+      }
+    }
+
     const targets: string[] =
       Array.isArray(employeeIds) && employeeIds.length > 0
         ? employeeIds.map((id) => String(id).trim()).filter(Boolean)
-        : listEmployees()
+        : filterEmployeesForUser(req.authUser, allEmps)
             .filter((e) => e.status === 'Active')
             .map((e) => e.employeeId);
 
@@ -2637,10 +4092,9 @@ app.put('/api/attendance/bulk-day', (req, res) => {
         const shifts = listShifts();
         const nightShiftIds = new Set(shifts.filter((s) => s.isNightShift).map((s) => s.id));
         if (nightShiftIds.size > 0) {
-          const allEmps = listEmployees();
           const roster = getMonthRosterEntries(monthKey);
           const nightTargetIds = targets.filter((eid) => {
-            const emp = allEmps.find((e) => e.employeeId === eid);
+            const emp = empById.get(eid);
             return (
               (emp?.defaultShiftId != null && nightShiftIds.has(emp.defaultShiftId)) ||
               roster.some((r) => r.employeeId === eid && r.shiftId != null && nightShiftIds.has(r.shiftId))
@@ -2663,15 +4117,15 @@ app.put('/api/attendance/bulk-day', (req, res) => {
     }
 
     res.json({
-      attendance: getMonthAttendance(monthKey),
-      adjustments: getMonthAdjustments(monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
     });
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : msg('বাল্ক হাজিরা আপডেট করা যায়নি।', 'Failed to update bulk attendance.')});
   }
 });
 
-app.put('/api/attendance/bulk-employee', (req, res) => {
+app.put('/api/attendance/bulk-employee', (req: AuthenticatedRequest, res) => {
   try {
     const year = Number(req.body.year);
     const month = Number(req.body.month);
@@ -2693,6 +4147,12 @@ app.put('/api/attendance/bulk-employee', (req, res) => {
     const cfg = getOrCreateMonthConfig(year, month);
     const totalDays = getDaysInMonth(year, month);
     const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
     const shifts = listShifts();
     const shiftById = new Map<number, ShiftDefinition>();
     shifts.forEach((s) => shiftById.set(s.id, s));
@@ -2722,19 +4182,15 @@ app.put('/api/attendance/bulk-employee', (req, res) => {
     db.exec('BEGIN');
     try {
       for (let d = 1; d <= totalDays; d++) {
-        const resolved = emp
-          ? resolveEmployeeDayRoster({
-              year,
-              month,
-              day: d,
-              employee: emp,
-              monthWeeklyHolidays: cfg.weeklyHolidays,
-              rosterEntry: rosterByDay.get(d),
-              shiftById,
-            })
-          : {
-              isWeeklyOff: cfg.weeklyHolidays.includes(new Date(year, month - 1, d).getDay()),
-            };
+        const resolved = resolveEmployeeDayRoster({
+          year,
+          month,
+          day: d,
+          employee: emp,
+          monthWeeklyHolidays: cfg.weeklyHolidays,
+          rosterEntry: rosterByDay.get(d),
+          shiftById,
+        });
         if (resolved.isWeeklyOff && !includeHolidays) {
           stmt.run(monthKey, employeeId, d, 'W');
         } else {
@@ -2743,7 +4199,7 @@ app.put('/api/attendance/bulk-employee', (req, res) => {
       }
       const nightShiftIds = new Set(shifts.filter((s) => s.isNightShift).map((s) => s.id));
       const hasNightShift =
-        (emp?.defaultShiftId != null && nightShiftIds.has(emp.defaultShiftId)) ||
+        (emp.defaultShiftId != null && nightShiftIds.has(emp.defaultShiftId)) ||
         empRoster.some((r) => r.shiftId != null && nightShiftIds.has(r.shiftId));
       if (hasNightShift) {
         syncRosterToAttendanceAndNightAllowance(year, month, {
@@ -2760,8 +4216,8 @@ app.put('/api/attendance/bulk-employee', (req, res) => {
     }
 
     res.json({
-      attendance: getMonthAttendance(monthKey),
-      adjustments: getMonthAdjustments(monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
     });
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : msg('হাজিরা আপডেট করা যায়নি।', 'Failed to update attendance.')});
@@ -2769,7 +4225,7 @@ app.put('/api/attendance/bulk-employee', (req, res) => {
 });
 
 // 3E. Clear Future Attendance (Purges advance attendance records from tomorrow onward)
-app.post('/api/attendance/clear-future', (req, res) => {
+app.post('/api/attendance/clear-future', (req: AuthenticatedRequest, res) => {
   try {
     const {year, month} = req.body as {year?: number; month?: number};
     const now = new Date();
@@ -2796,7 +4252,12 @@ app.post('/api/attendance/clear-future', (req, res) => {
       return;
     }
 
-    const {deletedCount} = clearFutureAttendance(monthKey, fromDay);
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts
+      ? filterEmployeesForUser(req.authUser, listEmployees()).map((e) => e.employeeId)
+      : undefined;
+
+    const {deletedCount} = clearFutureAttendance(monthKey, fromDay, allowedEmpIds);
     res.json({
       success: true,
       deletedCount,
@@ -2805,7 +4266,7 @@ app.post('/api/attendance/clear-future', (req, res) => {
         `${fromDay} তারিখ থেকে পরবর্তী সকল অগ্রিম হাজিরা রেকর্ড সফলভাবে মুছে ফেলা হয়েছে (${deletedCount} টি)।`,
         `Cleared ${deletedCount} advance attendance records from day ${fromDay} onward.`
       ),
-      attendance: getMonthAttendance(monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
     });
   } catch (err) {
     console.error('Clear future attendance error:', err);
@@ -2815,7 +4276,7 @@ app.post('/api/attendance/clear-future', (req, res) => {
 
 
 // 6. Monthly Adjustments (Extra OT, 5 Bonuses, Other Deduction)
-app.put('/api/adjustments', (req, res) => {
+app.put('/api/adjustments', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body as Partial<MonthlyAdjustment>;
     const monthKey = sanitizeString(body.monthKey, 10);
@@ -2831,24 +4292,60 @@ app.put('/api/adjustments', (req, res) => {
       return;
     }
 
-    const extraRegularOtHours = assertNonNegativeNumber(body.extraRegularOtHours ?? 0, msg('অতিরিক্ত Regular OT', 'Extra Regular OT'));
-    const extraHolidayOtHours = assertNonNegativeNumber(body.extraHolidayOtHours ?? 0, msg('অতিরিক্ত Holiday OT', 'Extra Holiday OT'));
-    const attendanceBonusOverride =
-      body.attendanceBonusOverride !== null &&
-      body.attendanceBonusOverride !== undefined &&
-      String(body.attendanceBonusOverride).trim() !== ''
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const canManageOt =
+      req.authUser?.role === 'admin' ||
+      hasModulePermission(req.authUser?.permissions, 'overtime', 'manage');
+    const canManageBonus =
+      req.authUser?.role === 'admin' ||
+      hasModulePermission(req.authUser?.permissions, 'bonus', 'manage');
+
+    const existingAdj = db
+      .prepare('SELECT * FROM monthly_adjustments WHERE monthKey = ? AND employeeId = ?')
+      .get(monthKey, employeeId) as unknown as MonthlyAdjustment | undefined;
+
+    const extraRegularOtHours = canManageOt
+      ? assertNonNegativeNumber(body.extraRegularOtHours ?? 0, msg('অতিরিক্ত Regular OT', 'Extra Regular OT'))
+      : Number(existingAdj?.extraRegularOtHours ?? 0);
+    const extraHolidayOtHours = canManageOt
+      ? assertNonNegativeNumber(body.extraHolidayOtHours ?? 0, msg('অতিরিক্ত Holiday OT', 'Extra Holiday OT'))
+      : Number(existingAdj?.extraHolidayOtHours ?? 0);
+    const attendanceBonusOverride = canManageBonus
+      ? body.attendanceBonusOverride !== null &&
+        body.attendanceBonusOverride !== undefined &&
+        String(body.attendanceBonusOverride).trim() !== ''
         ? assertNonNegativeNumber(body.attendanceBonusOverride, 'Attendance Bonus')
-        : null;
-    const attendanceBonus =
-      attendanceBonusOverride !== null
+        : null
+      : existingAdj?.attendanceBonusOverride ?? null;
+    const attendanceBonus = canManageBonus
+      ? attendanceBonusOverride !== null
         ? attendanceBonusOverride
-        : assertNonNegativeNumber(body.attendanceBonus ?? 0, 'Attendance Bonus');
-    const festivalBonus = assertNonNegativeNumber(body.festivalBonus ?? 0, 'Festival Bonus');
-    const productionBonus = assertNonNegativeNumber(body.productionBonus ?? 0, 'Production Bonus');
-    const nightAllowance = assertNonNegativeNumber(body.nightAllowance ?? 0, 'Night Allowance');
-    const otherBonus = assertNonNegativeNumber(body.otherBonus ?? 0, 'Other Bonus');
-    const otherDeduction = assertNonNegativeNumber(body.otherDeduction ?? 0, 'Other Deduction');
-    const deductionNote = sanitizeString(body.deductionNote, 200);
+        : assertNonNegativeNumber(body.attendanceBonus ?? 0, 'Attendance Bonus')
+      : Number(existingAdj?.attendanceBonus ?? 0);
+    const festivalBonus = canManageBonus
+      ? assertNonNegativeNumber(body.festivalBonus ?? 0, 'Festival Bonus')
+      : Number(existingAdj?.festivalBonus ?? 0);
+    const productionBonus = canManageBonus
+      ? assertNonNegativeNumber(body.productionBonus ?? 0, 'Production Bonus')
+      : Number(existingAdj?.productionBonus ?? 0);
+    const nightAllowance = canManageBonus
+      ? assertNonNegativeNumber(body.nightAllowance ?? 0, 'Night Allowance')
+      : Number(existingAdj?.nightAllowance ?? 0);
+    const otherBonus = canManageBonus
+      ? assertNonNegativeNumber(body.otherBonus ?? 0, 'Other Bonus')
+      : Number(existingAdj?.otherBonus ?? 0);
+    const otherDeduction = canManageBonus
+      ? assertNonNegativeNumber(body.otherDeduction ?? 0, 'Other Deduction')
+      : Number(existingAdj?.otherDeduction ?? 0);
+    const deductionNote = canManageBonus
+      ? sanitizeString(body.deductionNote, 200)
+      : String(existingAdj?.deductionNote || '');
     const now = new Date().toISOString();
 
     db.prepare(
@@ -2886,13 +4383,13 @@ app.put('/api/adjustments', (req, res) => {
     );
 
     refreshMonthHashIfUnlocked(monthKey);
-    res.json({adjustments: getMonthAdjustments(monthKey)});
+    res.json({adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey)});
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : msg('সমন্বয় সংরক্ষণ করা যায়নি।', 'Failed to save adjustment.')});
   }
 });
 
-app.put('/api/adjustments/bulk', (req, res) => {
+app.put('/api/adjustments/bulk', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body as {
       monthKey?: unknown;
@@ -2917,6 +4414,30 @@ app.put('/api/adjustments/bulk', (req, res) => {
     if (body.items.length > 5000) {
       res.status(400).json({error: msg('একসাথে সর্বোচ্চ ৫,০০০ জন কর্মীর ডাটা আপডেট করা যাবে।', 'Maximum 5,000 employee records can be updated at once.')});
       return;
+    }
+
+    const allEmps = listEmployees();
+    const empById = new Map<string, Employee>();
+    allEmps.forEach((e) => empById.set(e.employeeId, e));
+
+    const canManageOt =
+      req.authUser?.role === 'admin' ||
+      hasModulePermission(req.authUser?.permissions, 'overtime', 'manage');
+    const canManageBonus =
+      req.authUser?.role === 'admin' ||
+      hasModulePermission(req.authUser?.permissions, 'bonus', 'manage');
+
+    const existingAdjMap = new Map<string, MonthlyAdjustment>();
+    getMonthAdjustments(monthKey).forEach((a) => existingAdjMap.set(a.employeeId, a));
+
+    for (const item of body.items) {
+      const employeeId = sanitizeString(item.employeeId, 40);
+      const emp = empById.get(employeeId);
+      if (!emp) {
+        res.status(404).json({error: msg(`অজানা শ্রমিক আইডি: ${employeeId || '(খালি)'}`, `Unknown employee ID: ${employeeId || '(empty)'}`)});
+        return;
+      }
+      if (!assertDepartmentAccess(req, res, emp.department)) return;
     }
 
     const now = new Date().toISOString();
@@ -2945,30 +4466,49 @@ app.put('/api/adjustments/bulk', (req, res) => {
       if (!employeeId) {
         throw new Error(msg('প্রতিটি সারিতে বৈধ কর্মী আইডি থাকতে হবে।', 'Each row must include a valid Employee ID.'));
       }
-      const extraRegularOtHours = assertNonNegativeNumber(
-        item.extraRegularOtHours ?? 0,
-        msg('অতিরিক্ত Regular OT', 'Extra Regular OT')
-      );
-      const extraHolidayOtHours = assertNonNegativeNumber(
-        item.extraHolidayOtHours ?? 0,
-        msg('অতিরিক্ত Holiday OT', 'Extra Holiday OT')
-      );
-      const attendanceBonusOverride =
-        item.attendanceBonusOverride !== null &&
-        item.attendanceBonusOverride !== undefined &&
-        String(item.attendanceBonusOverride).trim() !== ''
+      const existingAdj = existingAdjMap.get(employeeId);
+      const extraRegularOtHours = canManageOt
+        ? assertNonNegativeNumber(
+            item.extraRegularOtHours ?? 0,
+            msg('অতিরিক্ত Regular OT', 'Extra Regular OT')
+          )
+        : Number(existingAdj?.extraRegularOtHours ?? 0);
+      const extraHolidayOtHours = canManageOt
+        ? assertNonNegativeNumber(
+            item.extraHolidayOtHours ?? 0,
+            msg('অতিরিক্ত Holiday OT', 'Extra Holiday OT')
+          )
+        : Number(existingAdj?.extraHolidayOtHours ?? 0);
+      const attendanceBonusOverride = canManageBonus
+        ? item.attendanceBonusOverride !== null &&
+          item.attendanceBonusOverride !== undefined &&
+          String(item.attendanceBonusOverride).trim() !== ''
           ? assertNonNegativeNumber(item.attendanceBonusOverride, 'Attendance Bonus')
-          : null;
-      const attendanceBonus =
-        attendanceBonusOverride !== null
+          : null
+        : existingAdj?.attendanceBonusOverride ?? null;
+      const attendanceBonus = canManageBonus
+        ? attendanceBonusOverride !== null
           ? attendanceBonusOverride
-          : assertNonNegativeNumber(item.attendanceBonus ?? 0, 'Attendance Bonus');
-      const festivalBonus = assertNonNegativeNumber(item.festivalBonus ?? 0, 'Festival Bonus');
-      const productionBonus = assertNonNegativeNumber(item.productionBonus ?? 0, 'Production Bonus');
-      const nightAllowance = assertNonNegativeNumber(item.nightAllowance ?? 0, 'Night Allowance');
-      const otherBonus = assertNonNegativeNumber(item.otherBonus ?? 0, 'Other Bonus');
-      const otherDeduction = assertNonNegativeNumber(item.otherDeduction ?? 0, 'Other Deduction');
-      const deductionNote = sanitizeString(item.deductionNote, 200);
+          : assertNonNegativeNumber(item.attendanceBonus ?? 0, 'Attendance Bonus')
+        : Number(existingAdj?.attendanceBonus ?? 0);
+      const festivalBonus = canManageBonus
+        ? assertNonNegativeNumber(item.festivalBonus ?? 0, 'Festival Bonus')
+        : Number(existingAdj?.festivalBonus ?? 0);
+      const productionBonus = canManageBonus
+        ? assertNonNegativeNumber(item.productionBonus ?? 0, 'Production Bonus')
+        : Number(existingAdj?.productionBonus ?? 0);
+      const nightAllowance = canManageBonus
+        ? assertNonNegativeNumber(item.nightAllowance ?? 0, 'Night Allowance')
+        : Number(existingAdj?.nightAllowance ?? 0);
+      const otherBonus = canManageBonus
+        ? assertNonNegativeNumber(item.otherBonus ?? 0, 'Other Bonus')
+        : Number(existingAdj?.otherBonus ?? 0);
+      const otherDeduction = canManageBonus
+        ? assertNonNegativeNumber(item.otherDeduction ?? 0, 'Other Deduction')
+        : Number(existingAdj?.otherDeduction ?? 0);
+      const deductionNote = canManageBonus
+        ? sanitizeString(item.deductionNote, 200)
+        : String(existingAdj?.deductionNote || '');
       return {
         employeeId,
         extraRegularOtHours,
@@ -3011,7 +4551,7 @@ app.put('/api/adjustments/bulk', (req, res) => {
 
     refreshMonthHashIfUnlocked(monthKey);
     res.json({
-      adjustments: getMonthAdjustments(monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
       updatedCount: validatedRows.length,
     });
   } catch (err) {
@@ -3020,7 +4560,7 @@ app.put('/api/adjustments/bulk', (req, res) => {
 });
 
 // 7. Employee-wise multi-month Salary History
-app.get('/api/employee-history/:employeeId', (req, res) => {
+app.get('/api/employee-history/:employeeId', (req: AuthenticatedRequest, res) => {
   try {
     const employeeId = sanitizeString(req.params.employeeId, 40);
     const employee = listEmployees().find((e) => e.employeeId === employeeId);
@@ -3028,6 +4568,7 @@ app.get('/api/employee-history/:employeeId', (req, res) => {
       res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
       return;
     }
+    if (!assertDepartmentAccess(req, res, employee.department)) return;
 
     const monthRows = db
       .prepare('SELECT year, month FROM month_configs ORDER BY year DESC, month DESC')
@@ -3094,7 +4635,7 @@ function parseStrictYmd(raw: unknown): {year: number; month: number; day: number
 }
 
 // 7b. Employee-wise monthly or custom date-range attendance log (Job Card)
-app.get('/api/employee-attendance-log', (req, res) => {
+app.get('/api/employee-attendance-log', (req: AuthenticatedRequest, res) => {
   try {
     const employeeId = sanitizeString(req.query.employeeId, 40);
     if (!employeeId) {
@@ -3107,6 +4648,7 @@ app.get('/api/employee-attendance-log', (req, res) => {
       res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
       return;
     }
+    if (!assertDepartmentAccess(req, res, employee.department)) return;
 
     const rawMode = sanitizeString(req.query.mode, 16);
     const mode: 'month' | 'custom' = rawMode === 'custom' ? 'custom' : 'month';
@@ -3378,7 +4920,7 @@ app.get('/api/employee-attendance-log', (req, res) => {
 });
 
 // 7c. Multi-month Payroll Comparison Summary
-app.get('/api/reports/multi-month-summary', (req, res) => {
+app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => {
   try {
     const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : 24;
     const limit = Number.isInteger(rawLimit)
@@ -3392,7 +4934,9 @@ app.get('/api/reports/multi-month-summary', (req, res) => {
     const slicedMonths =
       monthRows.length > limit ? monthRows.slice(monthRows.length - limit) : monthRows;
 
-    const activeEmployees = listEmployees().filter((e) => e.status === 'Active');
+    const activeEmployees = filterEmployeesForUser(req.authUser, listEmployees()).filter(
+      (e) => e.status === 'Active'
+    );
     const shifts = listShifts();
 
     let prevNet: number | null = null;
@@ -3474,7 +5018,7 @@ app.get('/api/reports/multi-month-summary', (req, res) => {
 });
 
 // 7d. All-Employees Attendance Report (Monthly / Custom Date Range / Single Day)
-app.get('/api/reports/attendance', (req, res) => {
+app.get('/api/reports/attendance', (req: AuthenticatedRequest, res) => {
   try {
     const rawMode = sanitizeString(req.query.mode, 16);
     const mode: 'month' | 'custom' | 'single' =
@@ -3546,7 +5090,9 @@ app.get('/api/reports/attendance', (req, res) => {
     const shiftById = new Map<number, ShiftDefinition>();
     for (const s of shifts) shiftById.set(s.id, s);
 
-    const activeEmployees = listEmployees().filter((e) => e.status === 'Active');
+    const activeEmployees = filterEmployeesForUser(req.authUser, listEmployees()).filter(
+      (e) => e.status === 'Active'
+    );
     const placeholders = monthKeys.map(() => '?').join(', ');
 
     const includeDaily = req.query.includeDaily === '1';
@@ -4298,7 +5844,7 @@ app.post('/api/system/custom-reset', (req, res) => {
 });
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: {middlewareMode: true},
@@ -4318,12 +5864,12 @@ async function startServer() {
   });
 }
 
-startServer();
-
-// 5b. Biometric Punch Machine CSV/Excel Import Endpoint
-app.post('/api/attendance/import-punch', (req, res) => {
+// 5b. Biometric Punch Machine (ZKTeco / CSV / Excel) Import Endpoint
+app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
   try {
     const monthKey = sanitizeString(req.body.monthKey, 10);
+    const conflictPolicy =
+      req.body.conflictPolicy === 'fill_missing' ? 'fill_missing' : 'overwrite';
     const summaries = req.body.summaries as Array<{
       employeeId?: unknown;
       date?: unknown;
@@ -4356,6 +5902,12 @@ app.post('/api/attendance/import-punch', (req, res) => {
     const empMap = new Map<string, Employee>();
     allEmps.forEach((e) => empMap.set(e.employeeId, e));
 
+    for (const s of summaries) {
+      const empId = sanitizeString(s.employeeId, 40);
+      const emp = empMap.get(empId);
+      if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
+    }
+
     const shifts = listShifts();
     const shiftById = new Map<number, ShiftDefinition>();
     shifts.forEach((s) => shiftById.set(s.id, s));
@@ -4366,6 +5918,20 @@ app.post('/api/attendance/import-punch', (req, res) => {
     monthRoster.forEach((r) => {
       rosterByEmpDay.set(`${r.employeeId}_${r.day}`, r);
     });
+
+    const existingRows = db
+      .prepare('SELECT employeeId, day, status, inTime, outTime FROM attendance WHERE monthKey = ?')
+      .all(monthKey) as Array<{
+      employeeId: string;
+      day: number;
+      status: AttendanceStatus;
+      inTime: string;
+      outTime: string;
+    }>;
+    const existingByEmpDay = new Map<string, (typeof existingRows)[number]>();
+    for (const row of existingRows) {
+      existingByEmpDay.set(`${row.employeeId}_${row.day}`, row);
+    }
 
     const upsertStmt = db.prepare(
       `INSERT INTO attendance (
@@ -4382,6 +5948,7 @@ app.post('/api/attendance/import-punch', (req, res) => {
     );
 
     let updatedCount = 0;
+    let skippedCount = 0;
     const affectedEmps = new Set<string>();
 
     db.exec('BEGIN');
@@ -4400,8 +5967,21 @@ app.post('/api/attendance/import-punch', (req, res) => {
 
         const inTime = sanitizeOptionalTimeHHMM(s.inTime, 'IN time');
         const outTime = sanitizeOptionalTimeHHMM(s.outTime, 'OUT time');
+        if (!inTime && !outTime) continue;
 
-        // Determine status: if punches exist, set 'P' (unless roster says weekly holiday W, but punch on W becomes P or holiday OT)
+        const existing = existingByEmpDay.get(`${employeeId}_${day}`);
+        if (
+          conflictPolicy === 'fill_missing' &&
+          existing &&
+          (Boolean(existing.inTime) ||
+            Boolean(existing.outTime) ||
+            existing.status === 'P' ||
+            existing.status === 'H')
+        ) {
+          skippedCount++;
+          continue;
+        }
+
         const resolved = resolveEmployeeDayRoster({
           year,
           month,
@@ -4412,8 +5992,13 @@ app.post('/api/attendance/import-punch', (req, res) => {
           shiftById,
         });
 
-        // If it was weekly holiday W and employee punched, count as present / holiday work
-        const status: AttendanceStatus = resolved.isWeeklyOff ? 'P' : 'P';
+        // Preserve Government Holiday (G) or Weekly Off (W) so Holiday OT is computed accurately
+        const status: AttendanceStatus =
+          existing?.status === 'G'
+            ? 'G'
+            : resolved.isWeeklyOff
+              ? 'W'
+              : 'P';
 
         const metrics = calculateAttendanceTimeMetrics({
           status,
@@ -4459,8 +6044,8 @@ app.post('/api/attendance/import-punch', (req, res) => {
         monthKey,
         'BIOMETRIC_PUNCH_IMPORT',
         msg(
-          `${monthKey} মাসে বায়োমেট্রিক পাঞ্চ মেশিন থেকে ${updatedCount}টি হাজিরা রেকর্ড সফলভাবে ইমপোর্ট করা হয়েছে`,
-          `Imported ${updatedCount} attendance records from biometric punch machine for ${monthKey}`
+          `${monthKey} মাসে বায়োমেট্রিক পাঞ্চ মেশিন থেকে ${updatedCount}টি হাজিরা রেকর্ড ইমপোর্ট করা হয়েছে${skippedCount > 0 ? ` (${skippedCount}টি বিদ্যমান রেকর্ড অপরিবর্তিত)` : ''}`,
+          `Imported ${updatedCount} attendance records from biometric punch machine for ${monthKey}${skippedCount > 0 ? ` (${skippedCount} existing skipped)` : ''}`
         )
       );
       refreshMonthHashIfUnlocked(monthKey);
@@ -4472,8 +6057,9 @@ app.post('/api/attendance/import-punch', (req, res) => {
 
     res.json({
       updatedCount,
-      attendance: getMonthAttendance(monthKey),
-      adjustments: getMonthAdjustments(monthKey),
+      skippedCount,
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
     });
   } catch (err) {
     res.status(400).json({
@@ -4532,4 +6118,6 @@ app.delete('/api/month-config/selective', (req, res) => {
     });
   }
 });
+
+startServer();
 

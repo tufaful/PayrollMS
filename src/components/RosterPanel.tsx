@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useState, type FormEvent} from 'react';
+import {apiFetch} from '../utils/authClient';
 import {
   BENGALI_WEEKDAYS_SHORT,
   ENGLISH_WEEKDAYS_SHORT,
@@ -44,6 +45,7 @@ interface RosterPanelProps {
   shifts: ShiftDefinition[];
   rosterEntries: RosterEntry[];
   attendance: AttendanceRecord[];
+  readOnly?: boolean;
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (tab: 'shifts') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -59,11 +61,13 @@ export default function RosterPanel({
   shifts,
   rosterEntries,
   attendance,
+  readOnly = false,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
 }: RosterPanelProps) {
   const isEn = settings.language === 'en';
+  const isRosterReadOnly = monthConfig.isLocked || readOnly;
   const currSym = getCurrencySymbol(settings.currency);
   const [viewMode, setViewMode] = useState<RosterViewMode>('weekly');
   const [selectedWeek, setSelectedWeek] = useState(1);
@@ -208,11 +212,15 @@ export default function RosterPanel({
   const handleCellClick = async (emp: Employee, day: number) => {
     setErrorMsg('');
     setStatusMsg('');
-    if (monthConfig.isLocked) {
+    if (isRosterReadOnly) {
       setErrorMsg(
-        isEn
-          ? 'This month is locked. Unlock it to modify the roster.'
-          : 'এই মাসটি লক করা আছে। রোস্টার পরিবর্তন করতে আনলক করুন।'
+        readOnly
+          ? isEn
+            ? 'You have view-only access to the roster.'
+            : 'রোস্টার শুধু দেখার অনুমতি রয়েছে।'
+          : isEn
+            ? 'This month is locked. Unlock it to modify the roster.'
+            : 'এই মাসটি লক করা আছে। রোস্টার পরিবর্তন করতে আনলক করুন।'
       );
       return;
     }
@@ -242,7 +250,7 @@ export default function RosterPanel({
     setSaving(true);
     try {
       if (clickMode === 'RESET') {
-        const res = await fetch('/api/roster/cell', {
+        const res = await apiFetch('/api/roster/cell', {
           method: 'DELETE',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -261,7 +269,7 @@ export default function RosterPanel({
       }
 
       const isOff = clickMode === 'OFF';
-      const res = await fetch('/api/roster/cell', {
+      const res = await apiFetch('/api/roster/cell', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -292,7 +300,7 @@ export default function RosterPanel({
     setErrorMsg('');
     try {
       const isOff = cellModal.mode === 'off';
-      const res = await fetch('/api/roster/cell', {
+      const res = await apiFetch('/api/roster/cell', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -322,7 +330,7 @@ export default function RosterPanel({
     setSaving(true);
     setErrorMsg('');
     try {
-      const res = await fetch('/api/roster/cell', {
+      const res = await apiFetch('/api/roster/cell', {
         method: 'DELETE',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -344,8 +352,8 @@ export default function RosterPanel({
   };
 
   const handleBulkRoster = async (mode: 'apply_defaults' | 'copy_week1' | 'assign_days') => {
-    if (monthConfig.isLocked) {
-      setErrorMsg(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
+    if (isRosterReadOnly) {
+      setErrorMsg(isEn ? 'Roster is read-only.' : 'রোস্টার পরিবর্তনযোগ্য নয়।');
       return;
     }
     setSaving(true);
@@ -362,7 +370,7 @@ export default function RosterPanel({
       const isOff = bulkTarget === 'OFF';
       const shiftId = !isOff ? Number(bulkTarget) : null;
 
-      const res = await fetch('/api/roster/bulk', {
+      const res = await apiFetch('/api/roster/bulk', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -402,15 +410,15 @@ export default function RosterPanel({
   };
 
   const handleSyncToAttendanceAndPayroll = async () => {
-    if (monthConfig.isLocked) {
-      setErrorMsg(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
+    if (isRosterReadOnly) {
+      setErrorMsg(isEn ? 'Roster is read-only.' : 'রোস্টার পরিবর্তনযোগ্য নয়।');
       return;
     }
     setSyncing(true);
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const res = await fetch('/api/roster/sync-attendance', {
+      const res = await apiFetch('/api/roster/sync-attendance', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -564,29 +572,39 @@ export default function RosterPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            {monthConfig.isLocked && (
+            {isRosterReadOnly && (
               <div className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 whitespace-nowrap shrink-0">
                 <Lock className="h-4 w-4" />
-                <span>{isEn ? 'Month is locked' : 'মাস লক করা আছে'}</span>
+                <span>
+                  {readOnly && !monthConfig.isLocked
+                    ? isEn
+                      ? 'View Only'
+                      : 'শুধুমাত্র দেখার জন্য'
+                    : isEn
+                      ? 'Month is locked'
+                      : 'মাস লক করা আছে'}
+                </span>
               </div>
             )}
-            <button
-              type="button"
-              disabled={syncing || monthConfig.isLocked}
-              onClick={handleSyncToAttendanceAndPayroll}
-              className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
-            >
-              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-              <span>
-                {syncing
-                  ? isEn
-                    ? 'Syncing...'
-                    : 'সিঙ্ক হচ্ছে...'
-                  : isEn
-                    ? 'Apply Off Days & Night Allowance to Attendance'
-                    : 'হাজিরায় ছুটি ও নাইট ভাতা প্রয়োগ করুন'}
-              </span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                disabled={syncing || isRosterReadOnly}
+                onClick={handleSyncToAttendanceAndPayroll}
+                className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
+              >
+                <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                <span>
+                  {syncing
+                    ? isEn
+                      ? 'Syncing...'
+                      : 'সিঙ্ক হচ্ছে...'
+                    : isEn
+                      ? 'Apply Off Days & Night Allowance to Attendance'
+                      : 'হাজিরায় ছুটি ও নাইট ভাতা প্রয়োগ করুন'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -652,26 +670,28 @@ export default function RosterPanel({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={saving || monthConfig.isLocked}
-              onClick={() => handleBulkRoster('apply_defaults')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <CalendarRange className="h-3.5 w-3.5 text-teal-700" />
-              {isEn ? 'Generate from Defaults' : 'ডিফল্ট থেকে রোস্টার তৈরি'}
-            </button>
-            <button
-              type="button"
-              disabled={saving || monthConfig.isLocked}
-              onClick={() => handleBulkRoster('copy_week1')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <Copy className="h-3.5 w-3.5 text-teal-700" />
-              {isEn ? 'Copy Week 1 to Month' : '১ম সপ্তাহ পুরো মাসে কপি'}
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={saving || isRosterReadOnly}
+                onClick={() => handleBulkRoster('apply_defaults')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <CalendarRange className="h-3.5 w-3.5 text-teal-700" />
+                {isEn ? 'Generate from Defaults' : 'ডিফল্ট থেকে রোস্টার তৈরি'}
+              </button>
+              <button
+                type="button"
+                disabled={saving || isRosterReadOnly}
+                onClick={() => handleBulkRoster('copy_week1')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Copy className="h-3.5 w-3.5 text-teal-700" />
+                {isEn ? 'Copy Week 1 to Month' : '১ম সপ্তাহ পুরো মাসে কপি'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Click Mode & Bulk Assign Row */}
@@ -777,7 +797,7 @@ export default function RosterPanel({
             </select>
             <button
               type="button"
-              disabled={saving || monthConfig.isLocked || visibleEmployees.length === 0}
+              disabled={saving || isRosterReadOnly || visibleEmployees.length === 0}
               onClick={() => handleBulkRoster('assign_days')}
               className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >

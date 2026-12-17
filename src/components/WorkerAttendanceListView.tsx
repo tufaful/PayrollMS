@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
+import {apiFetch} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
   BENGALI_MONTHS,
@@ -186,7 +187,7 @@ export default function WorkerAttendanceListView({
         params.set('endDate', endDate);
       }
 
-      const res = await fetch(`/api/employee-attendance-log?${params.toString()}`);
+      const res = await apiFetch(`/api/employee-attendance-log?${params.toString()}`);
       const json = (await res.json()) as EmployeeAttendanceLogResponse & {error?: string};
       if (!res.ok) {
         setErrorMsg(

@@ -2,10 +2,14 @@ services:
   payroll-app:
     build: .
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:${PORT:-3000}"
     environment:
       - NODE_ENV=production
-      - PORT=3000
+      - PORT=${PORT:-3000}
+      - PAYROLL_DB_PATH=/app/data/payroll.db
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - ADMIN_PASSCODE=${ADMIN_PASSCODE:-}
+      - APP_URL=${APP_URL:-}
     volumes:
       - payroll_data:/app/data
     restart: unless-stopped

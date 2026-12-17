@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Corporate HR, Attendance & Payroll Management System with ZKTeco Biometric Import and RBAC",
   "author": "Tufaful Ambia",
-  "license": "Apache-2.0",
+  "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "https://github.com/tufaful/PayrollMS.git"

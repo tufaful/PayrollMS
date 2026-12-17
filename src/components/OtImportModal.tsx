@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import {useMemo, useRef, useState, type ChangeEvent} from 'react';
 import * as XLSX from 'xlsx';
-import {apiFetch} from '../utils/authClient';
 import {formatHours, formatMonthLabel} from '../shared/formatters';
 import {
   type AppSettings,
@@ -262,7 +261,7 @@ export default function OtImportModal({
         };
       });
 
-      const res = await apiFetch('/api/adjustments/bulk', {
+      const res = await fetch('/api/adjustments/bulk', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({monthKey: monthConfig.monthKey, items}),

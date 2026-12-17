@@ -27,7 +27,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1001',
-    punchCardId: '1001',
+    punchCardId: 'PC-1001',
     name: 'Rahima Khatun',
     guardianName: 'Abdul Karim',
     mobile: '01712-445511',
@@ -70,7 +70,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1004',
-    punchCardId: '1004',
+    punchCardId: 'PC-1004',
     name: 'Tanvir Hasan',
     guardianName: 'Md. Habibur Rahman',
     mobile: '01675-990012',
@@ -113,7 +113,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1006',
-    punchCardId: '1006',
+    punchCardId: 'PC-1006',
     name: 'Nazmul Haque',
     guardianName: 'Md. Sirajul Haque',
     mobile: '01711-223344',
@@ -156,7 +156,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1009',
-    punchCardId: '1009',
+    punchCardId: 'PC-1009',
     name: 'Shirin Sultana',
     guardianName: 'Md. Saiful Islam',
     mobile: '01723-554410',
@@ -199,7 +199,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1010',
-    punchCardId: '1010',
+    punchCardId: 'PC-1010',
     name: 'Md. Imran Kabir',
     guardianName: 'Md. Abul Kashem',
     mobile: '01815-609911',
@@ -246,7 +246,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1002',
-    punchCardId: '1002',
+    punchCardId: 'PC-1002',
     name: 'Md. Shafiqul Islam',
     guardianName: 'Late Rafiqul Islam',
     mobile: '01819-332244',
@@ -289,7 +289,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1011',
-    punchCardId: '1011',
+    punchCardId: 'PC-1011',
     name: 'Md. Raju Ahmed',
     guardianName: 'Abdur Razzak',
     mobile: '01731-889901',
@@ -332,7 +332,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1012',
-    punchCardId: '1012',
+    punchCardId: 'PC-1012',
     name: 'Hasina Akter',
     guardianName: 'Md. Abdul Mannan',
     mobile: '01918-445520',
@@ -375,7 +375,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1013',
-    punchCardId: '1013',
+    punchCardId: 'PC-1013',
     name: 'Sajib Mia',
     guardianName: 'Nur Mohammad',
     mobile: '01681-772230',
@@ -418,7 +418,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1014',
-    punchCardId: '1014',
+    punchCardId: 'PC-1014',
     name: 'Md. Saiful Islam',
     guardianName: 'Late Ataur Rahman',
     mobile: '01744-229980',
@@ -465,7 +465,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1008',
-    punchCardId: '1008',
+    punchCardId: 'PC-1008',
     name: 'Asaduzzaman',
     guardianName: 'Md. Kamruzzaman',
     mobile: '01920-112233',
@@ -508,7 +508,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1015',
-    punchCardId: '1015',
+    punchCardId: 'PC-1015',
     name: 'Nasrin Akter',
     guardianName: 'Md. Mostofa Kamal',
     mobile: '01751-334411',
@@ -551,7 +551,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1016',
-    punchCardId: '1016',
+    punchCardId: 'PC-1016',
     name: 'Robin Hossain',
     guardianName: 'Md. Babul Mia',
     mobile: '01855-441122',
@@ -594,7 +594,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1017',
-    punchCardId: '1017',
+    punchCardId: 'PC-1017',
     name: 'Lipi Akter',
     guardianName: 'Md. Hanif Sheikh',
     mobile: '01789-660011',
@@ -637,7 +637,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1018',
-    punchCardId: '1018',
+    punchCardId: 'PC-1018',
     name: 'Md. Delowar Hossain',
     guardianName: 'Md. Toyob Ali',
     mobile: '01714-778833',
@@ -684,7 +684,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1003',
-    punchCardId: '1003',
+    punchCardId: 'PC-1003',
     name: 'Salma Begum',
     guardianName: 'Md. Jasim Uddin',
     mobile: '01911-778899',
@@ -727,7 +727,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1019',
-    punchCardId: '1019',
+    punchCardId: 'PC-1019',
     name: 'Tania Parvin',
     guardianName: 'Abdul Latif',
     mobile: '01763-112299',
@@ -770,7 +770,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1020',
-    punchCardId: '1020',
+    punchCardId: 'PC-1020',
     name: 'Sabbir Hossain',
     guardianName: 'Md. Faruk Ahmed',
     mobile: '01831-552290',
@@ -813,7 +813,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1021',
-    punchCardId: '1021',
+    punchCardId: 'PC-1021',
     name: 'Mehedi Hasan',
     guardianName: 'Md. Nazrul Islam',
     mobile: '01719-990045',
@@ -856,7 +856,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1022',
-    punchCardId: '1022',
+    punchCardId: 'PC-1022',
     name: 'Farzana Yasmin',
     guardianName: 'Md. Mokhlesur Rahman',
     mobile: '01777-331155',
@@ -903,7 +903,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1005',
-    punchCardId: '1005',
+    punchCardId: 'PC-1005',
     name: 'Zahirul Islam',
     guardianName: 'Ali Akbar',
     mobile: '01755-667788',
@@ -946,7 +946,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1023',
-    punchCardId: '1023',
+    punchCardId: 'PC-1023',
     name: 'Md. Hanif Ali',
     guardianName: 'Md. Rashid Ali',
     mobile: '01933-448811',
@@ -989,7 +989,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1024',
-    punchCardId: '1024',
+    punchCardId: 'PC-1024',
     name: 'Sumon Ahmed',
     guardianName: 'Md. Tajul Islam',
     mobile: '01742-119933',
@@ -1032,7 +1032,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1025',
-    punchCardId: '1025',
+    punchCardId: 'PC-1025',
     name: 'Md. Rakibul Hasan',
     guardianName: 'Abdul Hai',
     mobile: '01679-330022',
@@ -1075,7 +1075,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1026',
-    punchCardId: '1026',
+    punchCardId: 'PC-1026',
     name: 'Md. Shahidul Islam',
     guardianName: 'Md. Motaleb Hossain',
     mobile: '01713-664422',
@@ -1122,7 +1122,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1007',
-    punchCardId: '1007',
+    punchCardId: 'PC-1007',
     name: 'Fatema Akter',
     guardianName: 'Md. Sohel Rana',
     mobile: '01842-556677',
@@ -1165,7 +1165,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1027',
-    punchCardId: '1027',
+    punchCardId: 'PC-1027',
     name: 'Jannatul Ferdous',
     guardianName: 'Md. Rezaul Karim',
     mobile: '01758-221144',
@@ -1208,7 +1208,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1028',
-    punchCardId: '1028',
+    punchCardId: 'PC-1028',
     name: 'Md. Arifur Rahman',
     guardianName: 'Md. Mojibur Rahman',
     mobile: '01944-556600',
@@ -1251,7 +1251,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1029',
-    punchCardId: '1029',
+    punchCardId: 'PC-1029',
     name: 'Masud Rana',
     guardianName: 'Md. Suruj Mia',
     mobile: '01866-772210',
@@ -1294,7 +1294,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1030',
-    punchCardId: '1030',
+    punchCardId: 'PC-1030',
     name: 'Md. Mahfuzur Rahman',
     guardianName: 'Late A. Samad',
     mobile: '01721-334455',
@@ -1341,7 +1341,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1031',
-    punchCardId: '1031',
+    punchCardId: 'PC-1031',
     name: 'Md. Sujan Mia',
     guardianName: 'Md. Anwar Hossain',
     mobile: '01765-110022',
@@ -1384,7 +1384,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1032',
-    punchCardId: '1032',
+    punchCardId: 'PC-1032',
     name: 'Shapla Khatun',
     guardianName: 'Md. Zakir Hossain',
     mobile: '01814-998811',
@@ -1427,7 +1427,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1033',
-    punchCardId: '1033',
+    punchCardId: 'PC-1033',
     name: 'Md. Al-Amin',
     guardianName: 'Md. Idris Ali',
     mobile: '01738-441188',
@@ -1470,7 +1470,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1034',
-    punchCardId: '1034',
+    punchCardId: 'PC-1034',
     name: 'Abdullah Al Mamun',
     guardianName: 'Md. Amirul Islam',
     mobile: '01716-559922',
@@ -1513,7 +1513,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1035',
-    punchCardId: '1035',
+    punchCardId: 'PC-1035',
     name: 'Tarekul Islam',
     guardianName: 'Md. Shamsul Alam',
     mobile: '01817-223388',
@@ -1560,7 +1560,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1036',
-    punchCardId: '1036',
+    punchCardId: 'PC-1036',
     name: 'Md. Kamal Uddin',
     guardianName: 'Md. Fazlul Haque',
     mobile: '01748-882244',
@@ -1603,7 +1603,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1037',
-    punchCardId: '1037',
+    punchCardId: 'PC-1037',
     name: 'Md. Faruk Hossain',
     guardianName: 'Md. Alauddin',
     mobile: '01955-114477',
@@ -1646,7 +1646,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1038',
-    punchCardId: '1038',
+    punchCardId: 'PC-1038',
     name: 'Md. Harun-or-Rashid',
     guardianName: 'Md. Abdul Gafur',
     mobile: '01725-774411',
@@ -1689,7 +1689,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1039',
-    punchCardId: '1039',
+    punchCardId: 'PC-1039',
     name: 'Zakaria Islam',
     guardianName: 'Md. Aminul Islam',
     mobile: '01849-665522',
@@ -1732,7 +1732,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1040',
-    punchCardId: '1040',
+    punchCardId: 'PC-1040',
     name: 'Engr. Sohel Rana',
     guardianName: 'Md. Bazlur Rahman',
     mobile: '01710-445599',
@@ -1779,7 +1779,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   // =========================================================================
   {
     employeeId: 'EMP-1041',
-    punchCardId: '1041',
+    punchCardId: 'PC-1041',
     name: 'Md. Abul Kalam',
     guardianName: 'Late A. Majid',
     mobile: '01733-220099',
@@ -1822,7 +1822,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1042',
-    punchCardId: '1042',
+    punchCardId: 'PC-1042',
     name: 'Tanjila Akter',
     guardianName: 'Md. Mizanur Rahman',
     mobile: '01791-443322',
@@ -1865,7 +1865,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1043',
-    punchCardId: '1043',
+    punchCardId: 'PC-1043',
     name: 'Md. Sadikur Rahman',
     guardianName: 'Md. Ataur Rahman',
     mobile: '01828-776655',
@@ -1908,7 +1908,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1044',
-    punchCardId: '1044',
+    punchCardId: 'PC-1044',
     name: 'Nusrat Jahan',
     guardianName: 'Md. Shafiqul Alam',
     mobile: '01718-887766',
@@ -1951,7 +1951,7 @@ export const DEMO_EMPLOYEE_SEEDS: DemoEmployeeSeed[] = [
   },
   {
     employeeId: 'EMP-1045',
-    punchCardId: '1045',
+    punchCardId: 'PC-1045',
     name: 'Md. Rashedul Islam',
     guardianName: 'Late A. Hakim',
     mobile: '01711-009988',

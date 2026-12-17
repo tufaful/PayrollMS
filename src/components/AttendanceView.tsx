@@ -19,7 +19,6 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState, type FormEvent} from 'react';
-import {apiFetch} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
   BENGALI_MONTHS,
@@ -79,7 +78,6 @@ interface AttendanceViewProps {
   salaryRows: CalculatedSalaryRow[];
   shifts: ShiftDefinition[];
   rosterEntries: RosterEntry[];
-  canManage?: boolean;
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (tab: 'shifts') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -103,7 +101,6 @@ export default function AttendanceView({
   salaryRows,
   shifts,
   rosterEntries,
-  canManage = true,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
@@ -198,7 +195,7 @@ export default function AttendanceView({
         endDate,
         includeDaily: '1',
       });
-      const res = await apiFetch(`/api/reports/attendance?${params.toString()}`);
+      const res = await fetch(`/api/reports/attendance?${params.toString()}`);
       const data = (await res.json()) as AttendanceReportResponse & {error?: string};
       if (!res.ok) {
         setErrorMsg(
@@ -912,14 +909,6 @@ export default function AttendanceView({
 
   const handleCellClick = async (emp: Employee, col: AttendanceReportDateColumn) => {
     setErrorMsg('');
-    if (!canManage) {
-      setErrorMsg(
-        isEn
-          ? 'You have view-only permission for attendance.'
-          : 'আপনার রোলে হাজিরা শুধু দেখার (View Only) অনুমতি রয়েছে।'
-      );
-      return;
-    }
     const current = getUnifiedCell(emp, col);
 
     const targetLocked = isRangeMode
@@ -961,7 +950,7 @@ export default function AttendanceView({
           : current.regularOtHours;
       const nextHolOt =
         clickMode === 'W' || clickMode === 'L' || clickMode === 'G' ? current.holidayOtHours : 0;
-      const res = await apiFetch('/api/attendance/cell', {
+      const res = await fetch('/api/attendance/cell', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -1011,7 +1000,7 @@ export default function AttendanceView({
     setSaving(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/api/attendance/cell', {
+      const res = await fetch('/api/attendance/cell', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -1048,7 +1037,7 @@ export default function AttendanceView({
     setSaving(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/api/attendance/bulk-day', {
+      const res = await fetch('/api/attendance/bulk-day', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -1077,7 +1066,7 @@ export default function AttendanceView({
     setSaving(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/api/attendance/bulk-employee', {
+      const res = await fetch('/api/attendance/bulk-employee', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -1110,7 +1099,7 @@ export default function AttendanceView({
     setErrorMsg('');
     setSyncMsg('');
     try {
-      const res = await apiFetch('/api/roster/sync-attendance', {
+      const res = await fetch('/api/roster/sync-attendance', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -1148,7 +1137,7 @@ export default function AttendanceView({
     setErrorMsg('');
     setSyncMsg('');
     try {
-      const res = await apiFetch('/api/attendance/clear-future', {
+      const res = await fetch('/api/attendance/clear-future', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -1422,22 +1411,20 @@ export default function AttendanceView({
                 <Download className="h-3.5 w-3.5 text-slate-600" />
                 <span>CSV</span>
               </button>
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={() => setAttendanceImportOpen(true)}
-                  disabled={monthConfig.isLocked && !isRangeMode}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                  title={
-                    isEn
-                      ? 'Download sample template and import status, IN-OUT & OT from Excel/CSV'
-                      : 'নমুনা টেমপ্লেট ডাউনলোড করে Excel/CSV থেকে স্ট্যাটাস, ইন-আউট ও OT ইমপোর্ট করুন'
-                  }
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>{isEn ? 'Import Excel' : 'Excel ইমপোর্ট'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setAttendanceImportOpen(true)}
+                disabled={monthConfig.isLocked && !isRangeMode}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                title={
+                  isEn
+                    ? 'Download sample template and import status, IN-OUT & OT from Excel/CSV'
+                    : 'নমুনা টেমপ্লেট ডাউনলোড করে Excel/CSV থেকে স্ট্যাটাস, ইন-আউট ও OT ইমপোর্ট করুন'
+                }
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Import Excel' : 'Excel ইমপোর্ট'}</span>
+              </button>
             </div>
           ) : (
             <div className="text-xs text-slate-500">
@@ -1458,7 +1445,6 @@ export default function AttendanceView({
           attendance={attendance}
           shifts={shifts}
           rosterEntries={rosterEntries}
-          readOnly={!canManage}
           onRefresh={onRefresh}
           onOpenEmployeeProfile={onOpenEmployeeProfile}
         />
@@ -1470,7 +1456,6 @@ export default function AttendanceView({
           shifts={shifts}
           rosterEntries={rosterEntries}
           attendance={attendance}
-          readOnly={!canManage}
           onRefresh={onRefresh}
           onNavigateToSettings={onNavigateToSettings}
           onOpenEmployeeProfile={onOpenEmployeeProfile}
@@ -1508,68 +1493,58 @@ export default function AttendanceView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {canManage && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setPunchImportOpen(true)}
-                      disabled={monthConfig.isLocked || isRangeMode}
-                      title={
-                        isRangeMode
-                          ? isEn
-                            ? 'Use Punch Import in single-month mode'
-                            : 'পাঞ্চ ইমপোর্ট একক মাস মোডে ব্যবহার করুন'
-                          : undefined
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      <FileSpreadsheet className="h-4 w-4" />
-                      {isEn ? 'Import Punch Machine File' : 'পাঞ্চ মেশিন ফাইল ইমপোর্ট'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving || monthConfig.isLocked || isRangeMode}
-                      onClick={handleSyncFromRoster}
-                      title={
-                        isRangeMode
-                          ? isEn
-                            ? 'Use Roster Sync in single-month mode'
-                            : 'রোস্টার সিঙ্ক একক মাস মোডে ব্যবহার করুন'
-                          : undefined
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />
-                      {isEn ? 'Sync Off-days & Night from Roster' : 'রোস্টার থেকে ছুটি ও নাইট সিঙ্ক'}
-                    </button>
-                    {isCurrentOrFutureMonth && !isRangeMode && (
-                      <button
-                        type="button"
-                        disabled={saving || monthConfig.isLocked}
-                        onClick={() => setClearFutureConfirmOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap shrink-0"
-                        title={
-                          isEn
-                            ? 'Clear advance attendance records saved after today back to empty/pending'
-                            : 'আজকের পরবর্তী দিনগুলোর অগ্রিম হাজিরা রেকর্ড মুছে ফেলে খালি/অপেক্ষমান করুন'
-                        }
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        {isEn ? 'Clear Future Attendance' : 'ভবিষ্যতের হাজিরা মুছুন'}
-                      </button>
-                    )}
-                  </>
+                <button
+                  type="button"
+                  onClick={() => setPunchImportOpen(true)}
+                  disabled={monthConfig.isLocked || isRangeMode}
+                  title={
+                    isRangeMode
+                      ? isEn
+                        ? 'Use Punch Import in single-month mode'
+                        : 'পাঞ্চ ইমপোর্ট একক মাস মোডে ব্যবহার করুন'
+                      : undefined
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  {isEn ? 'Import Punch Machine File' : 'পাঞ্চ মেশিন ফাইল ইমপোর্ট'}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || monthConfig.isLocked || isRangeMode}
+                  onClick={handleSyncFromRoster}
+                  title={
+                    isRangeMode
+                      ? isEn
+                        ? 'Use Roster Sync in single-month mode'
+                        : 'রোস্টার সিঙ্ক একক মাস মোডে ব্যবহার করুন'
+                      : undefined
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />
+                  {isEn ? 'Sync Off-days & Night from Roster' : 'রোস্টার থেকে ছুটি ও নাইট সিঙ্ক'}
+                </button>
+                {isCurrentOrFutureMonth && !isRangeMode && (
+                  <button
+                    type="button"
+                    disabled={saving || monthConfig.isLocked}
+                    onClick={() => setClearFutureConfirmOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    title={
+                      isEn
+                        ? 'Clear advance attendance records saved after today back to empty/pending'
+                        : 'আজকের পরবর্তী দিনগুলোর অগ্রিম হাজিরা রেকর্ড মুছে ফেলে খালি/অপেক্ষমান করুন'
+                    }
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {isEn ? 'Clear Future Attendance' : 'ভবিষ্যতের হাজিরা মুছুন'}
+                  </button>
                 )}
-                {(!canManage || (!isRangeMode && monthConfig.isLocked)) && (
+                {!isRangeMode && monthConfig.isLocked && (
                   <div className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 whitespace-nowrap shrink-0">
                     <Lock className="h-4 w-4" />
-                    {!canManage
-                      ? isEn
-                        ? 'View Only Access'
-                        : 'শুধুমাত্র দেখার অনুমতি (View Only)'
-                      : isEn
-                        ? 'Month Locked (View Only)'
-                        : 'মাস লক করা আছে (শুধুমাত্র দেখার জন্য)'}
+                    {isEn ? 'Month Locked (View Only)' : 'মাস লক করা আছে (শুধুমাত্র দেখার জন্য)'}
                   </div>
                 )}
               </div>
@@ -1588,7 +1563,6 @@ export default function AttendanceView({
             )}
 
             {/* Legend & Click Mode Bar */}
-            {canManage && (
             <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 xl:flex-row xl:items-center xl:justify-between">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-xs font-semibold text-slate-600">
@@ -1677,7 +1651,6 @@ export default function AttendanceView({
                 </div>
               )}
             </div>
-            )}
 
             {/* Date Range Filter Row (Cross-month Start Date to End Date) */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
@@ -2227,7 +2200,7 @@ export default function AttendanceView({
                           <td className="bg-slate-50/70 px-2 py-2 text-center no-print">
                             <button
                               type="button"
-                              disabled={!canManage || saving || monthConfig.isLocked || isRangeMode}
+                              disabled={saving || monthConfig.isLocked || isRangeMode}
                               onClick={() => handleBulkEmployeePresent(emp.employeeId)}
                               title={
                                 isRangeMode

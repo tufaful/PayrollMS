@@ -12,7 +12,6 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useState, type FormEvent} from 'react';
-import {apiFetch} from '../utils/authClient';
 import {
   BENGALI_WEEKDAYS_SHORT,
   calculateShiftDurationHours,
@@ -178,7 +177,7 @@ export default function SettingsShiftsTab({
     try {
       const url = editingShift ? `/api/shifts/${editingShift.id}` : '/api/shifts';
       const method = editingShift ? 'PUT' : 'POST';
-      const res = await apiFetch(url, {
+      const res = await fetch(url, {
         method,
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -226,7 +225,7 @@ export default function SettingsShiftsTab({
     setDeletingShift(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch(`/api/shifts/${deleteShiftTarget.id}`, {method: 'DELETE'});
+      const res = await fetch(`/api/shifts/${deleteShiftTarget.id}`, {method: 'DELETE'});
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
         setErrorMsg(
@@ -316,7 +315,7 @@ export default function SettingsShiftsTab({
     setBulkSaving(true);
     setBulkError('');
     try {
-      const res = await apiFetch('/api/shifts/bulk-assign', {
+      const res = await fetch('/api/shifts/bulk-assign', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({

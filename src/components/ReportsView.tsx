@@ -17,7 +17,6 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {apiFetch, resolveEffectivePermissions} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
   ENGLISH_WEEKDAYS,
@@ -29,7 +28,6 @@ import {
 import {
   calculateAge,
   getDaysInMonth,
-  hasModulePermission,
   normalizeStaffCategory,
   parsePaymentChannel,
   round2,
@@ -37,7 +35,6 @@ import {
   type AppSettings,
   type AttendanceReportResponse,
   type AttendanceStatus,
-  type AuthUser,
   type CalculatedSalaryRow,
   type Employee,
   type MonthConfig,
@@ -46,7 +43,6 @@ import {
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
-  type UserRole,
 } from '../shared/payrollEngine';
 import {
   exportMultiSheetExcel,
@@ -104,8 +100,6 @@ interface ReportsViewProps {
   salaryRows: CalculatedSalaryRow[];
   salaryGrades?: SalaryGrade[];
   shifts?: ShiftDefinition[];
-  userRole?: UserRole;
-  currentUser?: AuthUser | null;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
 
@@ -193,20 +187,10 @@ export default function ReportsView({
   salaryRows,
   salaryGrades = [],
   shifts = [],
-  userRole = 'admin',
-  currentUser = null,
   onOpenEmployeeProfile,
 }: ReportsViewProps) {
   const isEn = settings.language === 'en';
-  const effectiveUser = currentUser || userRole;
-  const effectivePerms = resolveEffectivePermissions(effectiveUser);
-  const hasFinancialReportAccess =
-    hasModulePermission(effectivePerms, 'payroll', 'view') ||
-    hasModulePermission(effectivePerms, 'overtime', 'view') ||
-    hasModulePermission(effectivePerms, 'bonus', 'view');
-  const [activeTab, setActiveTab] = useState<ReportTab>(
-    hasFinancialReportAccess ? 'top-sheet' : 'attendance'
-  );
+  const [activeTab, setActiveTab] = useState<ReportTab>('top-sheet');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
@@ -327,7 +311,7 @@ export default function ReportsView({
     setAttendanceLoading(true);
     setAttendanceError('');
     try {
-      const res = await apiFetch(`/api/reports/attendance?${params.toString()}`);
+      const res = await fetch(`/api/reports/attendance?${params.toString()}`);
       const data = (await res.json()) as AttendanceReportResponse & {error?: string};
       if (!res.ok) {
         setAttendanceReportData(null);
@@ -358,7 +342,7 @@ export default function ReportsView({
     setHistoryLoading(true);
     setHistoryError('');
     try {
-      const res = await apiFetch(`/api/employee-history/${encodeURIComponent(empId)}`);
+      const res = await fetch(`/api/employee-history/${encodeURIComponent(empId)}`);
       const data = (await res.json()) as {history?: HistoryRow[]; error?: string};
       if (!res.ok) {
         setHistoryError(
@@ -381,7 +365,7 @@ export default function ReportsView({
     setMultiMonthLoading(true);
     setMultiMonthError('');
     try {
-      const res = await apiFetch('/api/reports/multi-month-summary?limit=24');
+      const res = await fetch('/api/reports/multi-month-summary?limit=24');
       const data = (await res.json()) as {
         months?: MultiMonthPayrollSummaryItem[];
         error?: string;
@@ -1944,20 +1928,18 @@ export default function ReportsView({
   };
 
   const handleMultiSheetExcel = () => {
-    const coreTabs: ReportTab[] = hasFinancialReportAccess
-      ? [
-          'top-sheet',
-          'monthly-salary',
-          'bank-mfs',
-          'category',
-          'department',
-          'ot',
-          'bonus',
-          'deduction',
-          'compliance',
-          'employee-directory',
-        ]
-      : ['compliance', 'employee-directory'];
+    const coreTabs: ReportTab[] = [
+      'top-sheet',
+      'monthly-salary',
+      'bank-mfs',
+      'category',
+      'department',
+      'ot',
+      'bonus',
+      'deduction',
+      'compliance',
+      'employee-directory',
+    ];
 
     const sheets: MultiSheetExcelInput[] = coreTabs.map((t) => {
       const ds = buildDatasetForTab(t);
@@ -2034,73 +2016,71 @@ export default function ReportsView({
       rows: monthlyAttRows,
     });
 
-    if (hasFinancialReportAccess) {
-      // Also include all 3 Line / Shift / Grade breakdown sheets
-      (['section', 'shift', 'grade'] as GroupingMode[]).forEach((mode) => {
-        const grouped = buildGroupedCosting(mode);
-        const label =
-          mode === 'section' ? 'Line Costing' : mode === 'shift' ? 'Shift Costing' : 'Grade Costing';
-        const firstCol = isEn
-          ? mode === 'section'
-            ? 'Line / Section'
-            : mode === 'shift'
-              ? 'Duty Shift'
-              : 'Salary Grade'
-          : mode === 'section'
-            ? 'লাইন / সেকশন'
-            : mode === 'shift'
-              ? 'ডিউটি শিফট'
-              : 'বেতন গ্রেড';
-        const rows: (string | number)[][] = grouped.map((g) => [
-          g.groupLabel,
-          g.workers,
-          g.basic,
-          g.gross,
-          g.otHours,
-          g.otAmount,
-          g.nightShifts,
-          g.totalBonus,
-          g.totalDed,
-          g.net,
-        ]);
-        rows.push([
-          isEn ? 'Total' : 'সর্বমোট (Total)',
-          grouped.reduce((s, g) => s + g.workers, 0),
-          round2(grouped.reduce((s, g) => s + g.basic, 0)),
-          round2(grouped.reduce((s, g) => s + g.gross, 0)),
-          round2(grouped.reduce((s, g) => s + g.otHours, 0)),
-          round2(grouped.reduce((s, g) => s + g.otAmount, 0)),
-          round2(grouped.reduce((s, g) => s + g.nightShifts, 0)),
-          round2(grouped.reduce((s, g) => s + g.totalBonus, 0)),
-          round2(grouped.reduce((s, g) => s + g.totalDed, 0)),
-          round2(grouped.reduce((s, g) => s + g.net, 0)),
-        ]);
-        sheets.push({
-          sheetName: label,
-          headers: [
-            firstCol,
-            isEn ? 'Headcount' : 'জনবল',
-            isEn ? 'Total Basic' : 'মোট Basic',
-            isEn ? 'Total Gross' : 'মোট Gross',
-            isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)',
-            isEn ? 'OT Amount' : 'OT টাকা',
-            isEn ? 'Night Shifts' : 'নাইট শিফট',
-            isEn ? 'Total Bonus' : 'মোট বোনাস',
-            isEn ? 'Total Deduction' : 'মোট কর্তন',
-            isEn ? 'Net Payable' : 'নিট প্রদেয়',
-          ],
-          rows,
-        });
+    // Also include all 3 Line / Shift / Grade breakdown sheets
+    (['section', 'shift', 'grade'] as GroupingMode[]).forEach((mode) => {
+      const grouped = buildGroupedCosting(mode);
+      const label =
+        mode === 'section' ? 'Line Costing' : mode === 'shift' ? 'Shift Costing' : 'Grade Costing';
+      const firstCol = isEn
+        ? mode === 'section'
+          ? 'Line / Section'
+          : mode === 'shift'
+            ? 'Duty Shift'
+            : 'Salary Grade'
+        : mode === 'section'
+          ? 'লাইন / সেকশন'
+          : mode === 'shift'
+            ? 'ডিউটি শিফট'
+            : 'বেতন গ্রেড';
+      const rows: (string | number)[][] = grouped.map((g) => [
+        g.groupLabel,
+        g.workers,
+        g.basic,
+        g.gross,
+        g.otHours,
+        g.otAmount,
+        g.nightShifts,
+        g.totalBonus,
+        g.totalDed,
+        g.net,
+      ]);
+      rows.push([
+        isEn ? 'Total' : 'সর্বমোট (Total)',
+        grouped.reduce((s, g) => s + g.workers, 0),
+        round2(grouped.reduce((s, g) => s + g.basic, 0)),
+        round2(grouped.reduce((s, g) => s + g.gross, 0)),
+        round2(grouped.reduce((s, g) => s + g.otHours, 0)),
+        round2(grouped.reduce((s, g) => s + g.otAmount, 0)),
+        round2(grouped.reduce((s, g) => s + g.nightShifts, 0)),
+        round2(grouped.reduce((s, g) => s + g.totalBonus, 0)),
+        round2(grouped.reduce((s, g) => s + g.totalDed, 0)),
+        round2(grouped.reduce((s, g) => s + g.net, 0)),
+      ]);
+      sheets.push({
+        sheetName: label,
+        headers: [
+          firstCol,
+          isEn ? 'Headcount' : 'জনবল',
+          isEn ? 'Total Basic' : 'মোট Basic',
+          isEn ? 'Total Gross' : 'মোট Gross',
+          isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)',
+          isEn ? 'OT Amount' : 'OT টাকা',
+          isEn ? 'Night Shifts' : 'নাইট শিফট',
+          isEn ? 'Total Bonus' : 'মোট বোনাস',
+          isEn ? 'Total Deduction' : 'মোট কর্তন',
+          isEn ? 'Net Payable' : 'নিট প্রদেয়',
+        ],
+        rows,
       });
+    });
 
-      if (multiMonthRows.length > 0) {
-        const mmDs = buildDatasetForTab('multi-month');
-        sheets.push({
-          sheetName: mmDs.sheetName,
-          headers: mmDs.columns.map((c) => c.label),
-          rows: mmDs.totalsRow ? [...mmDs.rows, mmDs.totalsRow] : mmDs.rows,
-        });
-      }
+    if (multiMonthRows.length > 0) {
+      const mmDs = buildDatasetForTab('multi-month');
+      sheets.push({
+        sheetName: mmDs.sheetName,
+        headers: mmDs.columns.map((c) => c.label),
+        rows: mmDs.totalsRow ? [...mmDs.rows, mmDs.totalsRow] : mmDs.rows,
+      });
     }
 
     exportMultiSheetExcel(`All_Payroll_Reports_${monthConfig.monthKey}.xlsx`, sheets);
@@ -2117,7 +2097,7 @@ export default function ReportsView({
     return value;
   };
 
-  const allReportOptions: {id: ReportTab; label: string}[] = [
+  const flatReportOptions: {id: ReportTab; label: string}[] = [
     {id: 'top-sheet', label: isEn ? 'Executive Top Sheet' : 'নির্বাহী টপ-শিট'},
     {id: 'monthly-salary', label: isEn ? 'Monthly Salary' : 'মাসিক বেতন'},
     {id: 'bank-mfs', label: isEn ? 'Bank & bKash/Nagad Sheet' : 'ব্যাংক ও বিকাশ/নগদ শিট'},
@@ -2133,18 +2113,6 @@ export default function ReportsView({
     {id: 'employee-history', label: isEn ? 'Salary History' : 'কর্মীর বেতন ইতিহাস'},
     {id: 'employee-directory', label: isEn ? 'Employee Directory' : 'কর্মী ডিরেক্টরি'},
   ];
-
-  const flatReportOptions = hasFinancialReportAccess
-    ? allReportOptions
-    : allReportOptions.filter((opt) =>
-        ['attendance', 'compliance', 'employee-directory'].includes(opt.id)
-      );
-
-  useEffect(() => {
-    if (!flatReportOptions.some((opt) => opt.id === activeTab)) {
-      setActiveTab('attendance');
-    }
-  }, [hasFinancialReportAccess, activeTab]);
 
   const showUnifiedFilters =
     activeTab !== 'multi-month' && activeTab !== 'employee-history';

@@ -13,7 +13,6 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
-import {apiFetch, resolveEffectivePermissions} from '../utils/authClient';
 import {
   BENGALI_WEEKDAYS_SHORT,
   ENGLISH_WEEKDAYS_SHORT,
@@ -23,18 +22,15 @@ import {
 import {
   calculateAge,
   calculateGrossSalary,
-  hasModulePermission,
   normalizeStaffCategory,
   STAFF_CATEGORY_LABELS,
   type AppSettings,
-  type AuthUser,
   type CalculatedSalaryRow,
   type Department,
   type Designation,
   type Employee,
   type SalaryGrade,
   type ShiftDefinition,
-  type UserRole,
 } from '../shared/payrollEngine';
 import EmployeeFormModal from './EmployeeFormModal';
 import WorkerAttendanceListView from './WorkerAttendanceListView';
@@ -58,8 +54,6 @@ interface GlobalEmployeeProfileOverlayProps {
   shifts: ShiftDefinition[];
   defaultYear: number;
   defaultMonth: number;
-  userRole?: UserRole;
-  currentUser?: AuthUser | null;
   onClose: () => void;
   onChangeEmployeeId: (employeeId: string) => void;
   onRefresh: () => Promise<void>;
@@ -77,8 +71,6 @@ export default function GlobalEmployeeProfileOverlay({
   shifts,
   defaultYear,
   defaultMonth,
-  userRole = 'admin',
-  currentUser = null,
   onClose,
   onChangeEmployeeId,
   onRefresh,
@@ -86,11 +78,6 @@ export default function GlobalEmployeeProfileOverlay({
   onSubViewChange,
 }: GlobalEmployeeProfileOverlayProps) {
   const isEn = settings.language === 'en';
-  const canEditEmployee = hasModulePermission(
-    resolveEffectivePermissions(currentUser || userRole),
-    'employees',
-    'manage'
-  );
   const [subView, setSubView] = useState<ProfileOverlaySubView>('profile');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyRows, setHistoryRows] = useState<EmployeeHistoryItem[]>([]);
@@ -143,7 +130,7 @@ export default function GlobalEmployeeProfileOverlay({
     setHistoryLoading(true);
     setHistoryError('');
     try {
-      const res = await apiFetch(`/api/employee-history/${encodeURIComponent(empId)}`);
+      const res = await fetch(`/api/employee-history/${encodeURIComponent(empId)}`);
       const data = (await res.json()) as {history?: EmployeeHistoryItem[]; error?: string};
       if (!res.ok) {
         setHistoryError(data.error || (isEn ? 'Failed to load data.' : 'তথ্য লোড করা যায়নি।'));
@@ -787,16 +774,14 @@ export default function GlobalEmployeeProfileOverlay({
         {/* Footer Quick Actions */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-2">
-            {canEditEmployee && (
-              <button
-                type="button"
-                onClick={() => setSubView('edit')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                <Edit2 className="h-3.5 w-3.5" />
-                {isEn ? 'Edit Profile' : 'সম্পাদনা করুন'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSubView('edit')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+            >
+              <Edit2 className="h-3.5 w-3.5" />
+              {isEn ? 'Edit Profile' : 'সম্পাদনা করুন'}
+            </button>
             <button
               type="button"
               onClick={() => setSubView('attendance')}

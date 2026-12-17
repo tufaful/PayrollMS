@@ -9,7 +9,6 @@ import {
   Upload,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent} from 'react';
-import {apiFetch} from '../utils/authClient';
 import type {AppSettings, AuditLog} from '../shared/payrollEngine';
 import ConfirmDialog from './ConfirmDialog';
 
@@ -98,7 +97,7 @@ export default function BackupRestoreView({
   const loadResetSummary = useCallback(async () => {
     setSummaryLoading(true);
     try {
-      const res = await apiFetch('/api/system/reset-summary');
+      const res = await fetch('/api/system/reset-summary');
       if (res.ok) {
         const data = (await res.json()) as ResetSummaryResponse;
         setResetSummary(data);
@@ -155,7 +154,7 @@ export default function BackupRestoreView({
     setErrorMsg('');
     setMessage('');
     try {
-      const res = await apiFetch('/api/system/reset-all', {
+      const res = await fetch('/api/system/reset-all', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
       });
@@ -196,7 +195,7 @@ export default function BackupRestoreView({
 
     try {
       // 1. Auto-download full JSON backup before deleting anything
-      const backupRes = await apiFetch('/api/backup');
+      const backupRes = await fetch('/api/backup');
       if (!backupRes.ok) {
         setErrorMsg(
           isEn
@@ -214,7 +213,7 @@ export default function BackupRestoreView({
       await new Promise((resolve) => setTimeout(resolve, 150));
 
       // 2. Execute selective zero-record reset
-      const resetRes = await apiFetch('/api/system/custom-reset', {
+      const resetRes = await fetch('/api/system/custom-reset', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -264,7 +263,7 @@ export default function BackupRestoreView({
     setErrorMsg('');
     setMessage('');
     try {
-      const res = await apiFetch('/api/backup');
+      const res = await fetch('/api/backup');
       if (!res.ok) {
         setErrorMsg(isEn ? 'Could not download backup.' : 'ব্যাকআপ ডাউনলোড করা যায়নি।');
         return;
@@ -322,7 +321,7 @@ export default function BackupRestoreView({
     setRestoring(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/api/restore', {
+      const res = await fetch('/api/restore', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(pendingPayload),

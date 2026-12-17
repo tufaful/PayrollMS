@@ -10,29 +10,17 @@ import {
   normalizeStaffCategory,
   resolveEmployeeDayRoster,
   round2,
-  DEFAULT_ROLE_PERMISSIONS,
-  EMPTY_PERMISSIONS,
-  FULL_ADMIN_PERMISSIONS,
   type AppSettings,
   type AttendanceRecord,
   type Department,
   type Designation,
   type Employee,
-  type LoginEventType,
-  type LoginHistoryEntry,
   type MonthConfig,
   type MonthlyAdjustment,
-  type PermissionLevel,
-  type PermissionModule,
-  type RoleDefinition,
-  type RolePermissions,
   type RosterEntry,
   type SalaryGrade,
   type ShiftColorKey,
   type ShiftDefinition,
-  type UserRole,
-  type AuthUser,
-  type UserSessionInfo,
 } from '../src/shared/payrollEngine.ts';
 import {DEMO_EMPLOYEE_SEEDS, type DemoEmployeeSeed} from './demoEmployeesSeed.ts';
 
@@ -41,17 +29,10 @@ if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, {recursive: true});
 }
 
-const DB_PATH = process.env.PAYROLL_DB_PATH
-  ? path.resolve(process.env.PAYROLL_DB_PATH)
-  : path.join(DATA_DIR, 'payroll.db');
-const DB_DIR = path.dirname(DB_PATH);
-if (!fs.existsSync(DB_DIR)) {
-  fs.mkdirSync(DB_DIR, {recursive: true});
-}
+const DB_PATH = path.join(DATA_DIR, 'payroll.db');
 export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA busy_timeout = 5000;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 db.exec(`
@@ -211,61 +192,6 @@ db.exec(`
     monthKey TEXT NOT NULL,
     action TEXT NOT NULL,
     details TEXT NOT NULL,
-    createdAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS roles (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    slug TEXT UNIQUE NOT NULL,
-    nameEn TEXT NOT NULL,
-    nameBn TEXT NOT NULL,
-    descriptionEn TEXT DEFAULT '',
-    descriptionBn TEXT DEFAULT '',
-    isSystem INTEGER NOT NULL DEFAULT 0,
-    permissions TEXT NOT NULL,
-    createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT UNIQUE NOT NULL,
-    displayName TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'hr',
-    passwordHash TEXT NOT NULL,
-    isActive INTEGER NOT NULL DEFAULT 1,
-    allowedDepartments TEXT NOT NULL DEFAULT '[]',
-    mustChangePassword INTEGER NOT NULL DEFAULT 0,
-    failedLoginAttempts INTEGER NOT NULL DEFAULT 0,
-    lockedUntil TEXT DEFAULT NULL,
-    lastLoginAt TEXT DEFAULT NULL,
-    tokenVersion INTEGER NOT NULL DEFAULT 1,
-    createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS user_sessions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    jti TEXT UNIQUE NOT NULL,
-    userId INTEGER NOT NULL,
-    username TEXT NOT NULL,
-    role TEXT NOT NULL,
-    ipAddress TEXT DEFAULT '',
-    userAgent TEXT DEFAULT '',
-    createdAt TEXT NOT NULL,
-    lastSeenAt TEXT NOT NULL,
-    expiresAt TEXT NOT NULL,
-    revokedAt TEXT DEFAULT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS login_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    userId INTEGER DEFAULT NULL,
-    username TEXT NOT NULL,
-    eventType TEXT NOT NULL,
-    details TEXT DEFAULT '',
-    ipAddress TEXT DEFAULT '',
-    userAgent TEXT DEFAULT '',
     createdAt TEXT NOT NULL
   );
 `);
@@ -482,87 +408,12 @@ function ensureThreeCategoryConstraints(): void {
   }
 }
 
-function ensureUsersAndRolesSchema(): void {
-  const tableRow = db
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
-    .get() as {sql?: string} | undefined;
-
-  if (tableRow?.sql && tableRow.sql.includes("CHECK(role IN")) {
-    db.exec('PRAGMA foreign_keys = OFF;');
-    db.exec('BEGIN;');
-    try {
-      db.exec(`
-        CREATE TABLE users_new (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          username TEXT UNIQUE NOT NULL,
-          displayName TEXT NOT NULL,
-          role TEXT NOT NULL DEFAULT 'hr',
-          passwordHash TEXT NOT NULL,
-          isActive INTEGER NOT NULL DEFAULT 1,
-          allowedDepartments TEXT NOT NULL DEFAULT '[]',
-          mustChangePassword INTEGER NOT NULL DEFAULT 0,
-          failedLoginAttempts INTEGER NOT NULL DEFAULT 0,
-          lockedUntil TEXT DEFAULT NULL,
-          lastLoginAt TEXT DEFAULT NULL,
-          tokenVersion INTEGER NOT NULL DEFAULT 1,
-          createdAt TEXT NOT NULL,
-          updatedAt TEXT NOT NULL
-        );
-        INSERT INTO users_new (
-          id, username, displayName, role, passwordHash, isActive, createdAt, updatedAt
-        )
-        SELECT id, username, displayName, role, passwordHash, isActive, createdAt, updatedAt
-        FROM users;
-        DROP TABLE users;
-        ALTER TABLE users_new RENAME TO users;
-      `);
-      db.exec('COMMIT;');
-    } catch (err) {
-      db.exec('ROLLBACK;');
-      throw err;
-    } finally {
-      db.exec('PRAGMA foreign_keys = ON;');
-    }
-  }
-
-  const userCols = db.prepare('PRAGMA table_info(users)').all() as {name: string}[];
-  const userColSet = new Set(userCols.map((c) => c.name));
-  if (!userColSet.has('allowedDepartments')) {
-    db.exec("ALTER TABLE users ADD COLUMN allowedDepartments TEXT NOT NULL DEFAULT '[]'");
-  }
-  if (!userColSet.has('mustChangePassword')) {
-    db.exec('ALTER TABLE users ADD COLUMN mustChangePassword INTEGER NOT NULL DEFAULT 0');
-  }
-  if (!userColSet.has('failedLoginAttempts')) {
-    db.exec('ALTER TABLE users ADD COLUMN failedLoginAttempts INTEGER NOT NULL DEFAULT 0');
-  }
-  if (!userColSet.has('lockedUntil')) {
-    db.exec('ALTER TABLE users ADD COLUMN lockedUntil TEXT DEFAULT NULL');
-  }
-  if (!userColSet.has('lastLoginAt')) {
-    db.exec('ALTER TABLE users ADD COLUMN lastLoginAt TEXT DEFAULT NULL');
-  }
-  if (!userColSet.has('tokenVersion')) {
-    db.exec('ALTER TABLE users ADD COLUMN tokenVersion INTEGER NOT NULL DEFAULT 1');
-  }
-
-  const auditCols = db.prepare('PRAGMA table_info(audit_logs)').all() as {name: string}[];
-  const auditColSet = new Set(auditCols.map((c) => c.name));
-  if (!auditColSet.has('actorUsername')) {
-    db.exec("ALTER TABLE audit_logs ADD COLUMN actorUsername TEXT DEFAULT ''");
-  }
-  if (!auditColSet.has('targetUsername')) {
-    db.exec("ALTER TABLE audit_logs ADD COLUMN targetUsername TEXT DEFAULT ''");
-  }
-}
-
 ensureEmployeeColumns();
 ensureMonthConfigColumns();
 ensureAdjustmentColumns();
 ensureShiftColumns();
 ensureAttendanceColumns();
 ensureThreeCategoryConstraints();
-ensureUsersAndRolesSchema();
 
 export const DEFAULT_DEPARTMENTS = [
   'Sewing',
@@ -1369,16 +1220,13 @@ export function saveSettings(next: AppSettings): AppSettings {
   return merged;
 }
 
-export function addAuditLog(
-  monthKey: string,
-  action: string,
-  details: string,
-  actorUsername = '',
-  targetUsername = ''
-): void {
-  db.prepare(
-    'INSERT INTO audit_logs (monthKey, action, details, actorUsername, targetUsername, createdAt) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(monthKey, action, details, actorUsername, targetUsername, new Date().toISOString());
+export function addAuditLog(monthKey: string, action: string, details: string): void {
+  db.prepare('INSERT INTO audit_logs (monthKey, action, details, createdAt) VALUES (?, ?, ?, ?)').run(
+    monthKey,
+    action,
+    details,
+    new Date().toISOString()
+  );
 }
 
 export function computeMonthDataHash(monthKey: string): string {
@@ -1762,7 +1610,7 @@ function ensureDemoEmployeesUpdatedToRecruitmentV2(): void {
       nomineeNid = COALESCE(NULLIF(TRIM(nomineeNid), ''), ?),
       education = COALESCE(NULLIF(TRIM(education), ''), ?),
       experienceDetails = COALESCE(NULLIF(TRIM(experienceDetails), ''), ?),
-      punchCardId = CASE WHEN TRIM(COALESCE(punchCardId, '')) IN ('', 'P-1001', 'PC-1001') THEN ? ELSE punchCardId END,
+      punchCardId = CASE WHEN TRIM(COALESCE(punchCardId, '')) IN ('', 'P-1001') THEN ? ELSE punchCardId END,
       defaultShiftId = COALESCE(defaultShiftId, ?),
       defaultOffDays = CASE WHEN defaultOffDays IS NULL OR TRIM(defaultOffDays) IN ('', '[]') THEN ? ELSE defaultOffDays END,
       salaryGradeId = COALESCE(salaryGradeId, ?),
@@ -2048,97 +1896,7 @@ function ensureEnglishLabelsMigrationV1(): void {
   }
 }
 
-export function ensureRolesInitialized(): void {
-  const now = new Date().toISOString();
-  const seeds: Array<{
-    slug: string;
-    nameEn: string;
-    nameBn: string;
-    descriptionEn: string;
-    descriptionBn: string;
-    permissions: RolePermissions;
-  }> = [
-    {
-      slug: 'admin',
-      nameEn: 'Admin',
-      nameBn: 'অ্যাডমিন',
-      descriptionEn: 'Full system control including users, roles, settings, and backups.',
-      descriptionBn: 'ইউজার, রোল, সেটিংস ও ব্যাকআপসহ সম্পূর্ণ সিস্টেম নিয়ন্ত্রণ।',
-      permissions: DEFAULT_ROLE_PERMISSIONS.admin,
-    },
-    {
-      slug: 'hr',
-      nameEn: 'HR',
-      nameBn: 'এইচআর (HR)',
-      descriptionEn: 'Employees, attendance, shifts, roster, and attendance reports.',
-      descriptionBn: 'কর্মী ব্যবস্থাপনা, হাজিরা, শিফট ও হাজিরা রিপোর্ট।',
-      permissions: DEFAULT_ROLE_PERMISSIONS.hr,
-    },
-    {
-      slug: 'accounts',
-      nameEn: 'Accounts',
-      nameBn: 'অ্যাকাউন্টস',
-      descriptionEn: 'Overtime, bonus, salary sheet, payslips, and payroll reports.',
-      descriptionBn: 'ওভারটাইম, বোনাস, বেতন শিট, পে-স্লিপ ও পেরোল রিপোর্ট।',
-      permissions: DEFAULT_ROLE_PERMISSIONS.accounts,
-    },
-  ];
-
-  const insertStmt = db.prepare(`
-    INSERT OR IGNORE INTO roles (
-      slug, nameEn, nameBn, descriptionEn, descriptionBn, isSystem, permissions, createdAt, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
-  `);
-
-  for (const s of seeds) {
-    insertStmt.run(
-      s.slug,
-      s.nameEn,
-      s.nameBn,
-      s.descriptionEn,
-      s.descriptionBn,
-      JSON.stringify(s.permissions),
-      now,
-      now
-    );
-  }
-}
-
-function ensureNumericPunchCardIdsV1(): void {
-  const alreadyMigrated = db
-    .prepare("SELECT value FROM meta WHERE key = 'zkteco_numeric_punch_card_v1'")
-    .get();
-  if (alreadyMigrated) return;
-
-  const rows = db
-    .prepare("SELECT employeeId, punchCardId FROM employees WHERE TRIM(COALESCE(punchCardId, '')) != ''")
-    .all() as Array<{employeeId: string; punchCardId: string}>;
-
-  const now = new Date().toISOString();
-  const updateStmt = db.prepare(
-    'UPDATE employees SET punchCardId = ?, updatedAt = ? WHERE employeeId = ?'
-  );
-
-  db.exec('BEGIN');
-  try {
-    for (const row of rows) {
-      const m = /^(?:PC|P)-(\d+)$/i.exec(row.punchCardId.trim());
-      if (m) {
-        updateStmt.run(m[1], now, row.employeeId);
-      }
-    }
-    db.prepare(
-      "INSERT OR REPLACE INTO meta (key, value) VALUES ('zkteco_numeric_punch_card_v1', '1')"
-    ).run();
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-}
-
 export function seedInitialDataIfNeeded(): void {
-  ensureRolesInitialized();
   ensureDepartmentsInitialized();
   ensureDesignationsInitialized();
   ensureSalaryGradesInitialized();
@@ -2146,7 +1904,6 @@ export function seedInitialDataIfNeeded(): void {
   ensureDemoEmployeesUpdatedToRecruitmentV2();
   ensureFivePerDeptDemoSeededV3();
   ensureEnglishLabelsMigrationV1();
-  ensureNumericPunchCardIdsV1();
 
   const seeded = db.prepare("SELECT value FROM meta WHERE key = 'seeded_v1'").get();
   const empCount = db.prepare('SELECT COUNT(*) as cnt FROM employees').get() as {cnt: number};
@@ -2664,27 +2421,10 @@ export function executeCustomReset(params: {
   }
 }
 
-export function clearFutureAttendance(
-  monthKey: string,
-  fromDay: number,
-  allowedEmployeeIds?: string[]
-): { deletedCount: number } {
-  let deletedCount = 0;
-  if (Array.isArray(allowedEmployeeIds)) {
-    if (allowedEmployeeIds.length === 0) {
-      return {deletedCount: 0};
-    }
-    const placeholders = allowedEmployeeIds.map(() => '?').join(', ');
-    const result = db
-      .prepare(`DELETE FROM attendance WHERE monthKey = ? AND day >= ? AND employeeId IN (${placeholders})`)
-      .run(monthKey, fromDay, ...allowedEmployeeIds);
-    deletedCount = Number(result.changes);
-  } else {
-    const result = db
-      .prepare('DELETE FROM attendance WHERE monthKey = ? AND day >= ?')
-      .run(monthKey, fromDay);
-    deletedCount = Number(result.changes);
-  }
+export function clearFutureAttendance(monthKey: string, fromDay: number): { deletedCount: number } {
+  const result = db
+    .prepare('DELETE FROM attendance WHERE monthKey = ? AND day >= ?')
+    .run(monthKey, fromDay);
   refreshMonthHashIfUnlocked(monthKey);
   const isBn = getSettings().language === 'bn';
   addAuditLog(
@@ -2694,490 +2434,5 @@ export function clearFutureAttendance(
       ? `${monthKey} মাসের ${fromDay} তারিখ থেকে পরবর্তী সকল হাজিরা রেকর্ড মুছে ফেলা হয়েছে`
       : `Cleared all attendance records for ${monthKey} from day ${fromDay} onwards`
   );
-  return { deletedCount };
+  return { deletedCount: Number(result.changes) };
 }
-
-const VALID_PERMISSION_MODULES: PermissionModule[] = [
-  'dashboard',
-  'employees',
-  'attendance',
-  'overtime',
-  'bonus',
-  'payroll',
-  'reports',
-  'organization',
-  'system',
-];
-
-export function normalizeRolePermissions(
-  raw: unknown,
-  fallback: RolePermissions = EMPTY_PERMISSIONS
-): RolePermissions {
-  const source =
-    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : ({} as Record<string, unknown>);
-  const out: RolePermissions = {...fallback};
-  for (const mod of VALID_PERMISSION_MODULES) {
-    const val = source[mod];
-    if (val === 'none' || val === 'view' || val === 'manage') {
-      out[mod] = mod === 'dashboard' && val === 'manage' ? 'view' : val;
-    }
-  }
-  return out;
-}
-
-function parseRolePermissionsJson(raw: unknown, slug: string): RolePermissions {
-  const defaultFallback =
-    slug === 'admin'
-      ? DEFAULT_ROLE_PERMISSIONS.admin
-      : slug === 'hr'
-        ? DEFAULT_ROLE_PERMISSIONS.hr
-        : slug === 'accounts'
-          ? DEFAULT_ROLE_PERMISSIONS.accounts
-          : EMPTY_PERMISSIONS;
-  if (typeof raw !== 'string' || !raw.trim()) return {...defaultFallback};
-  try {
-    return normalizeRolePermissions(JSON.parse(raw), defaultFallback);
-  } catch {
-    return {...defaultFallback};
-  }
-}
-
-function mapRoleRow(row: Record<string, unknown>): RoleDefinition {
-  const slug = String(row.slug || 'hr');
-  const isSystem = Boolean(row.isSystem);
-  const perms =
-    slug === 'admin' ? {...FULL_ADMIN_PERMISSIONS} : parseRolePermissionsJson(row.permissions, slug);
-  return {
-    id: Number(row.id),
-    slug,
-    nameEn: String(row.nameEn || slug),
-    nameBn: String(row.nameBn || row.nameEn || slug),
-    descriptionEn: String(row.descriptionEn || ''),
-    descriptionBn: String(row.descriptionBn || ''),
-    isSystem,
-    permissions: perms,
-    userCount: row.userCount !== undefined ? Number(row.userCount) : undefined,
-    createdAt: String(row.createdAt || ''),
-    updatedAt: String(row.updatedAt || ''),
-  };
-}
-
-export function listRoles(): RoleDefinition[] {
-  ensureRolesInitialized();
-  const rows = db
-    .prepare(
-      `SELECT r.*, (SELECT COUNT(*) FROM users u WHERE LOWER(u.role) = LOWER(r.slug)) AS userCount
-       FROM roles r
-       ORDER BY r.isSystem DESC, r.id ASC`
-    )
-    .all() as unknown as Record<string, unknown>[];
-  return rows.map(mapRoleRow);
-}
-
-export function findRoleBySlug(slug: string): RoleDefinition | null {
-  ensureRolesInitialized();
-  const row = db
-    .prepare(
-      `SELECT r.*, (SELECT COUNT(*) FROM users u WHERE LOWER(u.role) = LOWER(r.slug)) AS userCount
-       FROM roles r
-       WHERE LOWER(r.slug) = LOWER(?)`
-    )
-    .get(slug.trim()) as Record<string, unknown> | undefined;
-  return row ? mapRoleRow(row) : null;
-}
-
-export function findRoleById(id: number): RoleDefinition | null {
-  ensureRolesInitialized();
-  const row = db
-    .prepare(
-      `SELECT r.*, (SELECT COUNT(*) FROM users u WHERE LOWER(u.role) = LOWER(r.slug)) AS userCount
-       FROM roles r
-       WHERE r.id = ?`
-    )
-    .get(id) as Record<string, unknown> | undefined;
-  return row ? mapRoleRow(row) : null;
-}
-
-export function countUsersWithRole(slug: string): number {
-  const row = db
-    .prepare('SELECT COUNT(*) AS cnt FROM users WHERE LOWER(role) = LOWER(?)')
-    .get(slug.trim()) as {cnt: number};
-  return Number(row?.cnt ?? 0);
-}
-
-export function parseAllowedDepartments(raw: unknown): string[] {
-  if (Array.isArray(raw)) {
-    return Array.from(
-      new Set(
-        raw
-          .map((d) => (typeof d === 'string' ? d.trim() : ''))
-          .filter(Boolean)
-      )
-    );
-  }
-  if (typeof raw !== 'string' || !raw.trim()) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return Array.from(
-      new Set(
-        parsed
-          .map((d) => (typeof d === 'string' ? d.trim() : ''))
-          .filter(Boolean)
-      )
-    );
-  } catch {
-    return [];
-  }
-}
-
-export interface DbUserRow extends AuthUser {
-  passwordHash: string;
-  tokenVersion: number;
-}
-
-function resolveUserRoleMeta(roleSlug: string): {
-  slug: string;
-  nameEn: string;
-  nameBn: string;
-  permissions: RolePermissions;
-} {
-  const roleDef = findRoleBySlug(roleSlug);
-  if (roleDef) {
-    return {
-      slug: roleDef.slug,
-      nameEn: roleDef.nameEn,
-      nameBn: roleDef.nameBn,
-      permissions: roleDef.slug === 'admin' ? {...FULL_ADMIN_PERMISSIONS} : roleDef.permissions,
-    };
-  }
-  if (roleSlug === 'admin') {
-    return {slug: 'admin', nameEn: 'Admin', nameBn: 'অ্যাডমিন', permissions: {...FULL_ADMIN_PERMISSIONS}};
-  }
-  if (roleSlug === 'accounts') {
-    return {
-      slug: 'accounts',
-      nameEn: 'Accounts',
-      nameBn: 'অ্যাকাউন্টস',
-      permissions: {...DEFAULT_ROLE_PERMISSIONS.accounts},
-    };
-  }
-  return {
-    slug: roleSlug || 'hr',
-    nameEn: roleSlug || 'HR',
-    nameBn: roleSlug || 'এইচআর (HR)',
-    permissions: roleSlug === 'hr' ? {...DEFAULT_ROLE_PERMISSIONS.hr} : {...EMPTY_PERMISSIONS},
-  };
-}
-
-function mapUserRow(row: Record<string, unknown>): DbUserRow {
-  const rawRole = String(row.role || 'hr').trim();
-  const roleMeta = resolveUserRoleMeta(rawRole);
-  const allowedDepartments =
-    roleMeta.slug === 'admin' ? [] : parseAllowedDepartments(row.allowedDepartments);
-  return {
-    id: Number(row.id),
-    username: String(row.username),
-    displayName: String(row.displayName),
-    role: roleMeta.slug,
-    roleNameEn: roleMeta.nameEn,
-    roleNameBn: roleMeta.nameBn,
-    permissions: roleMeta.permissions,
-    allowedDepartments,
-    mustChangePassword: Boolean(row.mustChangePassword),
-    isActive: Boolean(row.isActive),
-    failedLoginAttempts: Number(row.failedLoginAttempts || 0),
-    lockedUntil: row.lockedUntil ? String(row.lockedUntil) : null,
-    lastLoginAt: row.lastLoginAt ? String(row.lastLoginAt) : null,
-    tokenVersion: Math.max(1, Number(row.tokenVersion || 1)),
-    passwordHash: String(row.passwordHash || ''),
-    createdAt: String(row.createdAt || ''),
-    updatedAt: String(row.updatedAt || ''),
-  };
-}
-
-export function toAuthUser(row: DbUserRow): AuthUser {
-  return {
-    id: row.id,
-    username: row.username,
-    displayName: row.displayName,
-    role: row.role,
-    roleNameEn: row.roleNameEn,
-    roleNameBn: row.roleNameBn,
-    permissions: row.permissions,
-    allowedDepartments: row.allowedDepartments,
-    mustChangePassword: row.mustChangePassword,
-    isActive: row.isActive,
-    failedLoginAttempts: row.failedLoginAttempts,
-    lockedUntil: row.lockedUntil,
-    lastLoginAt: row.lastLoginAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-export function countUsers(): number {
-  const row = db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as {cnt: number};
-  return Number(row?.cnt ?? 0);
-}
-
-export function countActiveAdmins(): number {
-  const row = db
-    .prepare("SELECT COUNT(*) AS cnt FROM users WHERE LOWER(role) = 'admin' AND isActive = 1")
-    .get() as {cnt: number};
-  return Number(row?.cnt ?? 0);
-}
-
-export function listUsers(): AuthUser[] {
-  ensureRolesInitialized();
-  const rows = db
-    .prepare(
-      `SELECT id, username, displayName, role, passwordHash, isActive,
-              allowedDepartments, mustChangePassword, failedLoginAttempts,
-              lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
-       FROM users
-       ORDER BY id ASC`
-    )
-    .all() as unknown as Record<string, unknown>[];
-  return rows.map((r) => toAuthUser(mapUserRow(r)));
-}
-
-export function findUserByUsername(username: string): DbUserRow | null {
-  ensureRolesInitialized();
-  const row = db
-    .prepare(
-      `SELECT id, username, displayName, role, passwordHash, isActive,
-              allowedDepartments, mustChangePassword, failedLoginAttempts,
-              lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
-       FROM users
-       WHERE LOWER(username) = LOWER(?)`
-    )
-    .get(username.trim()) as Record<string, unknown> | undefined;
-  return row ? mapUserRow(row) : null;
-}
-
-export function findUserById(id: number): DbUserRow | null {
-  ensureRolesInitialized();
-  const row = db
-    .prepare(
-      `SELECT id, username, displayName, role, passwordHash, isActive,
-              allowedDepartments, mustChangePassword, failedLoginAttempts,
-              lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
-       FROM users
-       WHERE id = ?`
-    )
-    .get(id) as Record<string, unknown> | undefined;
-  return row ? mapUserRow(row) : null;
-}
-
-export interface DbSessionRow {
-  id: number;
-  jti: string;
-  userId: number;
-  username: string;
-  role: string;
-  ipAddress: string;
-  userAgent: string;
-  createdAt: string;
-  lastSeenAt: string;
-  expiresAt: string;
-  revokedAt: string | null;
-}
-
-export function createUserSession(params: {
-  jti: string;
-  userId: number;
-  username: string;
-  role: string;
-  ipAddress: string;
-  userAgent: string;
-  expiresAt: string;
-}): void {
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO user_sessions (
-       jti, userId, username, role, ipAddress, userAgent, createdAt, lastSeenAt, expiresAt, revokedAt
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-  ).run(
-    params.jti,
-    params.userId,
-    params.username,
-    params.role,
-    params.ipAddress.slice(0, 80),
-    params.userAgent.slice(0, 220),
-    now,
-    now,
-    params.expiresAt
-  );
-}
-
-export function findActiveSessionByJti(jti: string): DbSessionRow | null {
-  const row = db
-    .prepare('SELECT * FROM user_sessions WHERE jti = ?')
-    .get(jti) as Record<string, unknown> | undefined;
-  if (!row) return null;
-  if (row.revokedAt) return null;
-  const expiresAt = String(row.expiresAt || '');
-  if (!expiresAt || Date.parse(expiresAt) <= Date.now()) return null;
-  return {
-    id: Number(row.id),
-    jti: String(row.jti),
-    userId: Number(row.userId),
-    username: String(row.username),
-    role: String(row.role),
-    ipAddress: String(row.ipAddress || ''),
-    userAgent: String(row.userAgent || ''),
-    createdAt: String(row.createdAt || ''),
-    lastSeenAt: String(row.lastSeenAt || ''),
-    expiresAt,
-    revokedAt: null,
-  };
-}
-
-export function touchUserSession(jti: string, currentLastSeenAt: string): void {
-  const lastMs = Date.parse(currentLastSeenAt);
-  if (Number.isFinite(lastMs) && Date.now() - lastMs < 60_000) {
-    return;
-  }
-  db.prepare('UPDATE user_sessions SET lastSeenAt = ? WHERE jti = ?').run(
-    new Date().toISOString(),
-    jti
-  );
-}
-
-export function revokeSessionByJti(jti: string): {changed: number; session?: {userId: number; username: string}} {
-  const row = db
-    .prepare('SELECT userId, username FROM user_sessions WHERE jti = ? AND revokedAt IS NULL')
-    .get(jti) as {userId: number; username: string} | undefined;
-  if (!row) return {changed: 0};
-  const info = db
-    .prepare('UPDATE user_sessions SET revokedAt = ? WHERE jti = ? AND revokedAt IS NULL')
-    .run(new Date().toISOString(), jti);
-  return {changed: Number(info.changes), session: row};
-}
-
-export function revokeAllSessionsForUser(userId: number, exceptJti?: string): number {
-  const now = new Date().toISOString();
-  if (exceptJti) {
-    const info = db
-      .prepare('UPDATE user_sessions SET revokedAt = ? WHERE userId = ? AND jti != ? AND revokedAt IS NULL')
-      .run(now, userId, exceptJti);
-    return Number(info.changes);
-  }
-  const info = db
-    .prepare('UPDATE user_sessions SET revokedAt = ? WHERE userId = ? AND revokedAt IS NULL')
-    .run(now, userId);
-  return Number(info.changes);
-}
-
-export function listActiveSessions(currentJti?: string): UserSessionInfo[] {
-  const nowIso = new Date().toISOString();
-  const rows = db
-    .prepare(
-      `SELECT s.*, COALESCE(u.displayName, s.username) AS displayName
-       FROM user_sessions s
-       LEFT JOIN users u ON u.id = s.userId
-       WHERE s.revokedAt IS NULL AND s.expiresAt > ?
-       ORDER BY s.lastSeenAt DESC, s.id DESC
-       LIMIT 100`
-    )
-    .all(nowIso) as unknown as Record<string, unknown>[];
-
-  return rows.map((row) => {
-    const roleSlug = String(row.role || 'hr');
-    const roleMeta = resolveUserRoleMeta(roleSlug);
-    const jti = String(row.jti);
-    return {
-      id: Number(row.id),
-      jti,
-      userId: Number(row.userId),
-      username: String(row.username),
-      displayName: String(row.displayName || row.username),
-      role: roleSlug,
-      roleNameEn: roleMeta.nameEn,
-      roleNameBn: roleMeta.nameBn,
-      ipAddress: String(row.ipAddress || ''),
-      userAgent: String(row.userAgent || ''),
-      createdAt: String(row.createdAt || ''),
-      lastSeenAt: String(row.lastSeenAt || ''),
-      expiresAt: String(row.expiresAt || ''),
-      isCurrent: Boolean(currentJti && jti === currentJti),
-    };
-  });
-}
-
-export function recordLoginHistory(params: {
-  userId?: number | null;
-  username: string;
-  eventType: LoginEventType;
-  details?: string;
-  ipAddress?: string;
-  userAgent?: string;
-}): void {
-  db.prepare(
-    `INSERT INTO login_history (userId, username, eventType, details, ipAddress, userAgent, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    params.userId ?? null,
-    params.username.slice(0, 60),
-    params.eventType,
-    (params.details || '').slice(0, 260),
-    (params.ipAddress || '').slice(0, 80),
-    (params.userAgent || '').slice(0, 220),
-    new Date().toISOString()
-  );
-}
-
-export function listLoginHistory(limit = 150): LoginHistoryEntry[] {
-  const safeLimit = Math.min(300, Math.max(1, limit));
-  const rows = db
-    .prepare(
-      `SELECT id, userId, username, eventType, details, ipAddress, userAgent, createdAt
-       FROM login_history
-       ORDER BY id DESC
-       LIMIT ?`
-    )
-    .all(safeLimit) as unknown as Record<string, unknown>[];
-  return rows.map((r) => ({
-    id: Number(r.id),
-    userId: r.userId !== null && r.userId !== undefined ? Number(r.userId) : null,
-    username: String(r.username || ''),
-    eventType: String(r.eventType || 'LOGIN_SUCCESS') as LoginEventType,
-    details: String(r.details || ''),
-    ipAddress: String(r.ipAddress || ''),
-    userAgent: String(r.userAgent || ''),
-    createdAt: String(r.createdAt || ''),
-  }));
-}
-
-export function listSecurityAuditLogs(limit = 150): Array<{
-  id: number;
-  monthKey: string;
-  action: string;
-  details: string;
-  actorUsername: string;
-  targetUsername: string;
-  createdAt: string;
-}> {
-  const safeLimit = Math.min(300, Math.max(1, limit));
-  const rows = db
-    .prepare(
-      `SELECT id, monthKey, action, details, COALESCE(actorUsername, '') AS actorUsername,
-              COALESCE(targetUsername, '') AS targetUsername, createdAt
-       FROM audit_logs
-       WHERE action LIKE 'USER_%' OR action LIKE 'ROLE_%' OR action LIKE 'AUTH_%' OR action LIKE 'SESSION_%'
-       ORDER BY id DESC
-       LIMIT ?`
-    )
-    .all(safeLimit) as unknown as Record<string, unknown>[];
-  return rows.map((r) => ({
-    id: Number(r.id),
-    monthKey: String(r.monthKey || ''),
-    action: String(r.action || ''),
-    details: String(r.details || ''),
-    actorUsername: String(r.actorUsername || ''),
-    targetUsername: String(r.targetUsername || ''),
-    createdAt: String(r.createdAt || ''),
-  }));
-}
-

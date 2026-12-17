@@ -17,17 +17,9 @@ import {
   Sliders,
   Trash2,
   Upload,
-  Users,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent} from 'react';
-import {
-  apiFetch,
-  canAccessNavTab,
-  canAccessSettingsTab,
-  getFirstAllowedSettingsTab,
-} from '../utils/authClient';
-import {compressImageToDataUrl} from '../utils/imageCompression';
+import {useEffect, useMemo, useState, type ChangeEvent, type FormEvent} from 'react';
 import {
   BENGALI_WEEKDAYS,
   CURRENCY_OPTIONS,
@@ -42,7 +34,6 @@ import {
   type AppLanguage,
   type AppSettings,
   type AuditLog,
-  type AuthUser,
   type DeductionBasis,
   type Department,
   type Designation,
@@ -54,22 +45,19 @@ import {
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
-  type UserRole,
 } from '../shared/payrollEngine';
 import ConfirmDialog from './ConfirmDialog';
 import MonthlySalarySettingsView from './MonthlySalarySettingsView';
 import SettingsShiftsTab from './SettingsShiftsTab';
-import UserManagementTab from './UserManagementTab';
 
-export type SettingsTab =
+type SettingsTab =
   | 'general'
   | 'payroll-defaults'
   | 'monthly'
   | 'shifts'
   | 'departments'
   | 'designations'
-  | 'grades'
-  | 'users';
+  | 'grades';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -83,13 +71,10 @@ interface SettingsViewProps {
   initialTab?: SettingsTab;
   selectedYear: number;
   selectedMonth: number;
-  userRole?: UserRole;
-  currentUser?: AuthUser | null;
   onChangeMonthYear: (year: number, month: number) => void;
   onRefresh: () => Promise<void>;
   onGoToBackup: () => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
-  onTabChange?: (tab: SettingsTab) => void;
 }
 
 interface GradeFormState {
@@ -128,43 +113,21 @@ export default function SettingsView({
   initialTab = 'general',
   selectedYear,
   selectedMonth,
-  userRole = 'admin',
-  currentUser = null,
   onChangeMonthYear,
   onRefresh,
   onGoToBackup,
   onOpenEmployeeProfile,
-  onTabChange,
 }: SettingsViewProps) {
   const isEn = settings.language === 'en';
   const currSym = getCurrencySymbol(settings.currency, settings.currencySymbol);
 
-  const effectiveUser = currentUser || userRole;
-  const fallbackTab: SettingsTab = getFirstAllowedSettingsTab(effectiveUser);
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
-    canAccessSettingsTab(effectiveUser, initialTab) ? initialTab : fallbackTab
-  );
-
-  const prevInitialTabRef = useRef<SettingsTab>(initialTab);
-  useEffect(() => {
-    if (prevInitialTabRef.current !== initialTab) {
-      prevInitialTabRef.current = initialTab;
-      if (initialTab && canAccessSettingsTab(effectiveUser, initialTab)) {
-        setActiveTab(initialTab);
-      }
-    }
-  }, [initialTab, effectiveUser]);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
   useEffect(() => {
-    if (!canAccessSettingsTab(effectiveUser, activeTab)) {
-      setActiveTab(fallbackTab);
+    if (initialTab) {
+      setActiveTab(initialTab);
     }
-  }, [effectiveUser, fallbackTab, activeTab]);
-
-  const handleSelectSettingsTab = (tab: SettingsTab) => {
-    setActiveTab(tab);
-    onTabChange?.(tab);
-  };
+  }, [initialTab]);
 
   const [form, setForm] = useState<AppSettings>(settings);
   const formCurrSym = getCurrencySymbol(form.currency || settings.currency, form.currencySymbol ?? settings.currencySymbol);
@@ -263,26 +226,24 @@ export default function SettingsView({
     });
   };
 
-  const handleLogoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setErrorMsg('');
-    try {
-      const result = await compressImageToDataUrl(file, {
-        maxDimension: 420,
-        quality: 0.82,
-        maxOriginalBytes: 5_000_000,
-      });
-      setForm((prev) => ({...prev, factoryLogo: result.dataUrl}));
-    } catch (err) {
+    if (file.size > 1_000_000) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'Failed to process company logo image.'
-            : 'কোম্পানির লোগো প্রক্রিয়াকরণ করা যায়নি।'
+        isEn
+          ? 'Logo file size must be less than 1 MB.'
+          : 'লোগো ফাইলের আকার ১ মেগাবাইটের কম হতে হবে।'
       );
+      return;
     }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setForm((prev) => ({...prev, factoryLogo: reader.result as string}));
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSaveCompany = async (e: FormEvent) => {
@@ -311,7 +272,7 @@ export default function SettingsView({
         currencySymbol: (form.currencySymbol || '').trim(),
         language: form.language,
       };
-      const res = await apiFetch('/api/settings', {
+      const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(payload),
@@ -369,7 +330,7 @@ export default function SettingsView({
         defaultAttendanceBonus: form.defaultAttendanceBonus,
         attendanceDeductionEnabled: form.attendanceDeductionEnabled,
       };
-      const res = await apiFetch('/api/settings', {
+      const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(payload),
@@ -381,7 +342,7 @@ export default function SettingsView({
       }
 
       if (applyDefaultsToActiveMonth && !monthConfig.isLocked) {
-        const mcRes = await apiFetch('/api/month-config', {
+        const mcRes = await fetch('/api/month-config', {
           method: 'PUT',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -443,7 +404,7 @@ export default function SettingsView({
 
     setDeptSaving(true);
     try {
-      const res = await apiFetch('/api/departments', {
+      const res = await fetch('/api/departments', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name: trimmed}),
@@ -478,7 +439,7 @@ export default function SettingsView({
 
     setDeptSaving(true);
     try {
-      const res = await apiFetch(`/api/departments/${deptId}`, {
+      const res = await fetch(`/api/departments/${deptId}`, {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name: trimmed}),
@@ -523,7 +484,7 @@ export default function SettingsView({
     setDeptError('');
     setDeptMsg('');
     try {
-      const res = await apiFetch(`/api/departments/${deleteDeptTarget.id}`, {method: 'DELETE'});
+      const res = await fetch(`/api/departments/${deleteDeptTarget.id}`, {method: 'DELETE'});
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
         setDeptError(data.error || (isEn ? 'Could not delete department.' : 'ডিপার্টমেন্ট মুছে ফেলা যায়নি।'));
@@ -558,7 +519,7 @@ export default function SettingsView({
 
     setDesigSaving(true);
     try {
-      const res = await apiFetch('/api/designations', {
+      const res = await fetch('/api/designations', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name: trimmed}),
@@ -593,7 +554,7 @@ export default function SettingsView({
 
     setDesigSaving(true);
     try {
-      const res = await apiFetch(`/api/designations/${desigId}`, {
+      const res = await fetch(`/api/designations/${desigId}`, {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name: trimmed}),
@@ -638,7 +599,7 @@ export default function SettingsView({
     setDesigError('');
     setDesigMsg('');
     try {
-      const res = await apiFetch(`/api/designations/${deleteDesigTarget.id}`, {method: 'DELETE'});
+      const res = await fetch(`/api/designations/${deleteDesigTarget.id}`, {method: 'DELETE'});
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
         setDesigError(data.error || (isEn ? 'Could not delete designation.' : 'পদবি মুছে ফেলা যায়নি।'));
@@ -742,7 +703,7 @@ export default function SettingsView({
 
       const url = editingGrade ? `/api/salary-grades/${editingGrade.id}` : '/api/salary-grades';
       const method = editingGrade ? 'PUT' : 'POST';
-      const res = await apiFetch(url, {
+      const res = await fetch(url, {
         method,
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(payload),
@@ -777,7 +738,7 @@ export default function SettingsView({
     setGradeMsg('');
     setGradeError('');
     try {
-      const res = await apiFetch(`/api/salary-grades/${deleteGradeTarget.id}`, {method: 'DELETE'});
+      const res = await fetch(`/api/salary-grades/${deleteGradeTarget.id}`, {method: 'DELETE'});
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
         setGradeError(data.error || (isEn ? 'Could not delete grade.' : 'গ্রেড মুছে ফেলা যায়নি।'));
@@ -805,7 +766,7 @@ export default function SettingsView({
     setGradeMsg('');
     setGradeError('');
     try {
-      const res = await apiFetch(`/api/salary-grades/${syncGradeTarget.id}/sync-employees`, {
+      const res = await fetch(`/api/salary-grades/${syncGradeTarget.id}/sync-employees`, {
         method: 'POST',
       });
       const data = (await res.json()) as {updatedCount?: number; error?: string};
@@ -836,7 +797,7 @@ export default function SettingsView({
     setGradeMsg('');
     setGradeError('');
     try {
-      const res = await apiFetch('/api/salary-grades/reset-defaults', {method: 'POST'});
+      const res = await fetch('/api/salary-grades/reset-defaults', {method: 'POST'});
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
         setGradeError(data.error || (isEn ? 'Could not reset default grades.' : 'ডিফল্ট গেজেট রিসেট করা যায়নি।'));
@@ -858,7 +819,7 @@ export default function SettingsView({
     }
   };
 
-  const allSettingsTabs: Array<{id: SettingsTab; label: string; icon: typeof Sliders}> = [
+  const settingsTabs: Array<{id: SettingsTab; label: string; icon: typeof Sliders}> = [
     {id: 'general', label: isEn ? 'Company & Preferences' : 'প্রতিষ্ঠান, ভাষা ও মুদ্রা', icon: Sliders},
     {id: 'payroll-defaults', label: isEn ? 'Payroll Defaults' : 'ডিফল্ট পেরোল নিয়ম', icon: Calculator},
     {id: 'monthly', label: isEn ? 'Monthly Payroll & Holidays' : 'মাসিক বেতন ও সাপ্তাহিক ছুটি', icon: CalendarDays},
@@ -866,9 +827,7 @@ export default function SettingsView({
     {id: 'departments', label: isEn ? `Departments (${departments.length})` : `ডিপার্টমেন্ট (${departments.length})`, icon: Building2},
     {id: 'designations', label: isEn ? `Designations (${designations.length})` : `পদবি (${designations.length})`, icon: Briefcase},
     {id: 'grades', label: isEn ? `Salary Structure (${salaryGrades.length})` : `বেতন কাঠামো (${salaryGrades.length})`, icon: Layers},
-    {id: 'users', label: isEn ? 'Users & Roles' : 'ইউজার ও রোল', icon: Users},
   ];
-  const settingsTabs = allSettingsTabs.filter((tab) => canAccessSettingsTab(effectiveUser, tab.id));
 
   return (
     <div className="space-y-6">
@@ -884,16 +843,14 @@ export default function SettingsView({
                 : 'প্রতিষ্ঠানের তথ্য, ডিফল্ট পেরোল নিয়ম, মাসিক বেতন ও ছুটি, শিফট, ডিপার্টমেন্ট, পদবি এবং বেতন কাঠামো পরিচালনা করুন।'}
             </p>
           </div>
-          {canAccessNavTab(effectiveUser, 'backup') && (
-            <button
-              type="button"
-              onClick={onGoToBackup}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Database className="h-4 w-4 text-teal-700" />
-              {isEn ? 'Data Backup & Restore' : 'ডাটা ব্যাকআপ ও রিস্টোর'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onGoToBackup}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <Database className="h-4 w-4 text-teal-700" />
+            {isEn ? 'Data Backup & Restore' : 'ডাটা ব্যাকআপ ও রিস্টোর'}
+          </button>
         </div>
 
         <div
@@ -910,7 +867,7 @@ export default function SettingsView({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => handleSelectSettingsTab(tab.id)}
+                onClick={() => setActiveTab(tab.id)}
                 className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                   isActive
                     ? 'border-teal-700 bg-teal-700 text-white'
@@ -2103,7 +2060,7 @@ export default function SettingsView({
             </div>
             <button
               type="button"
-              onClick={() => handleSelectSettingsTab('monthly')}
+              onClick={() => setActiveTab('monthly')}
               className="shrink-0 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 whitespace-nowrap"
             >
               {isEn ? `Configure ${activeMonthLabel}` : `${activeMonthLabel} সেটিংস দেখুন`}
@@ -2353,14 +2310,6 @@ export default function SettingsView({
             </button>
           </div>
         </form>
-      )}
-
-      {activeTab === 'users' && canAccessSettingsTab(effectiveUser, 'users') && currentUser && (
-        <UserManagementTab
-          language={settings.language}
-          currentUser={currentUser}
-          departments={departments}
-        />
       )}
     </div>
   );

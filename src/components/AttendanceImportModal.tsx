@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import {useMemo, useRef, useState, type ChangeEvent} from 'react';
 import * as XLSX from 'xlsx';
-import {apiFetch} from '../utils/authClient';
 import {formatHours, formatMonthLabel} from '../shared/formatters';
 import {
   getMonthCalendarStats,
@@ -330,7 +329,7 @@ export default function AttendanceImportModal({
         holidayOtHours: row.holidayOtHours,
       }));
 
-      const res = await apiFetch('/api/attendance/bulk-cells', {
+      const res = await fetch('/api/attendance/bulk-cells', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({items, conflictMode}),

@@ -13,7 +13,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
-import {apiFetch} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
   BENGALI_WEEKDAYS,
@@ -47,7 +46,6 @@ interface DailyInOutSheetProps {
   attendance: AttendanceRecord[];
   shifts: ShiftDefinition[];
   rosterEntries: RosterEntry[];
-  readOnly?: boolean;
   onRefresh: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -78,12 +76,10 @@ export default function DailyInOutSheet({
   attendance,
   shifts,
   rosterEntries,
-  readOnly = false,
   onRefresh,
   onOpenEmployeeProfile,
 }: DailyInOutSheetProps) {
   const isEn = settings.language === 'en';
-  const isSheetReadOnly = monthConfig.isLocked || readOnly;
   const calStats = getMonthCalendarStats(
     monthConfig.year,
     monthConfig.month,
@@ -250,7 +246,7 @@ export default function DailyInOutSheet({
       fallbackShift: ShiftDefinition | null
     ) => SheetDraftRow
   ) => {
-    if (isSheetReadOnly) return;
+    if (monthConfig.isLocked) return;
     const base = baselineMap.get(empId);
     const shift = base?.shift || null;
     const fallbackShift = base?.fallbackShift || null;
@@ -477,16 +473,8 @@ export default function DailyInOutSheet({
   }, [computedRows]);
 
   const handleBulkFillShiftDefaults = () => {
-    if (isSheetReadOnly) {
-      setErrorMsg(
-        readOnly
-          ? isEn
-            ? 'View-only access.'
-            : 'শুধুমাত্র দেখার অনুমতি।'
-          : isEn
-            ? 'This month is locked.'
-            : 'মাসটি লক করা আছে।'
-      );
+    if (monthConfig.isLocked) {
+      setErrorMsg(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
       return;
     }
     let updatedCount = 0;
@@ -540,16 +528,8 @@ export default function DailyInOutSheet({
   };
 
   const handleSaveSheet = async (switchToDayAfter?: number) => {
-    if (isSheetReadOnly) {
-      setErrorMsg(
-        readOnly
-          ? isEn
-            ? 'View-only access.'
-            : 'শুধুমাত্র দেখার অনুমতি।'
-          : isEn
-            ? 'This month is locked.'
-            : 'মাসটি লক করা আছে।'
-      );
+    if (monthConfig.isLocked) {
+      setErrorMsg(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
       return;
     }
     const targetIds = Array.from(dirtyIds);
@@ -597,7 +577,7 @@ export default function DailyInOutSheet({
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const res = await apiFetch('/api/attendance/bulk-time-sheet', {
+      const res = await fetch('/api/attendance/bulk-time-sheet', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -667,52 +647,40 @@ export default function DailyInOutSheet({
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2 shrink-0">
-            {!readOnly && (
-              <>
-                <button
-                  type="button"
-                  disabled={saving || isSheetReadOnly || filteredRows.length === 0}
-                  onClick={handleBulkFillShiftDefaults}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
-                >
-                  <Sparkles className="h-4 w-4 text-teal-700" />
-                  <span>{isEn ? 'Default Shift Times' : 'ডিফল্ট শিফট সময়'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={saving || isSheetReadOnly || dirtyIds.size === 0}
-                  onClick={() => handleSaveSheet()}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
-                >
-                  <Save className="h-4 w-4" />
-                  <span>
-                    {saving
-                      ? isEn
-                        ? 'Saving...'
-                        : 'সংরক্ষণ...'
-                      : dirtyIds.size > 0
-                        ? isEn
-                          ? `Save (${dirtyIds.size})`
-                          : `সেভ করুন (${dirtyIds.size})`
-                        : isEn
-                          ? 'Saved'
-                          : 'সেভ করা আছে'}
-                  </span>
-                </button>
-              </>
-            )}
-            {isSheetReadOnly && (
+            <button
+              type="button"
+              disabled={saving || monthConfig.isLocked || filteredRows.length === 0}
+              onClick={handleBulkFillShiftDefaults}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
+            >
+              <Sparkles className="h-4 w-4 text-teal-700" />
+              <span>{isEn ? 'Default Shift Times' : 'ডিফল্ট শিফট সময়'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving || monthConfig.isLocked || dirtyIds.size === 0}
+              onClick={() => handleSaveSheet()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
+            >
+              <Save className="h-4 w-4" />
+              <span>
+                {saving
+                  ? isEn
+                    ? 'Saving...'
+                    : 'সংরক্ষণ...'
+                  : dirtyIds.size > 0
+                    ? isEn
+                      ? `Save (${dirtyIds.size})`
+                      : `সেভ করুন (${dirtyIds.size})`
+                    : isEn
+                      ? 'Saved'
+                      : 'সেভ করা আছে'}
+              </span>
+            </button>
+            {monthConfig.isLocked && (
               <div className="col-span-2 sm:col-span-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 whitespace-nowrap shrink-0">
                 <Lock className="h-4 w-4" />
-                <span>
-                  {readOnly && !monthConfig.isLocked
-                    ? isEn
-                      ? 'View Only'
-                      : 'শুধুমাত্র দেখার জন্য'
-                    : isEn
-                      ? 'Month Locked'
-                      : 'মাস লক করা'}
-                </span>
+                <span>{isEn ? 'Month Locked' : 'মাস লক করা'}</span>
               </div>
             )}
           </div>
@@ -1080,7 +1048,7 @@ export default function DailyInOutSheet({
 
                       <td className="px-3 py-2 whitespace-nowrap">
                         <select
-                          disabled={isSheetReadOnly}
+                          disabled={monthConfig.isLocked}
                           value={draft.status}
                           onChange={(e) =>
                             handleStatusChange(emp.employeeId, e.target.value as AttendanceStatus)
@@ -1100,7 +1068,7 @@ export default function DailyInOutSheet({
                       <td className="px-3 py-2 whitespace-nowrap">
                         <input
                           type="time"
-                          disabled={isSheetReadOnly || isAbsent}
+                          disabled={monthConfig.isLocked || isAbsent}
                           value={isAbsent ? '' : draft.inTime}
                           onChange={(e) => handleTimeChange(emp.employeeId, 'inTime', e.target.value)}
                           className="font-mono-num w-[114px] rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
@@ -1110,7 +1078,7 @@ export default function DailyInOutSheet({
                       <td className="px-3 py-2 whitespace-nowrap">
                         <input
                           type="time"
-                          disabled={isSheetReadOnly || isAbsent}
+                          disabled={monthConfig.isLocked || isAbsent}
                           value={isAbsent ? '' : draft.outTime}
                           onChange={(e) => handleTimeChange(emp.employeeId, 'outTime', e.target.value)}
                           className="font-mono-num w-[114px] rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
@@ -1148,14 +1116,14 @@ export default function DailyInOutSheet({
                             min="0"
                             max="24"
                             step="0.25"
-                            disabled={isSheetReadOnly || isAbsent}
+                            disabled={monthConfig.isLocked || isAbsent}
                             value={isAbsent ? '0' : draft.regularOtHours}
                             onChange={(e) =>
                               handleOtInputChange(emp.employeeId, 'regularOtHours', e.target.value)
                             }
                             className="font-mono-num w-16 rounded-md border border-slate-200 bg-white px-2 py-1 text-right text-xs text-slate-900 focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                           />
-                          {draft.manualOt && hasBothTimes && !isAbsent && !isSheetReadOnly && (
+                          {draft.manualOt && hasBothTimes && !isAbsent && !monthConfig.isLocked && (
                             <button
                               type="button"
                               onClick={() => handleRecalcRowOt(emp.employeeId)}
@@ -1178,7 +1146,7 @@ export default function DailyInOutSheet({
                           min="0"
                           max="24"
                           step="0.25"
-                          disabled={isSheetReadOnly || isAbsent}
+                          disabled={monthConfig.isLocked || isAbsent}
                           value={isAbsent ? '0' : draft.holidayOtHours}
                           onChange={(e) =>
                             handleOtInputChange(emp.employeeId, 'holidayOtHours', e.target.value)
@@ -1190,7 +1158,7 @@ export default function DailyInOutSheet({
                       <td className="px-2 py-2 text-center whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={isSheetReadOnly || (!draft.inTime && !draft.outTime)}
+                          disabled={monthConfig.isLocked || (!draft.inTime && !draft.outTime)}
                           onClick={() => handleClearRowTimes(emp.employeeId)}
                           title={isEn ? 'Clear IN/OUT time & OT' : 'ইন/আউট সময় ও OT পরিষ্কার করুন'}
                           className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-rose-600 disabled:opacity-30"

@@ -11,11 +11,12 @@ import {
   LogOut,
   Menu,
   Receipt,
+  RefreshCw,
   Settings,
   Users,
   X,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import AttendanceView from './components/AttendanceView';
 import AuthGateView from './components/AuthGateView';
 import BackupRestoreView from './components/BackupRestoreView';
@@ -63,6 +64,8 @@ import {
 } from './utils/authClient';
 
 interface BootstrapResponse {
+  revision?: number;
+  lastModifiedAt?: string;
   settings: AppSettings;
   departments: Department[];
   designations: Designation[];
@@ -101,6 +104,9 @@ export default function App() {
   const [data, setData] = useState<BootstrapResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('synced');
+  const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
+  const lastRevisionRef = useRef<number | null>(null);
 
   const refreshAuthStatus = useCallback(async () => {
     setAuthChecking(true);
@@ -121,35 +127,135 @@ export default function App() {
       setData(null);
       setProfileEmployeeId(null);
       setChangePasswordOpen(false);
+      lastRevisionRef.current = null;
       refreshAuthStatus();
     });
     refreshAuthStatus();
     return cleanup;
   }, [refreshAuthStatus]);
 
-  const fetchData = useCallback(async () => {
-    if (!currentUser || currentUser.mustChangePassword) return;
-    try {
-      setError('');
-      const res = await apiFetch(`/api/bootstrap?year=${selectedYear}&month=${selectedMonth}`);
-      if (!res.ok) {
-        throw new Error('Failed to load application data.');
+  const fetchData = useCallback(
+    async (options?: {silent?: boolean} | unknown) => {
+      if (!currentUser || currentUser.mustChangePassword) return;
+      const isSilent =
+        typeof options === 'object' && options !== null && 'silent' in options
+          ? Boolean((options as {silent?: boolean}).silent)
+          : false;
+      if (!isSilent) {
+        setLoading(true);
       }
-      const json = (await res.json()) as BootstrapResponse;
-      setActiveCustomCurrencySymbol(json.settings?.currencySymbol);
-      setData(json);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Disconnected from server.');
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedYear, selectedMonth, currentUser]);
+      try {
+        setError('');
+        const res = await apiFetch(`/api/bootstrap?year=${selectedYear}&month=${selectedMonth}`);
+        if (!res.ok) {
+          throw new Error('Failed to load application data.');
+        }
+        const json = (await res.json()) as BootstrapResponse;
+        if (typeof json.revision === 'number') {
+          lastRevisionRef.current = json.revision;
+        }
+        setActiveCustomCurrencySymbol(json.settings?.currencySymbol);
+        setData(json);
+        setSyncStatus('synced');
+        setLastSyncTime(new Date());
+      } catch (err) {
+        if (!isSilent) {
+          setError(err instanceof Error ? err.message : 'Disconnected from server.');
+        } else {
+          setSyncStatus('offline');
+        }
+      } finally {
+        if (!isSilent) {
+          setLoading(false);
+        }
+      }
+    },
+    [selectedYear, selectedMonth, currentUser]
+  );
 
   useEffect(() => {
     if (!currentUser || currentUser.mustChangePassword) return;
-    setLoading(true);
     fetchData();
   }, [fetchData, currentUser]);
+
+  const checkSyncRevision = useCallback(
+    async (forced = false) => {
+      if (!currentUser || currentUser.mustChangePassword) return;
+      // Do not interrupt active typing during automatic background sync
+      if (!forced && typeof document !== 'undefined') {
+        const active = document.activeElement;
+        const isTyping =
+          active &&
+          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
+          active.getAttribute('type') !== 'checkbox' &&
+          active.getAttribute('type') !== 'radio';
+        if (isTyping) {
+          return;
+        }
+      }
+
+      try {
+        if (forced) {
+          setSyncStatus('syncing');
+        }
+        const res = await apiFetch('/api/sync/revision');
+        if (!res.ok) {
+          if (res.status !== 401) {
+            setSyncStatus('offline');
+          }
+          return;
+        }
+        const {revision} = (await res.json()) as {revision: number; lastModifiedAt: string};
+        if (lastRevisionRef.current === null) {
+          lastRevisionRef.current = revision;
+          setSyncStatus('synced');
+          setLastSyncTime(new Date());
+        } else if (revision !== lastRevisionRef.current || forced) {
+          setSyncStatus('syncing');
+          await fetchData({silent: true});
+          lastRevisionRef.current = revision;
+          setSyncStatus('synced');
+          setLastSyncTime(new Date());
+        } else {
+          setSyncStatus('synced');
+          setLastSyncTime(new Date());
+        }
+      } catch {
+        setSyncStatus('offline');
+      }
+    },
+    [currentUser, fetchData]
+  );
+
+  // Background Auto-Sync: 15-second periodic check with tab-visibility and focus awareness
+  useEffect(() => {
+    if (!currentUser || currentUser.mustChangePassword) return;
+
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return; // Pause polling when tab is hidden to save client & server resources
+      }
+      checkSyncRevision(false);
+    }, 15000);
+
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        checkSyncRevision(false);
+      }
+    };
+    const handleFocus = () => {
+      checkSyncRevision(false);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [currentUser, checkSyncRevision]);
 
   useEffect(() => {
     setActiveCustomCurrencySymbol(data?.settings?.currencySymbol);
@@ -440,6 +546,39 @@ export default function App() {
                   </option>
                 ))}
               </select>
+
+              {/* Multi-User Live Sync Status & Trigger */}
+              <button
+                type="button"
+                onClick={() => checkSyncRevision(true)}
+                disabled={syncStatus === 'syncing'}
+                title={
+                  syncStatus === 'syncing'
+                    ? (isEn ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
+                    : syncStatus === 'offline'
+                      ? (isEn ? 'Offline / Reconnecting. Click to retry.' : 'অফলাইন। পুনরায় চেষ্টা করতে ক্লিক করুন।')
+                      : (isEn ? 'Live Synced. Click to refresh.' : 'লাইভ সিঙ্ক। রিফ্রেশ করতে ক্লিক করুন।')
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 focus:outline-none transition-colors"
+                aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    syncStatus === 'syncing'
+                      ? 'animate-spin text-teal-600'
+                      : syncStatus === 'offline'
+                        ? 'text-amber-500'
+                        : 'text-slate-500'
+                  }`}
+                />
+                <span className="hidden xl:inline text-[11px] text-slate-500">
+                  {syncStatus === 'syncing'
+                    ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
+                    : syncStatus === 'offline'
+                      ? (isEn ? 'Offline' : 'অফলাইন')
+                      : (isEn ? 'Live' : 'লাইভ')}
+                </span>
+              </button>
             </div>
 
             <div className="hidden md:flex items-center gap-2 border-l border-slate-200 pl-3 text-xs text-slate-600 whitespace-nowrap">
@@ -492,7 +631,7 @@ export default function App() {
               <p className="text-sm font-medium text-rose-800">{error}</p>
               <button
                 type="button"
-                onClick={fetchData}
+                onClick={() => fetchData()}
                 className="mt-3 rounded-lg bg-rose-600 px-4 py-2 text-xs font-medium text-white hover:bg-rose-700"
               >
                 {isEn ? 'Try Again' : 'পুনরায় চেষ্টা করুন'}

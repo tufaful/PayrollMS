@@ -59,6 +59,25 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+`);
+
+let appDataRevision = Date.now();
+let lastDataModifiedAt = new Date().toISOString();
+
+export function bumpDataRevision(): number {
+  appDataRevision = Math.max(Date.now(), appDataRevision + 1);
+  lastDataModifiedAt = new Date().toISOString();
+  return appDataRevision;
+}
+
+export function getCurrentDataRevision(): {revision: number; lastModifiedAt: string} {
+  return {
+    revision: appDataRevision,
+    lastModifiedAt: lastDataModifiedAt,
+  };
+}
+
+db.exec(`
 
   CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),

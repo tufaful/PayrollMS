@@ -22,6 +22,7 @@ import {
 import {
   addAuditLog,
   bulkAssignDefaultShiftAndOffDays,
+  bumpDataRevision,
   clearFutureAttendance,
   computeMonthDataHash,
   countActiveAdmins,
@@ -43,6 +44,7 @@ import {
   getMonthRosterEntries,
   getOrCreateMonthConfig,
   getSettings,
+  getCurrentDataRevision,
   listActiveSessions,
   listDepartments,
   listDesignations,
@@ -604,6 +606,7 @@ function getRequiredChecksForRoute(
     p === '/auth/me' ||
     p === '/auth/logout' ||
     p === '/auth/change-password' ||
+    p === '/sync/revision' ||
     (p === '/bootstrap' && m === 'GET')
   ) {
     return [];
@@ -737,7 +740,31 @@ function rbacMiddleware(req: AuthenticatedRequest, res: Response, next: NextFunc
   next();
 }
 
+app.use('/api', (req, res, next) => {
+  const method = req.method.toUpperCase();
+  if (method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH') {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        const p = req.path;
+        if (!p.startsWith('/auth/login') && !p.startsWith('/auth/logout') && !p.startsWith('/sync')) {
+          bumpDataRevision();
+        }
+      }
+    });
+  }
+  next();
+});
+
 app.use('/api', requireAuth, rbacMiddleware);
+
+app.get('/api/sync/revision', (_req: AuthenticatedRequest, res) => {
+  try {
+    const {revision, lastModifiedAt} = getCurrentDataRevision();
+    res.json({revision, lastModifiedAt});
+  } catch {
+    res.status(500).json({error: 'Failed to read sync revision.'});
+  }
+});
 
 app.get('/api/auth/me', (req: AuthenticatedRequest, res) => {
   res.json({user: req.authUser});
@@ -1549,7 +1576,10 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
           )
           .all();
 
+    const {revision, lastModifiedAt} = getCurrentDataRevision();
     res.json({
+      revision,
+      lastModifiedAt,
       settings,
       departments,
       designations,

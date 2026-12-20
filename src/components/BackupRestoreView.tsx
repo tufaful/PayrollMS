@@ -59,8 +59,15 @@ const INITIAL_RESET_CATEGORIES: ResetCategoriesState = {
   auditAndLocks: false,
 };
 
-function triggerJsonDownload(payload: unknown, filename: string): void {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'});
+type RestoreMode = 'replace' | 'merge';
+
+type PendingRestoreSource =
+  | {kind: 'db'; fileName: string; buffer: ArrayBuffer}
+  | {kind: 'json'; fileName: string; payload: Record<string, unknown>};
+
+const SQLITE_HEADER_PREFIX = 'SQLite format 3\0';
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -72,6 +79,18 @@ function triggerJsonDownload(payload: unknown, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function triggerJsonDownload(payload: unknown, filename: string): void {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'});
+  triggerBlobDownload(blob, filename);
+}
+
+async function isValidSqliteBlob(blob: Blob): Promise<boolean> {
+  if (blob.size < 100) return false;
+  const headerBytes = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+  const headerText = new TextDecoder().decode(headerBytes);
+  return headerText === SQLITE_HEADER_PREFIX;
+}
+
 export default function BackupRestoreView({
   settings,
   auditLogs,
@@ -79,9 +98,11 @@ export default function BackupRestoreView({
 }: BackupRestoreViewProps) {
   const isEn = settings.language === 'en';
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [pendingPayload, setPendingPayload] = useState<unknown>(null);
+  const [pendingRestore, setPendingRestore] = useState<PendingRestoreSource | null>(null);
+  const [restoreMode, setRestoreMode] = useState<RestoreMode>('replace');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [downloadingFormat, setDownloadingFormat] = useState<'db' | 'json' | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [message, setMessage] = useState('');
@@ -195,20 +216,29 @@ export default function BackupRestoreView({
     setMessage('');
 
     try {
-      // 1. Auto-download full JSON backup before deleting anything
-      const backupRes = await apiFetch('/api/backup');
+      // 1. Auto-download full SQLite (.db) snapshot backup before deleting anything
+      const backupRes = await apiFetch('/api/backup/db');
       if (!backupRes.ok) {
         setErrorMsg(
           isEn
-            ? 'Could not download automatic pre-reset backup. Reset was cancelled safely with no data lost.'
-            : 'রিসেটের আগে স্বয়ংক্রিয় ব্যাকআপ ডাউনলোড করা যায়নি। নিরাপত্তার জন্য রিসেট বাতিল করা হয়েছে।'
+            ? 'Could not download automatic pre-reset database backup (.db). Reset was cancelled safely with no data lost.'
+            : 'রিসেটের আগে স্বয়ংক্রিয় ডাটাবেস ব্যাকআপ (.db) ডাউনলোড করা যায়নি। নিরাপত্তার জন্য রিসেট বাতিল করা হয়েছে।'
         );
         setCustomConfirmOpen(false);
         return;
       }
-      const backupData = await backupRes.json();
+      const backupBlob = await backupRes.blob();
+      if (!(await isValidSqliteBlob(backupBlob))) {
+        setErrorMsg(
+          isEn
+            ? 'Pre-reset database backup verification failed. Reset was cancelled safely with no data lost.'
+            : 'রিসেট-পূর্ববর্তী ডাটাবেস ব্যাকআপ যাচাই করা যায়নি। নিরাপত্তার জন্য রিসেট বাতিল করা হয়েছে।'
+        );
+        setCustomConfirmOpen(false);
+        return;
+      }
       const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
-      triggerJsonDownload(backupData, `corporate_payroll_pre_reset_backup_${stamp}.json`);
+      triggerBlobDownload(backupBlob, `corporate_payroll_pre_reset_backup_${stamp}.db`);
 
       // Allow browser download stream to initiate cleanly
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -244,8 +274,8 @@ export default function BackupRestoreView({
       }
       setMessage(
         isEn
-          ? 'Pre-reset JSON backup downloaded and selected categories wiped to zero records!'
-          : 'রিসেট-পূর্ববর্তী JSON ব্যাকআপ ডাউনলোড হয়েছে এবং নির্বাচিত ডাটা সফলভাবে শূন্যে রিসেট হয়েছে!'
+          ? 'Pre-reset SQLite (.db) backup downloaded and selected categories wiped to zero records!'
+          : 'রিসেট-পূর্ববর্তী ডাটাবেস ব্যাকআপ (.db) ডাউনলোড হয়েছে এবং নির্বাচিত ডাটা সফলভাবে শূন্যে রিসেট হয়েছে!'
       );
       await Promise.all([onRefresh(), loadResetSummary()]);
     } catch {
@@ -260,13 +290,57 @@ export default function BackupRestoreView({
     }
   };
 
-  const handleDownloadBackup = async () => {
+  const handleDownloadDbBackup = async () => {
     setErrorMsg('');
     setMessage('');
+    setDownloadingFormat('db');
+    try {
+      const res = await apiFetch('/api/backup/db');
+      if (!res.ok) {
+        setErrorMsg(
+          isEn
+            ? 'Could not download SQLite (.db) backup.'
+            : 'ডাটাবেস ব্যাকআপ (.db) ডাউনলোড করা যায়নি।'
+        );
+        return;
+      }
+      const blob = await res.blob();
+      if (!(await isValidSqliteBlob(blob))) {
+        setErrorMsg(
+          isEn
+            ? 'Downloaded database file failed integrity verification.'
+            : 'ডাউনলোড করা ডাটাবেস ফাইলের ফরম্যাট সঠিক নয়।'
+        );
+        return;
+      }
+      triggerBlobDownload(
+        blob,
+        `corporate_payroll_backup_${new Date().toISOString().slice(0, 10)}.db`
+      );
+      setMessage(
+        isEn
+          ? 'SQLite database backup (.db) downloaded successfully.'
+          : 'সম্পূর্ণ ডাটাবেস ব্যাকআপ ফাইল (.db) ডাউনলোড করা হয়েছে।'
+      );
+    } catch {
+      setErrorMsg(
+        isEn
+          ? 'Failed to generate SQLite (.db) backup.'
+          : 'ডাটাবেস ব্যাকআপ (.db) তৈরিতে সমস্যা হয়েছে।'
+      );
+    } finally {
+      setDownloadingFormat(null);
+    }
+  };
+
+  const handleDownloadJsonBackup = async () => {
+    setErrorMsg('');
+    setMessage('');
+    setDownloadingFormat('json');
     try {
       const res = await apiFetch('/api/backup');
       if (!res.ok) {
-        setErrorMsg(isEn ? 'Could not download backup.' : 'ব্যাকআপ ডাউনলোড করা যায়নি।');
+        setErrorMsg(isEn ? 'Could not download JSON backup.' : 'JSON ব্যাকআপ ডাউনলোড করা যায়নি।');
         return;
       }
       const data = await res.json();
@@ -276,69 +350,135 @@ export default function BackupRestoreView({
       );
       setMessage(
         isEn
-          ? 'Full database backup file (.json) downloaded successfully.'
-          : 'সম্পূর্ণ ডাটাবেস ব্যাকআপ ফাইল (.json) ডাউনলোড করা হয়েছে।'
+          ? 'JSON backup file (.json) downloaded successfully.'
+          : 'পোর্টেবল JSON ব্যাকআপ ফাইল (.json) ডাউনলোড করা হয়েছে।'
       );
     } catch {
-      setErrorMsg(isEn ? 'Failed to generate backup file.' : 'ব্যাকআপ তৈরিতে সমস্যা হয়েছে।');
+      setErrorMsg(isEn ? 'Failed to generate JSON backup.' : 'JSON ব্যাকআপ তৈরিতে সমস্যা হয়েছে।');
+    } finally {
+      setDownloadingFormat(null);
     }
   };
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     setErrorMsg('');
     setMessage('');
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        if (!parsed?.data || !Array.isArray(parsed.data.employees)) {
+    try {
+      const lowerName = file.name.toLowerCase();
+      const looksLikeDb =
+        lowerName.endsWith('.db') ||
+        lowerName.endsWith('.sqlite') ||
+        lowerName.endsWith('.sqlite3');
+
+      if (looksLikeDb) {
+        const buffer = await file.arrayBuffer();
+        const headerBytes = new Uint8Array(buffer.slice(0, 16));
+        const headerText = new TextDecoder().decode(headerBytes);
+        if (buffer.byteLength < 100 || headerText !== SQLITE_HEADER_PREFIX) {
           setErrorMsg(
             isEn
-              ? 'Invalid backup file! Please select a valid Corporate Payroll JSON backup file.'
-              : 'অবৈধ ব্যাকআপ ফাইল! সঠিক Garments Payroll JSON ব্যাকআপ নির্বাচন করুন।'
+              ? 'Invalid SQLite database file! Please select a valid .db backup file.'
+              : 'অবৈধ SQLite ডাটাবেস ফাইল! অনুগ্রহ করে সঠিক .db ব্যাকআপ নির্বাচন করুন।'
           );
           return;
         }
-        setPendingPayload(parsed);
+        setPendingRestore({kind: 'db', fileName: file.name, buffer});
+        setRestoreMode('replace');
         setConfirmOpen(true);
-      } catch {
-        setErrorMsg(
-          isEn
-            ? 'Could not parse JSON file. Please verify the file format.'
-            : 'JSON ফাইল পড়া যায়নি। ফাইলটি সঠিক কিনা যাচাই করুন।'
-        );
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
       }
-    };
-    reader.readAsText(file);
+
+      if (lowerName.endsWith('.json') || file.type === 'application/json') {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as {data?: {employees?: unknown}};
+        if (!parsed?.data || !Array.isArray(parsed.data.employees)) {
+          setErrorMsg(
+            isEn
+              ? 'Invalid JSON backup file! Please select a valid Corporate Payroll JSON backup.'
+              : 'অবৈধ JSON ব্যাকআপ ফাইল! সঠিক Garments Payroll JSON ব্যাকআপ নির্বাচন করুন।'
+          );
+          return;
+        }
+        setPendingRestore({
+          kind: 'json',
+          fileName: file.name,
+          payload: parsed as Record<string, unknown>,
+        });
+        setRestoreMode('replace');
+        setConfirmOpen(true);
+        return;
+      }
+
+      // Sniff binary header if extension was omitted/renamed
+      const buffer = await file.arrayBuffer();
+      const headerText = new TextDecoder().decode(new Uint8Array(buffer.slice(0, 16)));
+      if (buffer.byteLength >= 100 && headerText === SQLITE_HEADER_PREFIX) {
+        setPendingRestore({kind: 'db', fileName: file.name, buffer});
+        setRestoreMode('replace');
+        setConfirmOpen(true);
+        return;
+      }
+
+      const text = new TextDecoder().decode(buffer);
+      const parsed = JSON.parse(text) as {data?: {employees?: unknown}};
+      if (!parsed?.data || !Array.isArray(parsed.data.employees)) {
+        throw new Error('Invalid backup structure');
+      }
+      setPendingRestore({
+        kind: 'json',
+        fileName: file.name,
+        payload: parsed as Record<string, unknown>,
+      });
+      setRestoreMode('replace');
+      setConfirmOpen(true);
+    } catch {
+      setErrorMsg(
+        isEn
+          ? 'Unsupported or corrupted backup file. Please upload a valid .db or .json backup.'
+          : 'অবৈধ বা ত্রুটিপূর্ণ ব্যাকআপ ফাইল। অনুগ্রহ করে সঠিক .db অথবা .json ফাইল দিন।'
+      );
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   const handleConfirmRestore = async () => {
-    if (!pendingPayload) return;
+    if (!pendingRestore) return;
     setRestoring(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/api/restore', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(pendingPayload),
-      });
-      const data = (await res.json()) as {error?: string};
+      const res =
+        pendingRestore.kind === 'db'
+          ? await apiFetch(`/api/restore/db?mode=${encodeURIComponent(restoreMode)}`, {
+              method: 'POST',
+              headers: {'Content-Type': 'application/octet-stream'},
+              body: pendingRestore.buffer,
+            })
+          : await apiFetch('/api/restore', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({
+                ...pendingRestore.payload,
+                mode: restoreMode,
+              }),
+            });
+
+      const data = (await res.json()) as {error?: string; message?: string};
       if (!res.ok) {
         setErrorMsg(data.error || (isEn ? 'Data restore failed.' : 'ডাটা রিস্টোর ব্যর্থ হয়েছে।'));
         setConfirmOpen(false);
         return;
       }
       setConfirmOpen(false);
-      setPendingPayload(null);
+      setPendingRestore(null);
       setMessage(
-        isEn
-          ? 'All employee, attendance, overtime, and payroll data restored successfully!'
-          : 'ব্যাকআপ থেকে সকল শ্রমিক, হাজিরা, ওভারটাইম ও বেতন ডাটা সফলভাবে রিস্টোর হয়েছে!'
+        data.message ||
+          (isEn
+            ? 'Payroll data restored successfully (current user accounts preserved)!'
+            : 'ব্যাকআপ থেকে পেরোল ডাটা সফলভাবে রিস্টোর হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)!')
       );
       await Promise.all([onRefresh(), loadResetSummary()]);
     } catch {
@@ -480,57 +620,81 @@ export default function BackupRestoreView({
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-3">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Download className="h-5 w-5 text-teal-700" />
-              {isEn ? 'Backup Data Export' : 'ব্যাকআপ ডাউনলোড'}
+              {isEn ? 'Database & JSON Backup' : 'ডাটাবেস ও ব্যাকআপ ডাউনলোড'}
             </div>
             <p className="text-xs leading-relaxed text-slate-600">
               {isEn
-                ? 'Export all employee profiles, monthly attendance calendars, overtime, bonuses, deductions, and company settings into a single JSON file.'
-                : 'সকল কর্মীর তথ্য, প্রতি মাসের হাজিরা ক্যালেন্ডার, ওভারটাইম, বোনাস, কর্তন, এবং প্রতিষ্ঠানের সেটিংস একটি JSON ফাইলে সংরক্ষণ করে রাখুন।'}
+                ? 'Download a live SQLite database snapshot (.db) for exact server backups, or export a portable JSON backup file.'
+                : 'সার্ভারের সরাসরি SQLite ডাটাবেস ফাইল (.db) ডাউনলোড করুন অথবা পোর্টেবল JSON ব্যাকআপ সংরক্ষণ করুন।'}
             </p>
-            <button
-              type="button"
-              onClick={handleDownloadBackup}
-              className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap"
-            >
-              <Download className="h-4 w-4" />
-              {isEn ? 'Download Full Backup (.json)' : 'সম্পূর্ণ ব্যাকআপ ডাউনলোড (.json)'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+              <button
+                type="button"
+                disabled={downloadingFormat !== null}
+                onClick={handleDownloadDbBackup}
+                className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Database className="h-4 w-4" />
+                {downloadingFormat === 'db'
+                  ? isEn
+                    ? 'Preparing (.db)...'
+                    : 'প্রস্তুত হচ্ছে (.db)...'
+                  : isEn
+                    ? 'Download Database (.db)'
+                    : 'ডাটাবেস ডাউনলোড (.db)'}
+              </button>
+              <button
+                type="button"
+                disabled={downloadingFormat !== null}
+                onClick={handleDownloadJsonBackup}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className="h-4 w-4" />
+                {downloadingFormat === 'json'
+                  ? isEn
+                    ? 'Exporting...'
+                    : 'এক্সপোর্ট হচ্ছে...'
+                  : isEn
+                    ? 'Export JSON (.json)'
+                    : 'JSON ব্যাকআপ (.json)'}
+              </button>
+            </div>
           </div>
 
           {/* Restore Import */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-3">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Upload className="h-5 w-5 text-slate-800" />
-              {isEn ? 'Restore Data Import' : 'ব্যাকআপ রিস্টোর'}
+              {isEn ? 'Restore Backup (.db / .json)' : 'ব্যাকআপ রিস্টোর (.db / .json)'}
             </div>
             <p className="text-xs leading-relaxed text-slate-600">
               {isEn
-                ? 'Upload a previously exported JSON backup file to restore records. Confirmation is requested before overwriting.'
-                : 'পূর্বে সংরক্ষিত JSON ব্যাকআপ ফাইল আপলোড করে ডাটা পুনরুদ্ধার করুন। রিস্টোরের পূর্বে নিশ্চিতকরণ চাওয়া হবে।'}
+                ? 'Upload a SQLite (.db) or JSON (.json) backup. Choose Full Replace or Replace & Merge before restoring—current user accounts stay untouched.'
+                : 'SQLite (.db) বা JSON ব্যাকআপ আপলোড করুন। রিস্টোরের আগে রিপ্লেস অথবা মার্জ মোড বেছে নিতে পারবেন—বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত থাকবে।'}
             </p>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap">
               <Upload className="h-4 w-4" />
-              {isEn ? 'Select Backup File (.json)' : 'ব্যাকআপ ফাইল নির্বাচন করুন (.json)'}
+              {isEn ? 'Select Backup (.db / .json)' : 'ব্যাকআপ নির্বাচন (.db / .json)'}
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="application/json,.json"
+                accept=".db,.sqlite,.sqlite3,.json,application/json,application/octet-stream,application/vnd.sqlite3,application/x-sqlite3"
                 onChange={handleFileChange}
                 className="hidden"
               />
             </label>
           </div>
 
-          {/* Restore Sample Demo State */}
+          {/* Factory Reset to Clean Defaults */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-3">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <RotateCcw className="h-5 w-5 text-slate-700" />
-              {isEn ? 'Restore Sample Data' : 'স্যাম্পল ডাটা রিস্টোর'}
+              {isEn ? 'Reset to Factory Defaults' : 'ফ্যাক্টরি ডিফল্টে রিসেট'}
             </div>
             <p className="text-xs leading-relaxed text-slate-600">
               {isEn
-                ? 'Re-seed the database with default departments, salary grades, shifts, and sample employees for demonstration or testing.'
-                : 'পরীক্ষা বা ডেমোর জন্য ডিফল্ট ডিপার্টমেন্ট, বেতন গ্রেড, শিফট এবং স্যাম্পল কর্মীসহ ডাটাবেস পুনরায় সেট করুন।'}
+                ? 'Clear all employees, attendance, and payroll records and restore clean default departments, salary grades, shifts, and settings.'
+                : 'সকল কর্মী, হাজিরা ও বেতন রেকর্ড মুছে পরিষ্কার ডিফল্ট ডিপার্টমেন্ট, বেতন গ্রেড, শিফট ও সেটিংস পুনরায় সেট করুন।'}
             </p>
             <button
               type="button"
@@ -538,7 +702,7 @@ export default function BackupRestoreView({
               className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 transition whitespace-nowrap"
             >
               <RotateCcw className="h-4 w-4" />
-              {isEn ? 'Load Sample Defaults' : 'স্যাম্পল ডিফল্ট লোড করুন'}
+              {isEn ? 'Reset to Clean Defaults' : 'ক্লিন ডিফল্টে রিসেট করুন'}
             </button>
           </div>
         </div>
@@ -556,8 +720,8 @@ export default function BackupRestoreView({
             </div>
             <p className="mt-1 text-sm text-slate-500">
               {isEn
-                ? 'Choose the exact modules you want to wipe to zero records. A full JSON backup automatically downloads before any deletion.'
-                : 'প্রয়োজন অনুযায়ী নির্দিষ্ট ডাটা বিভাগ বেছে নিয়ে শূন্যে রিসেট করুন। রিসেটের আগে স্বয়ংক্রিয়ভাবে পূর্ণ ব্যাকআপ ডাউনলোড হবে।'}
+                ? 'Choose the exact modules you want to wipe to zero records. A full SQLite (.db) backup automatically downloads before any deletion.'
+                : 'প্রয়োজন অনুযায়ী নির্দিষ্ট ডাটা বিভাগ বেছে নিয়ে শূন্যে রিসেট করুন। রিসেটের আগে স্বয়ংক্রিয়ভাবে পূর্ণ ডাটাবেস ব্যাকআপ (.db) ডাউনলোড হবে।'}
             </p>
           </div>
 
@@ -695,8 +859,8 @@ export default function BackupRestoreView({
             <ShieldCheck className="h-4 w-4 shrink-0 text-teal-700" />
             <span>
               {isEn
-                ? 'Safety guarantee: Full JSON backup downloads automatically before clearing selected records.'
-                : 'নিরাপত্তা নিশ্চয়তা: ডাটা মুছে ফেলার ঠিক আগে স্বয়ংক্রিয়ভাবে একটি JSON ব্যাকআপ ডাউনলোড হবে।'}
+                ? 'Safety guarantee: Full SQLite (.db) database backup downloads automatically before clearing selected records.'
+                : 'নিরাপত্তা নিশ্চয়তা: ডাটা মুছে ফেলার ঠিক আগে স্বয়ংক্রিয়ভাবে পূর্ণ ডাটাবেস ব্যাকআপ (.db) ডাউনলোড হবে।'}
             </span>
           </div>
 
@@ -747,8 +911,8 @@ export default function BackupRestoreView({
             </div>
             <p>
               {isEn
-                ? 'Browser-only Local Storage is wiped if site data is cleared, cannot be shared across devices, and is capped around 5 MB. We still recommend downloading regular JSON backups for archival safety.'
-                : 'শুধু Local Storage ব্যবহার করলে ব্রাউজার ক্যাশ/ডাটা ক্লিয়ার করলে সব তথ্য মুছে যায়, এক কম্পিউটারের ডাটা অন্য ডিভাইসে পাওয়া যায় না এবং ৫ মেগাবাইট ধারণক্ষমতার সীমাবদ্ধতা থাকে। তাই নিয়মিত JSON ব্যাকআপ ডাউনলোড করে নিরাপদ স্থানে সংরক্ষণ করার পরামর্শ দেওয়া হচ্ছে।'}
+                ? 'Browser-only Local Storage is wiped if site data is cleared, cannot be shared across devices, and is capped around 5 MB. We still recommend downloading regular .db or .json backups for archival safety.'
+                : 'শুধু Local Storage ব্যবহার করলে ব্রাউজার ক্যাশ/ডাটা ক্লিয়ার করলে সব তথ্য মুছে যায়, এক কম্পিউটারের ডাটা অন্য ডিভাইসে পাওয়া যায় না এবং ৫ মেগাবাইট ধারণক্ষমতার সীমাবদ্ধতা থাকে। তাই নিয়মিত .db অথবা .json ব্যাকআপ ডাউনলোড করে নিরাপদ স্থানে সংরক্ষণ করার পরামর্শ দেওয়া হচ্ছে।'}
             </p>
           </div>
         </div>
@@ -796,32 +960,114 @@ export default function BackupRestoreView({
       <ConfirmDialog
         open={confirmOpen}
         language={settings.language}
-        title={isEn ? 'Restore Data from Backup?' : 'ব্যাকআপ থেকে ডাটা রিস্টোর করবেন?'}
+        title={isEn ? 'Choose Restore Mode & Confirm' : 'রিস্টোর মোড নির্বাচন ও নিশ্চিত করুন'}
         message={
           isEn
-            ? 'Warning: Restoring from a backup file will replace all current database records. Are you sure you want to proceed?'
-            : 'সতর্কতা: ব্যাকআপ ফাইল রিস্টোর করলে বর্তমান ডাটাবেসের তথ্য প্রতিস্থাপিত হবে। আপনি কি নিশ্চিতভাবে রিস্টোর করতে চান?'
+            ? 'Payroll, attendance, shift, and organizational records will be restored from this backup. Current user accounts, passwords, and roles remain untouched.'
+            : 'এই ব্যাকআপ থেকে পেরোল, হাজিরা, শিফট ও প্রতিষ্ঠানের ডাটা রিস্টোর হবে। বর্তমান ইউজার অ্যাকাউন্ট, পাসওয়ার্ড ও রোল অপরিবর্তিত থাকবে।'
         }
-        confirmLabel={isEn ? 'Yes, Restore Data' : 'হ্যাঁ, রিস্টোর করুন'}
-        danger={false}
+        confirmLabel={
+          restoreMode === 'merge'
+            ? isEn
+              ? 'Restore & Merge Data'
+              : 'মার্জ ও রিস্টোর করুন'
+            : isEn
+              ? 'Replace & Restore Data'
+              : 'রিপ্লেস ও রিস্টোর করুন'
+        }
+        danger={restoreMode === 'replace'}
         loading={restoring}
         onConfirm={handleConfirmRestore}
         onCancel={() => {
           setConfirmOpen(false);
-          setPendingPayload(null);
+          setPendingRestore(null);
         }}
-      />
+      >
+        <div className="space-y-3">
+          {pendingRestore && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <span className="font-semibold text-slate-900">
+                {isEn ? 'Selected File: ' : 'নির্বাচিত ফাইল: '}
+              </span>
+              <span className="font-mono-num break-all">{pendingRestore.fileName}</span>{' '}
+              <span className="text-slate-500">
+                ({pendingRestore.kind === 'db' ? 'SQLite .db' : 'JSON'})
+              </span>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label
+              className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${
+                restoreMode === 'replace'
+                  ? 'border-teal-600 bg-teal-50/60'
+                  : 'border-slate-200 bg-white hover:bg-slate-50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="restoreMode"
+                value="replace"
+                checked={restoreMode === 'replace'}
+                onChange={() => setRestoreMode('replace')}
+                className="mt-1 h-4 w-4 border-slate-300 text-teal-700 focus:ring-teal-600"
+              />
+              <div className="text-xs leading-relaxed">
+                <div className="font-semibold text-slate-900">
+                  {isEn
+                    ? 'Full Replace (Recommended)'
+                    : 'সম্পূর্ণ রিপ্লেস (প্রস্তাবিত)'}
+                </div>
+                <p className="mt-0.5 text-slate-600">
+                  {isEn
+                    ? 'Clears current payroll, attendance, and employee records, then loads the exact backup snapshot cleanly.'
+                    : 'বর্তমান সকল পেরোল, হাজিরা ও কর্মীর ডাটা মুছে ব্যাকআপ ফাইলের সম্পূর্ণ ডাটা হুবহু রিস্টোর করবে।'}
+                </p>
+              </div>
+            </label>
+
+            <label
+              className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${
+                restoreMode === 'merge'
+                  ? 'border-teal-600 bg-teal-50/60'
+                  : 'border-slate-200 bg-white hover:bg-slate-50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="restoreMode"
+                value="merge"
+                checked={restoreMode === 'merge'}
+                onChange={() => setRestoreMode('merge')}
+                className="mt-1 h-4 w-4 border-slate-300 text-teal-700 focus:ring-teal-600"
+              />
+              <div className="text-xs leading-relaxed">
+                <div className="font-semibold text-slate-900">
+                  {isEn
+                    ? 'Replace & Merge (Keep Newer Records)'
+                    : 'রিপ্লেস ও মার্জ (নতুন ডাটা সংরক্ষণ)'}
+                </div>
+                <p className="mt-0.5 text-slate-600">
+                  {isEn
+                    ? 'Updates matching employees, attendance, and months from the backup while keeping newer records not present in the backup.'
+                    : 'ব্যাকআপের সাথে মিলে যাওয়া কর্মী, হাজিরা ও মাসের ডাটা আপডেট করবে এবং ব্যাকআপের পর যোগ হওয়া নতুন ডাটা অক্ষত রাখবে।'}
+                </p>
+              </div>
+            </label>
+          </div>
+        </div>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={resetConfirmOpen}
         language={settings.language}
-        title={isEn ? 'Load Sample Factory Defaults?' : 'স্যাম্পল ডিফল্ট ডাটা লোড করবেন?'}
+        title={isEn ? 'Reset Database to Factory Defaults?' : 'ডাটাবেজ ফ্যাক্টরি ডিফল্টে রিসেট করবেন?'}
         message={
           isEn
-            ? 'Warning: This replaces current records with default sample departments, salary grades, shifts, and demo employees. Are you sure?'
-            : 'সতর্কতা: এটি বর্তমান ডাটা সরিয়ে ডিফল্ট ডিপার্টমেন্ট, বেতন গ্রেড, শিফট ও ডেমো কর্মী লোড করবে। আপনি কি নিশ্চিত?'
+            ? 'Warning: This permanently clears all employees, attendance, adjustments, and settings, restoring clean default departments, salary grades, and shifts (zero records). Are you sure?'
+            : 'সতর্কতা: এটি সকল কর্মী, হাজিরা ও বেতন রেকর্ড মুছে পরিষ্কার ডিফল্ট ডিপার্টমেন্ট, বেতন গ্রেড ও শিফট সেট করবে। আপনি কি নিশ্চিত?'
         }
-        confirmLabel={isEn ? 'Yes, Load Sample Defaults' : 'হ্যাঁ, স্যাম্পল লোড করুন'}
+        confirmLabel={isEn ? 'Yes, Reset Everything' : 'হ্যাঁ, সম্পূর্ণ রিসেট করুন'}
         danger={true}
         loading={resetting}
         onConfirm={handleConfirmFactoryReset}
@@ -838,15 +1084,15 @@ export default function BackupRestoreView({
         }
         message={
           isEn
-            ? `A full JSON backup will download automatically first, then the following categories will be wiped to zero (${
+            ? `A full SQLite (.db) database backup will download automatically first, then the following categories will be wiped to zero (${
                 effectiveMonthKey ? `Month: ${effectiveMonthKey}` : 'All Months'
               }): ${selectedLabels.join(', ')}.`
-            : `প্রথমে একটি পূর্ণ JSON ব্যাকআপ স্বয়ংক্রিয়ভাবে ডাউনলোড হবে, তারপর নিচের বিভাগগুলো শূন্যে রিসেট করা হবে (${
+            : `প্রথমে একটি পূর্ণ ডাটাবেস ব্যাকআপ (.db) স্বয়ংক্রিয়ভাবে ডাউনলোড হবে, তারপর নিচের বিভাগগুলো শূন্যে রিসেট করা হবে (${
                 effectiveMonthKey ? `মাস: ${effectiveMonthKey}` : 'সকল মাস'
               }): ${selectedLabels.join(', ')}।`
         }
         confirmLabel={
-          isEn ? 'Download Backup & Wipe Selected' : 'ব্যাকআপ ডাউনলোড ও রিসেট করুন'
+          isEn ? 'Download .db Backup & Wipe Selected' : '.db ব্যাকআপ নিয়ে রিসেট করুন'
         }
         danger={true}
         loading={customResetting}

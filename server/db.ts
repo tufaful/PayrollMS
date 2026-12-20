@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import {DatabaseSync} from 'node:sqlite';
+import {backup, DatabaseSync} from 'node:sqlite';
 import {
   calculateEmployeeRosterNightSummary,
-  getDefaultStatusForDay,
   getDaysInMonth,
   getMonthKey,
   normalizeStaffCategory,
+  normalizeTimeHHMM,
   resolveEmployeeDayRoster,
   round2,
   DEFAULT_ROLE_PERMISSIONS,
@@ -15,6 +16,7 @@ import {
   FULL_ADMIN_PERMISSIONS,
   type AppSettings,
   type AttendanceRecord,
+  type AttendanceStatus,
   type Department,
   type Designation,
   type Employee,
@@ -34,7 +36,6 @@ import {
   type AuthUser,
   type UserSessionInfo,
 } from '../src/shared/payrollEngine.ts';
-import {DEMO_EMPLOYEE_SEEDS, type DemoEmployeeSeed} from './demoEmployeesSeed.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
@@ -1323,8 +1324,8 @@ export function syncRosterToAttendanceAndNightAllowance(
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  factoryName: 'Padma Apparels Ltd.',
-  factoryAddress: 'Plot-42, Ashulia Industrial Area, Savar, Dhaka-1341',
+  factoryName: 'Corporate HR & Payroll',
+  factoryAddress: '',
   factoryLogo: '',
   defaultWeeklyHolidays: [5], // Friday
   regularOtRate: 65,
@@ -1497,379 +1498,7 @@ export function getOrCreateMonthConfig(year: number, month: number): MonthConfig
   };
 }
 
-function insertDemoEmployeesBatch(
-  targetEmployees: DemoEmployeeSeed[],
-  now: string
-): DemoEmployeeSeed[] {
-  if (targetEmployees.length === 0) return [];
 
-  const existingIds = new Set(
-    (db.prepare('SELECT employeeId FROM employees').all() as {employeeId: string}[]).map(
-      (r) => r.employeeId
-    )
-  );
-
-  const shifts = listShifts();
-  const shiftIdByCode = new Map<string, number>();
-  for (const s of shifts) shiftIdByCode.set(s.code, s.id);
-
-  const grades = listSalaryGrades();
-  const gradeIdByCatAndName = new Map<string, number>();
-  for (const g of grades) gradeIdByCatAndName.set(`${g.category}__${g.gradeName}`, g.id);
-
-  const insertEmp = db.prepare(`
-    INSERT OR IGNORE INTO employees (
-      employeeId, name, guardianName, mobile, nidNumber, presentAddress, permanentAddress,
-      staffCategory, salaryGradeId, defaultShiftId, defaultOffDays,
-      department, designation, section, joiningDate, basicSalary, houseRent,
-      medicalAllowance, transportAllowance, otherAllowance, bankInfo, status,
-      photo, dob, gender, bloodGroup,
-      emergencyContactName, emergencyContactMobile, emergencyContactRelation,
-      nomineeName, nomineeRelation, nomineeMobile, nomineeNid,
-      education, experienceDetails, punchCardId,
-      isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount,
-      createdAt, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const inserted: DemoEmployeeSeed[] = [];
-  for (const emp of targetEmployees) {
-    if (existingIds.has(emp.employeeId)) continue;
-    const shiftId = shiftIdByCode.get(emp.shiftCode) ?? null;
-    const gradeId = gradeIdByCatAndName.get(`${emp.staffCategory}__${emp.gradeNameMatch}`) ?? null;
-    const info = insertEmp.run(
-      emp.employeeId,
-      emp.name,
-      emp.guardianName,
-      emp.mobile,
-      emp.nidNumber,
-      emp.presentAddress,
-      emp.permanentAddress,
-      emp.staffCategory,
-      gradeId,
-      shiftId,
-      JSON.stringify(emp.defaultOffDays || [5]),
-      emp.department,
-      emp.designation,
-      emp.section,
-      emp.joiningDate,
-      emp.basicSalary,
-      emp.houseRent,
-      emp.medicalAllowance,
-      emp.transportAllowance,
-      emp.otherAllowance,
-      emp.bankInfo,
-      emp.status,
-      emp.photo || '',
-      emp.dob || '',
-      emp.gender || '',
-      emp.bloodGroup || '',
-      emp.emergencyContactName || '',
-      emp.emergencyContactMobile || '',
-      emp.emergencyContactRelation || '',
-      emp.nomineeName || '',
-      emp.nomineeRelation || '',
-      emp.nomineeMobile || '',
-      emp.nomineeNid || '',
-      emp.education || '',
-      emp.experienceDetails || '',
-      emp.punchCardId || '',
-      emp.isNightAllowanceEligible === false ? 0 : 1,
-      emp.isAttendanceBonusEligible === false ? 0 : 1,
-      emp.attendanceBonusAmount ?? null,
-      now,
-      now
-    );
-    if (Number(info.changes) > 0) {
-      inserted.push(emp);
-    }
-  }
-  return inserted;
-}
-
-function seedDemoAttendanceAndAdjustmentsForEmployees(
-  employeesToSeed: DemoEmployeeSeed[],
-  curYear: number,
-  curMonth: number,
-  now: string
-): void {
-  if (employeesToSeed.length === 0) return;
-
-  const monthKey = getMonthKey(curYear, curMonth);
-  const cfg = getOrCreateMonthConfig(curYear, curMonth);
-  if (cfg.isLocked) return;
-
-  const totalDays = getDaysInMonth(curYear, curMonth);
-  const today = new Date();
-  const isCurrentOrPastMonth =
-    curYear < today.getFullYear() ||
-    (curYear === today.getFullYear() && curMonth <= today.getMonth() + 1);
-  const maxSeedDay =
-    curYear === today.getFullYear() && curMonth === today.getMonth() + 1
-      ? Math.min(today.getDate(), totalDays)
-      : isCurrentOrPastMonth
-        ? totalDays
-        : 0;
-
-  const shifts = listShifts();
-  const shiftByCode = new Map<string, ShiftDefinition>();
-  for (const s of shifts) shiftByCode.set(s.code, s);
-
-  const insertAtt = db.prepare(`
-    INSERT OR IGNORE INTO attendance (
-      monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertAdj = db.prepare(`
-    INSERT OR IGNORE INTO monthly_adjustments (
-      monthKey, employeeId, extraRegularOtHours, extraHolidayOtHours,
-      attendanceBonus, festivalBonus, productionBonus, nightAllowance,
-      otherBonus, otherDeduction, deductionNote, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  for (let i = 0; i < employeesToSeed.length; i++) {
-    const emp = employeesToSeed[i];
-    const empNum = Number.parseInt(emp.employeeId.replace(/\D/g, ''), 10) || i + 1001;
-    const idx = empNum - 1001;
-    const empShift = shiftByCode.get(emp.shiftCode);
-    const isOfficer = emp.staffCategory === 'officer';
-
-    let hasAbsentOrLeave = false;
-    let hasLate = false;
-    let presentNightDays = 0;
-
-    for (let d = 1; d <= maxSeedDay; d++) {
-      let status = getDefaultStatusForDay(curYear, curMonth, d, cfg.weeklyHolidays);
-      let regularOt = 0;
-      let holidayOt = 0;
-      let inTime = '';
-      let outTime = '';
-      let lateMinutes = 0;
-
-      if (status !== 'W') {
-        if (!isOfficer && idx % 9 === 3 && (d === 9 || d === 16)) {
-          status = 'A';
-          hasAbsentOrLeave = true;
-        } else if (!isOfficer && idx % 11 === 6 && d === 12) {
-          status = 'H';
-          inTime = empShift?.startTime || '14:00';
-          outTime = '18:00';
-        } else if (!isOfficer && idx % 13 === 1 && d === 20) {
-          status = 'L';
-          hasAbsentOrLeave = true;
-        } else if (d === 16 && curMonth === 12) {
-          status = 'G';
-          if (!isOfficer && idx % 3 === 0) {
-            holidayOt = 4;
-            inTime = '08:00';
-            outTime = '12:00';
-          }
-        } else {
-          if (!isOfficer && d <= 24 && idx % 5 !== 0) {
-            regularOt = emp.staffCategory === 'staff' ? ((idx + d) % 4 === 0 ? 1 : 0) : (idx + d) % 3 === 0 ? 2 : 1.5;
-          }
-          if (empShift) {
-            if (emp.shiftCode === 'N') {
-              const isLateToday = !isOfficer && idx % 7 === 4 && d === 5;
-              inTime = isLateToday ? '22:25' : '21:56';
-              lateMinutes = isLateToday ? 25 : 0;
-              outTime = regularOt === 2 ? '08:00' : regularOt === 1.5 ? '07:30' : regularOt === 1 ? '07:00' : '06:00';
-              presentNightDays++;
-            } else if (emp.shiftCode === 'E') {
-              const isLateToday = !isOfficer && idx % 8 === 6 && d === 7;
-              inTime = isLateToday ? '14:20' : '13:57';
-              lateMinutes = isLateToday ? 20 : 0;
-              outTime = regularOt === 2 ? '00:00' : regularOt === 1.5 ? '23:30' : regularOt === 1 ? '23:00' : '22:00';
-            } else {
-              const isLateToday = !isOfficer && idx % 10 === 2 && (d === 4 || d === 11);
-              inTime = isLateToday ? '08:22' : '07:55';
-              lateMinutes = isLateToday ? 22 : 0;
-              outTime = regularOt === 2 ? '19:00' : regularOt === 1.5 ? '18:30' : regularOt === 1 ? '18:00' : '17:00';
-            }
-            if (lateMinutes > 0) hasLate = true;
-          }
-        }
-      } else {
-        if (emp.staffCategory === 'worker' && (idx % 6 === 0 || idx % 6 === 4) && d < 15) {
-          holidayOt = 4;
-          inTime = '08:00';
-          outTime = '12:00';
-        }
-      }
-
-      insertAtt.run(
-        monthKey,
-        emp.employeeId,
-        d,
-        status,
-        regularOt,
-        holidayOt,
-        inTime,
-        outTime,
-        lateMinutes
-      );
-    }
-
-    const attBonus =
-      emp.isAttendanceBonusEligible !== false && !hasAbsentOrLeave && !hasLate
-        ? cfg.defaultAttendanceBonus || 1000
-        : 0;
-    const prodBonus =
-      emp.staffCategory === 'worker' && (idx % 7 === 0 || idx % 7 === 2)
-        ? idx % 2 === 0
-          ? 600
-          : 400
-        : 0;
-    const nightAllow =
-      emp.isNightAllowanceEligible !== false && emp.shiftCode === 'N' && presentNightDays > 0
-        ? presentNightDays * (empShift?.nightAllowanceRate || 100)
-        : 0;
-    const otherDed = !isOfficer && idx % 12 === 3 ? 300 : 0;
-    const dedNote = otherDed > 0 ? 'Advance Adjustment' : '';
-
-    insertAdj.run(
-      monthKey,
-      emp.employeeId,
-      0,
-      0,
-      attBonus,
-      0,
-      prodBonus,
-      nightAllow,
-      0,
-      otherDed,
-      dedNote,
-      now
-    );
-  }
-
-  refreshMonthHashIfUnlocked(monthKey);
-}
-
-function ensureDemoEmployeesUpdatedToRecruitmentV2(): void {
-  const alreadyUpdated = db
-    .prepare("SELECT value FROM meta WHERE key = 'demo_employees_recruitment_v2'")
-    .get();
-  if (alreadyUpdated) return;
-
-  const shifts = listShifts();
-  const shiftIdByCode = new Map<string, number>();
-  for (const s of shifts) shiftIdByCode.set(s.code, s.id);
-
-  const grades = listSalaryGrades();
-  const gradeIdByCatAndName = new Map<string, number>();
-  for (const g of grades) gradeIdByCatAndName.set(`${g.category}__${g.gradeName}`, g.id);
-
-  const now = new Date().toISOString();
-  const updateStmt = db.prepare(`
-    UPDATE employees SET
-      photo = COALESCE(NULLIF(TRIM(photo), ''), ?),
-      dob = COALESCE(NULLIF(TRIM(dob), ''), ?),
-      gender = COALESCE(NULLIF(TRIM(gender), ''), ?),
-      bloodGroup = COALESCE(NULLIF(TRIM(bloodGroup), ''), ?),
-      nidNumber = COALESCE(NULLIF(TRIM(nidNumber), ''), ?),
-      presentAddress = COALESCE(NULLIF(TRIM(presentAddress), ''), ?),
-      permanentAddress = COALESCE(NULLIF(TRIM(permanentAddress), ''), ?),
-      emergencyContactName = COALESCE(NULLIF(TRIM(emergencyContactName), ''), ?),
-      emergencyContactMobile = COALESCE(NULLIF(TRIM(emergencyContactMobile), ''), ?),
-      emergencyContactRelation = COALESCE(NULLIF(TRIM(emergencyContactRelation), ''), ?),
-      nomineeName = COALESCE(NULLIF(TRIM(nomineeName), ''), ?),
-      nomineeRelation = COALESCE(NULLIF(TRIM(nomineeRelation), ''), ?),
-      nomineeMobile = COALESCE(NULLIF(TRIM(nomineeMobile), ''), ?),
-      nomineeNid = COALESCE(NULLIF(TRIM(nomineeNid), ''), ?),
-      education = COALESCE(NULLIF(TRIM(education), ''), ?),
-      experienceDetails = COALESCE(NULLIF(TRIM(experienceDetails), ''), ?),
-      punchCardId = CASE WHEN TRIM(COALESCE(punchCardId, '')) IN ('', 'P-1001', 'PC-1001') THEN ? ELSE punchCardId END,
-      defaultShiftId = COALESCE(defaultShiftId, ?),
-      defaultOffDays = CASE WHEN defaultOffDays IS NULL OR TRIM(defaultOffDays) IN ('', '[]') THEN ? ELSE defaultOffDays END,
-      salaryGradeId = COALESCE(salaryGradeId, ?),
-      updatedAt = ?
-    WHERE employeeId = ?
-  `);
-
-  db.exec('BEGIN');
-  try {
-    for (const demo of DEMO_EMPLOYEE_SEEDS) {
-      const shiftId = shiftIdByCode.get(demo.shiftCode) ?? null;
-      const gradeId = gradeIdByCatAndName.get(`${demo.staffCategory}__${demo.gradeNameMatch}`) ?? null;
-      updateStmt.run(
-        demo.photo || '',
-        demo.dob || '',
-        demo.gender || '',
-        demo.bloodGroup || '',
-        demo.nidNumber || '',
-        demo.presentAddress || '',
-        demo.permanentAddress || '',
-        demo.emergencyContactName || '',
-        demo.emergencyContactMobile || '',
-        demo.emergencyContactRelation || '',
-        demo.nomineeName || '',
-        demo.nomineeRelation || '',
-        demo.nomineeMobile || '',
-        demo.nomineeNid || '',
-        demo.education || '',
-        demo.experienceDetails || '',
-        demo.punchCardId || '',
-        shiftId,
-        JSON.stringify(demo.defaultOffDays || [5]),
-        gradeId,
-        now,
-        demo.employeeId
-      );
-    }
-    db.prepare(
-      "INSERT OR REPLACE INTO meta (key, value) VALUES ('demo_employees_recruitment_v2', '1')"
-    ).run();
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-}
-
-function ensureFivePerDeptDemoSeededV3(): void {
-  const alreadyMigrated = db
-    .prepare("SELECT value FROM meta WHERE key = 'demo_employees_5_per_dept_v3'")
-    .get();
-  if (alreadyMigrated) return;
-
-  const existingCount = (
-    db.prepare('SELECT COUNT(*) as cnt FROM employees').get() as {cnt: number}
-  ).cnt;
-  // Fresh empty DBs will be populated cleanly by seedInitialDataIfNeeded right below
-  if (existingCount === 0) return;
-
-  const now = new Date().toISOString();
-  const today = new Date();
-  const curYear = today.getFullYear();
-  const curMonth = today.getMonth() + 1;
-  const monthKey = getMonthKey(curYear, curMonth);
-
-  db.exec('BEGIN');
-  try {
-    const inserted = insertDemoEmployeesBatch(DEMO_EMPLOYEE_SEEDS, now);
-    if (inserted.length > 0) {
-      seedDemoAttendanceAndAdjustmentsForEmployees(inserted, curYear, curMonth, now);
-      addAuditLog(
-        monthKey,
-        'DEMO_SEED_5_PER_DEPT',
-        `Added ${inserted.length} demo employees across 9 departments with current month attendance`
-      );
-    }
-    db.prepare(
-      "INSERT OR REPLACE INTO meta (key, value) VALUES ('demo_employees_5_per_dept_v3', '1')"
-    ).run();
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-
-  ensureDepartmentsInitialized();
-  ensureDesignationsInitialized();
-}
 
 function ensureEnglishLabelsMigrationV1(): void {
   const done = db.prepare("SELECT value FROM meta WHERE key = 'english_labels_migrated_v1'").get();
@@ -1984,53 +1613,6 @@ function ensureEnglishLabelsMigrationV1(): void {
       );
     }
 
-    // 5. Demo Employee fields (for seeded demo employees still containing Bengali strings)
-    const updateDemoEmp = db.prepare(`
-      UPDATE employees SET
-        name = ?,
-        guardianName = ?,
-        presentAddress = ?,
-        permanentAddress = ?,
-        emergencyContactName = ?,
-        emergencyContactRelation = ?,
-        nomineeName = ?,
-        nomineeRelation = ?,
-        education = ?,
-        experienceDetails = ?,
-        department = ?,
-        designation = ?,
-        updatedAt = ?
-      WHERE employeeId = ?
-    `);
-    const empRowStmt = db.prepare('SELECT name, guardianName, presentAddress FROM employees WHERE employeeId = ?');
-    for (const demo of DEMO_EMPLOYEE_SEEDS) {
-      const existing = empRowStmt.get(demo.employeeId) as
-        | {name: string; guardianName: string; presentAddress: string}
-        | undefined;
-      if (
-        existing &&
-        (/[\u0980-\u09FF]/.test(existing.name) ||
-          /[\u0980-\u09FF]/.test(existing.guardianName) ||
-          /[\u0980-\u09FF]/.test(existing.presentAddress))
-      ) {
-        updateDemoEmp.run(
-          demo.name,
-          demo.guardianName,
-          demo.presentAddress,
-          demo.permanentAddress,
-          demo.emergencyContactName || '',
-          demo.emergencyContactRelation || '',
-          demo.nomineeName || '',
-          demo.nomineeRelation || '',
-          demo.education || '',
-          demo.experienceDetails || '',
-          demo.department,
-          demo.designation,
-          now,
-          demo.employeeId
-        );
-      }
-    }
 
     // 6. Settings factory name & address if matching old Bengali defaults
     const sRow = db.prepare('SELECT data FROM settings WHERE id = 1').get() as {data: string} | undefined;
@@ -2162,44 +1744,34 @@ export function seedInitialDataIfNeeded(): void {
   ensureDesignationsInitialized();
   ensureSalaryGradesInitialized();
   ensureShiftsInitialized();
-  ensureDemoEmployeesUpdatedToRecruitmentV2();
-  ensureFivePerDeptDemoSeededV3();
   ensureEnglishLabelsMigrationV1();
   ensureNumericPunchCardIdsV1();
 
   const seeded = db.prepare("SELECT value FROM meta WHERE key = 'seeded_v1'").get();
-  const empCount = db.prepare('SELECT COUNT(*) as cnt FROM employees').get() as {cnt: number};
-  if (seeded || empCount.cnt > 0) {
+  if (seeded) {
     return;
   }
 
-  const now = new Date().toISOString();
   const today = new Date();
-  const curYear = today.getFullYear();
-  const curMonth = today.getMonth() + 1;
-  const monthKey = getMonthKey(curYear, curMonth);
+  const monthKey = getMonthKey(today.getFullYear(), today.getMonth() + 1);
 
   db.exec('BEGIN');
   try {
-    saveSettings(DEFAULT_SETTINGS);
-    const inserted = insertDemoEmployeesBatch(DEMO_EMPLOYEE_SEEDS, now);
-    seedDemoAttendanceAndAdjustmentsForEmployees(inserted, curYear, curMonth, now);
+    const existingSettings = db.prepare('SELECT id FROM settings WHERE id = 1').get();
+    if (!existingSettings) {
+      saveSettings(DEFAULT_SETTINGS);
+    }
+
+    addAuditLog(
+      monthKey,
+      'SYSTEM_INIT',
+      'Initialized clean production database with master defaults'
+    );
 
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
     db.prepare(
-      "INSERT OR REPLACE INTO meta (key, value) VALUES ('demo_employees_recruitment_v2', '1')"
-    ).run();
-    db.prepare(
-      "INSERT OR REPLACE INTO meta (key, value) VALUES ('demo_employees_5_per_dept_v3', '1')"
-    ).run();
-    db.prepare(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('english_labels_migrated_v1', '1')"
     ).run();
-    addAuditLog(
-      monthKey,
-      'SYSTEM_SEED',
-      `Seeded ${inserted.length} demo employees across departments with current month attendance`
-    );
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -2623,10 +2195,8 @@ export function executeCustomReset(params: {
       clearedSections.push('Audit Logs & Month Configs');
     }
 
-    // Keep seed prevention flags intact so empty resets remain empty on restart
+    // Keep initialization flags intact so empty resets remain empty on restart
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('demo_employees_recruitment_v2', '1')").run();
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('demo_employees_5_per_dept_v3', '1')").run();
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('english_labels_migrated_v1', '1')").run();
 
     // Reset autoincrement counters for completely cleared global tables
@@ -3199,4 +2769,760 @@ export function listSecurityAuditLogs(limit = 150): Array<{
     createdAt: String(r.createdAt || ''),
   }));
 }
+
+// --- SQLite (.db) & JSON Dual-Mode Backup/Restore Engine ---
+
+export type RestoreMode = 'replace' | 'merge';
+
+export interface PayrollBackupData {
+  settings?: Partial<AppSettings> | null;
+  departments?: Array<Record<string, unknown>>;
+  designations?: Array<Record<string, unknown>>;
+  salaryGrades?: Array<Record<string, unknown>>;
+  shifts?: Array<Record<string, unknown>>;
+  employees: Array<Record<string, unknown>>;
+  monthConfigs?: Array<Record<string, unknown>>;
+  attendance?: Array<Record<string, unknown>>;
+  rosterEntries?: Array<Record<string, unknown>>;
+  monthlyAdjustments?: Array<Record<string, unknown>>;
+}
+
+const SQLITE_HEADER_MAGIC = 'SQLite format 3\0';
+const REQUIRED_PAYROLL_DB_TABLES = [
+  'settings',
+  'employees',
+  'departments',
+  'designations',
+  'salary_grades',
+  'shifts',
+  'month_configs',
+  'attendance',
+  'roster_entries',
+  'monthly_adjustments',
+] as const;
+
+const RESTORE_VALID_ATTENDANCE_STATUSES = new Set<AttendanceStatus>([
+  'P',
+  'A',
+  'H',
+  'W',
+  'L',
+  'G',
+]);
+
+function sanitizeRestoreText(val: unknown, maxLen = 200): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function sanitizeImageDataUrl(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/') && trimmed.length <= 2_500_000) {
+    return trimmed;
+  }
+  return '';
+}
+
+function sanitizeShiftTime(val: unknown, fallback: string): string {
+  const s = sanitizeRestoreText(val, 10);
+  if (/^([01]?\d|2[0-3]):[0-5]\d$/.test(s)) {
+    const [h, m] = s.split(':');
+    return `${h.padStart(2, '0')}:${m}`;
+  }
+  return fallback;
+}
+
+function normalizePositiveInt(val: unknown): number | null {
+  const n = Number(val);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export async function exportDatabaseSnapshotBuffer(): Promise<Buffer> {
+  const tempPath = path.join(os.tmpdir(), `payroll-bak-${crypto.randomUUID()}.db`);
+  try {
+    await backup(db, tempPath);
+    return await fs.promises.readFile(tempPath);
+  } finally {
+    await Promise.allSettled([
+      fs.promises.rm(tempPath, {force: true}),
+      fs.promises.rm(`${tempPath}-wal`, {force: true}),
+      fs.promises.rm(`${tempPath}-shm`, {force: true}),
+    ]);
+  }
+}
+
+export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 100) {
+    throw new Error('Invalid or empty SQLite database file.');
+  }
+  const magic = buffer.subarray(0, 16).toString('utf8');
+  if (magic !== SQLITE_HEADER_MAGIC) {
+    throw new Error('Invalid SQLite database header. Please select a valid .db backup file.');
+  }
+
+  const tempPath = path.join(os.tmpdir(), `payroll-restore-${crypto.randomUUID()}.db`);
+  let srcDb: DatabaseSync | null = null;
+  try {
+    fs.writeFileSync(tempPath, buffer, {mode: 0o600});
+    srcDb = new DatabaseSync(tempPath, {readOnly: true});
+
+    const integrityRows = srcDb
+      .prepare('PRAGMA integrity_check;')
+      .all() as Array<Record<string, unknown>>;
+    const integrityValue =
+      integrityRows.length === 1 ? String(Object.values(integrityRows[0])[0] || '').toLowerCase() : '';
+    if (integrityValue !== 'ok') {
+      throw new Error('SQLite integrity check failed. The backup file appears corrupted.');
+    }
+
+    const tableRows = srcDb
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as Array<{name: string}>;
+    const tableSet = new Set(tableRows.map((r) => r.name));
+    for (const required of REQUIRED_PAYROLL_DB_TABLES) {
+      if (!tableSet.has(required)) {
+        throw new Error(`Uploaded .db file is missing required payroll table: ${required}`);
+      }
+    }
+
+    let settings: Partial<AppSettings> | null = null;
+    const settingsRow = srcDb
+      .prepare('SELECT data FROM settings WHERE id = 1')
+      .get() as {data?: string} | undefined;
+    if (settingsRow?.data) {
+      try {
+        const parsed = JSON.parse(settingsRow.data) as unknown;
+        if (parsed && typeof parsed === 'object') {
+          settings = parsed as Partial<AppSettings>;
+        }
+      } catch {
+        settings = null;
+      }
+    }
+
+    const readAll = (sql: string) =>
+      srcDb!.prepare(sql).all() as unknown as Array<Record<string, unknown>>;
+
+    return {
+      settings,
+      departments: readAll('SELECT * FROM departments ORDER BY id ASC'),
+      designations: readAll('SELECT * FROM designations ORDER BY id ASC'),
+      salaryGrades: readAll('SELECT * FROM salary_grades ORDER BY id ASC'),
+      shifts: readAll('SELECT * FROM shifts ORDER BY sortOrder ASC, id ASC'),
+      employees: readAll('SELECT * FROM employees ORDER BY employeeId ASC'),
+      monthConfigs: readAll('SELECT * FROM month_configs'),
+      attendance: readAll('SELECT * FROM attendance'),
+      rosterEntries: readAll('SELECT * FROM roster_entries'),
+      monthlyAdjustments: readAll('SELECT * FROM monthly_adjustments'),
+    };
+  } finally {
+    if (srcDb) {
+      try {
+        srcDb.close();
+      } catch {
+        // ignore close cleanup errors
+      }
+    }
+    try {
+      fs.rmSync(tempPath, {force: true});
+    } catch {
+      // ignore temp file cleanup errors
+    }
+  }
+}
+
+export function restorePayrollDataPayload(
+  payload: PayrollBackupData,
+  options: {
+    mode: RestoreMode;
+    format: 'DB' | 'JSON';
+    actorUsername?: string;
+  }
+): {restoredEmployees: number; mode: RestoreMode} {
+  if (!payload || !Array.isArray(payload.employees)) {
+    throw new Error('Invalid backup payload: employees list is required.');
+  }
+
+  const mode: RestoreMode = options.mode === 'merge' ? 'merge' : 'replace';
+  const {
+    settings,
+    departments = [],
+    designations = [],
+    salaryGrades = [],
+    shifts = [],
+    employees = [],
+    monthConfigs = [],
+    attendance = [],
+    rosterEntries = [],
+    monthlyAdjustments = [],
+  } = payload;
+
+  const now = new Date().toISOString();
+  let restoredEmployees = 0;
+  const touchedMonthKeys = new Set<string>();
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const validEmployeeIds = new Set<string>();
+
+    if (mode === 'replace') {
+      db.exec('DELETE FROM roster_entries');
+      db.exec('DELETE FROM attendance');
+      db.exec('DELETE FROM monthly_adjustments');
+      db.exec('DELETE FROM month_configs');
+      db.exec('DELETE FROM employees');
+      db.exec('DELETE FROM salary_grades');
+      db.exec('DELETE FROM shifts');
+      db.exec('DELETE FROM departments');
+      db.exec('DELETE FROM designations');
+      db.exec(
+        "DELETE FROM audit_logs WHERE NOT (action LIKE 'USER_%' OR action LIKE 'ROLE_%' OR action LIKE 'AUTH_%' OR action LIKE 'SESSION_%')"
+      );
+
+      try {
+        db.exec(
+          "DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'attendance', 'monthly_adjustments', 'roster_entries')"
+        );
+      } catch {
+        // sqlite_sequence may not exist yet
+      }
+
+      if (settings && typeof settings === 'object') {
+        saveSettings({
+          ...DEFAULT_SETTINGS,
+          ...settings,
+          factoryLogo: sanitizeImageDataUrl(settings.factoryLogo),
+        });
+      }
+    } else {
+      const existingSetting = db.prepare('SELECT id FROM settings WHERE id = 1').get();
+      if (!existingSetting && settings && typeof settings === 'object') {
+        saveSettings({
+          ...DEFAULT_SETTINGS,
+          ...settings,
+          factoryLogo: sanitizeImageDataUrl(settings.factoryLogo),
+        });
+      }
+      const existingEmpRows = db
+        .prepare('SELECT employeeId FROM employees')
+        .all() as Array<{employeeId: string}>;
+      for (const row of existingEmpRows) {
+        if (row.employeeId) validEmployeeIds.add(row.employeeId);
+      }
+    }
+
+    const insertDept = db.prepare(
+      'INSERT OR IGNORE INTO departments (name, createdAt, updatedAt) VALUES (?, ?, ?)'
+    );
+    for (const d of departments) {
+      const dName = sanitizeRestoreText(d.name, 80);
+      if (dName) {
+        insertDept.run(
+          dName,
+          sanitizeRestoreText(d.createdAt, 40) || now,
+          sanitizeRestoreText(d.updatedAt, 40) || now
+        );
+      }
+    }
+
+    const insertDesig = db.prepare(
+      'INSERT OR IGNORE INTO designations (name, createdAt, updatedAt) VALUES (?, ?, ?)'
+    );
+    for (const d of designations) {
+      const dName = sanitizeRestoreText(d.name, 80);
+      if (dName) {
+        insertDesig.run(
+          dName,
+          sanitizeRestoreText(d.createdAt, 40) || now,
+          sanitizeRestoreText(d.updatedAt, 40) || now
+        );
+      }
+    }
+
+    const gradeIdMap = new Map<number, number>();
+    const findGradeStmt = db.prepare(
+      'SELECT id FROM salary_grades WHERE category = ? AND gradeName = ?'
+    );
+    const updateGradeStmt = db.prepare(`
+      UPDATE salary_grades SET
+        designationHint = ?, basicSalary = ?, houseRent = ?, medicalAllowance = ?,
+        transportAllowance = ?, otherAllowance = ?, sortOrder = ?, updatedAt = ?
+      WHERE id = ?
+    `);
+    const insertGradeStmt = db.prepare(`
+      INSERT INTO salary_grades (
+        category, gradeName, designationHint, basicSalary, houseRent,
+        medicalAllowance, transportAllowance, otherAllowance, sortOrder, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const g of salaryGrades) {
+      const gName = sanitizeRestoreText(g.gradeName, 80);
+      if (!gName) continue;
+      const gCat = normalizeStaffCategory(g.category);
+      const hint = sanitizeRestoreText(g.designationHint, 180);
+      const basic = Math.max(0, Number(g.basicSalary) || 0);
+      const house = Math.max(0, Number(g.houseRent) || 0);
+      const med = Math.max(0, Number(g.medicalAllowance) || 0);
+      const trans = Math.max(0, Number(g.transportAllowance) || 0);
+      const other = Math.max(0, Number(g.otherAllowance) || 0);
+      const sortOrder = Math.max(1, Number(g.sortOrder) || 1);
+      const createdAt = sanitizeRestoreText(g.createdAt, 40) || now;
+      const updatedAt = sanitizeRestoreText(g.updatedAt, 40) || now;
+      const oldGradeId = normalizePositiveInt(g.id);
+
+      const existing = findGradeStmt.get(gCat, gName) as {id: number} | undefined;
+      let targetGradeId: number;
+      if (existing) {
+        updateGradeStmt.run(hint, basic, house, med, trans, other, sortOrder, updatedAt, existing.id);
+        targetGradeId = Number(existing.id);
+      } else {
+        const info = insertGradeStmt.run(
+          gCat,
+          gName,
+          hint,
+          basic,
+          house,
+          med,
+          trans,
+          other,
+          sortOrder,
+          createdAt,
+          updatedAt
+        );
+        targetGradeId = Number(info.lastInsertRowid);
+      }
+      if (oldGradeId !== null) {
+        gradeIdMap.set(oldGradeId, targetGradeId);
+      }
+    }
+
+    const shiftIdMap = new Map<number, number>();
+    const findShiftStmt = db.prepare('SELECT id FROM shifts WHERE code = ?');
+    const updateShiftStmt = db.prepare(`
+      UPDATE shifts SET
+        name = ?, startTime = ?, endTime = ?, breakMinutes = ?, graceMinutes = ?,
+        isNightShift = ?, nightAllowanceRate = ?, colorKey = ?, sortOrder = ?, updatedAt = ?
+      WHERE id = ?
+    `);
+    const insertShiftStmt = db.prepare(`
+      INSERT INTO shifts (
+        code, name, startTime, endTime, breakMinutes, graceMinutes, isNightShift,
+        nightAllowanceRate, colorKey, sortOrder, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const s of shifts) {
+      const sCode = sanitizeRestoreText(s.code, 6).toUpperCase();
+      const sName = sanitizeRestoreText(s.name, 80);
+      if (!sCode || !sName) continue;
+      const startTime = sanitizeShiftTime(s.startTime, '08:00');
+      const endTime = sanitizeShiftTime(s.endTime, '17:00');
+      const breakMinutes = Math.max(0, Number(s.breakMinutes) || 0);
+      const graceMinutes = Math.max(0, Number(s.graceMinutes) || 0);
+      const isNightShift = s.isNightShift ? 1 : 0;
+      const nightRate = Math.max(0, Number(s.nightAllowanceRate) || 0);
+      const colorKey = normalizeShiftColor(s.colorKey);
+      const sortOrder = Math.max(1, Number(s.sortOrder) || 1);
+      const createdAt = sanitizeRestoreText(s.createdAt, 40) || now;
+      const updatedAt = sanitizeRestoreText(s.updatedAt, 40) || now;
+      const oldShiftId = normalizePositiveInt(s.id);
+
+      const existing = findShiftStmt.get(sCode) as {id: number} | undefined;
+      let targetShiftId: number;
+      if (existing) {
+        updateShiftStmt.run(
+          sName,
+          startTime,
+          endTime,
+          breakMinutes,
+          graceMinutes,
+          isNightShift,
+          nightRate,
+          colorKey,
+          sortOrder,
+          updatedAt,
+          existing.id
+        );
+        targetShiftId = Number(existing.id);
+      } else {
+        const info = insertShiftStmt.run(
+          sCode,
+          sName,
+          startTime,
+          endTime,
+          breakMinutes,
+          graceMinutes,
+          isNightShift,
+          nightRate,
+          colorKey,
+          sortOrder,
+          createdAt,
+          updatedAt
+        );
+        targetShiftId = Number(info.lastInsertRowid);
+      }
+      if (oldShiftId !== null) {
+        shiftIdMap.set(oldShiftId, targetShiftId);
+      }
+    }
+
+    const upsertEmpStmt = db.prepare(`
+      INSERT INTO employees (
+        employeeId, name, guardianName, mobile, nidNumber, presentAddress, permanentAddress,
+        staffCategory, salaryGradeId, defaultShiftId, defaultOffDays, department, designation, section,
+        joiningDate, basicSalary, houseRent, medicalAllowance, transportAllowance, otherAllowance,
+        bankInfo, isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount, status,
+        photo, dob, gender, bloodGroup, emergencyContactName, emergencyContactMobile,
+        emergencyContactRelation, nomineeName, nomineeRelation, nomineeMobile, nomineeNid,
+        education, experienceDetails, punchCardId, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(employeeId) DO UPDATE SET
+        name = excluded.name,
+        guardianName = excluded.guardianName,
+        mobile = excluded.mobile,
+        nidNumber = excluded.nidNumber,
+        presentAddress = excluded.presentAddress,
+        permanentAddress = excluded.permanentAddress,
+        staffCategory = excluded.staffCategory,
+        salaryGradeId = excluded.salaryGradeId,
+        defaultShiftId = excluded.defaultShiftId,
+        defaultOffDays = excluded.defaultOffDays,
+        department = excluded.department,
+        designation = excluded.designation,
+        section = excluded.section,
+        joiningDate = excluded.joiningDate,
+        basicSalary = excluded.basicSalary,
+        houseRent = excluded.houseRent,
+        medicalAllowance = excluded.medicalAllowance,
+        transportAllowance = excluded.transportAllowance,
+        otherAllowance = excluded.otherAllowance,
+        bankInfo = excluded.bankInfo,
+        isNightAllowanceEligible = excluded.isNightAllowanceEligible,
+        isAttendanceBonusEligible = excluded.isAttendanceBonusEligible,
+        attendanceBonusAmount = excluded.attendanceBonusAmount,
+        status = excluded.status,
+        photo = excluded.photo,
+        dob = excluded.dob,
+        gender = excluded.gender,
+        bloodGroup = excluded.bloodGroup,
+        emergencyContactName = excluded.emergencyContactName,
+        emergencyContactMobile = excluded.emergencyContactMobile,
+        emergencyContactRelation = excluded.emergencyContactRelation,
+        nomineeName = excluded.nomineeName,
+        nomineeRelation = excluded.nomineeRelation,
+        nomineeMobile = excluded.nomineeMobile,
+        nomineeNid = excluded.nomineeNid,
+        education = excluded.education,
+        experienceDetails = excluded.experienceDetails,
+        punchCardId = excluded.punchCardId,
+        updatedAt = excluded.updatedAt
+    `);
+
+    for (const e of employees) {
+      const empId = sanitizeRestoreText(e.employeeId, 40);
+      const empName = sanitizeRestoreText(e.name, 120);
+      if (!empId || !empName) continue;
+
+      const rawGradeId = normalizePositiveInt(e.salaryGradeId);
+      const mappedGradeId =
+        rawGradeId !== null && gradeIdMap.has(rawGradeId) ? gradeIdMap.get(rawGradeId)! : null;
+      const rawShiftId = normalizePositiveInt(e.defaultShiftId);
+      const mappedShiftId =
+        rawShiftId !== null && shiftIdMap.has(rawShiftId) ? shiftIdMap.get(rawShiftId)! : null;
+
+      const rawGender = sanitizeRestoreText(e.gender, 20);
+      const gender =
+        rawGender === 'Male' || rawGender === 'Female' || rawGender === 'Other' ? rawGender : '';
+
+      const isNightEligible =
+        e.isNightAllowanceEligible === false || e.isNightAllowanceEligible === 0 ? 0 : 1;
+      const isBonusEligible =
+        e.isAttendanceBonusEligible === false || e.isAttendanceBonusEligible === 0 ? 0 : 1;
+
+      upsertEmpStmt.run(
+        empId,
+        empName,
+        sanitizeRestoreText(e.guardianName, 120),
+        sanitizeRestoreText(e.mobile, 40),
+        sanitizeRestoreText(e.nidNumber, 30),
+        sanitizeRestoreText(e.presentAddress, 250),
+        sanitizeRestoreText(e.permanentAddress, 250),
+        normalizeStaffCategory(e.staffCategory),
+        mappedGradeId,
+        mappedShiftId,
+        JSON.stringify(parseDefaultOffDays(e.defaultOffDays)),
+        sanitizeRestoreText(e.department, 80) || 'Sewing',
+        sanitizeRestoreText(e.designation, 80) || 'Operator',
+        sanitizeRestoreText(e.section, 60),
+        sanitizeRestoreText(e.joiningDate, 20) || now.slice(0, 10),
+        Math.max(0, Number(e.basicSalary) || 0),
+        Math.max(0, Number(e.houseRent) || 0),
+        Math.max(0, Number(e.medicalAllowance) || 0),
+        Math.max(0, Number(e.transportAllowance) || 0),
+        Math.max(0, Number(e.otherAllowance) || 0),
+        sanitizeRestoreText(e.bankInfo, 120),
+        isNightEligible,
+        isBonusEligible,
+        e.attendanceBonusAmount != null && Number.isFinite(Number(e.attendanceBonusAmount))
+          ? Math.max(0, Number(e.attendanceBonusAmount))
+          : null,
+        e.status === 'Inactive' ? 'Inactive' : 'Active',
+        sanitizeImageDataUrl(e.photo),
+        sanitizeRestoreText(e.dob, 20),
+        gender,
+        sanitizeRestoreText(e.bloodGroup, 10),
+        sanitizeRestoreText(e.emergencyContactName, 120),
+        sanitizeRestoreText(e.emergencyContactMobile, 40),
+        sanitizeRestoreText(e.emergencyContactRelation, 60),
+        sanitizeRestoreText(e.nomineeName, 120),
+        sanitizeRestoreText(e.nomineeRelation, 60),
+        sanitizeRestoreText(e.nomineeMobile, 40),
+        sanitizeRestoreText(e.nomineeNid, 30),
+        sanitizeRestoreText(e.education, 160),
+        sanitizeRestoreText(e.experienceDetails, 300),
+        sanitizeRestoreText(e.punchCardId, 40),
+        sanitizeRestoreText(e.createdAt, 40) || now,
+        sanitizeRestoreText(e.updatedAt, 40) || now
+      );
+      validEmployeeIds.add(empId);
+      restoredEmployees++;
+    }
+
+    const upsertCfgStmt = db.prepare(`
+      INSERT INTO month_configs (
+        monthKey, year, month, weeklyHolidays, regularOtRate, holidayOtRate,
+        holidayOtMode, holidayOtMultiplier, payableDaysMode, customPayableDays,
+        attendanceDeductionEnabled, deductionBasis, otFormulaMode, defaultAttendanceBonus, isLocked, dataHash, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(monthKey) DO UPDATE SET
+        year = excluded.year,
+        month = excluded.month,
+        weeklyHolidays = excluded.weeklyHolidays,
+        regularOtRate = excluded.regularOtRate,
+        holidayOtRate = excluded.holidayOtRate,
+        holidayOtMode = excluded.holidayOtMode,
+        holidayOtMultiplier = excluded.holidayOtMultiplier,
+        payableDaysMode = excluded.payableDaysMode,
+        customPayableDays = excluded.customPayableDays,
+        attendanceDeductionEnabled = excluded.attendanceDeductionEnabled,
+        deductionBasis = excluded.deductionBasis,
+        otFormulaMode = excluded.otFormulaMode,
+        defaultAttendanceBonus = excluded.defaultAttendanceBonus,
+        isLocked = excluded.isLocked,
+        dataHash = excluded.dataHash,
+        updatedAt = excluded.updatedAt
+    `);
+
+    for (const c of monthConfigs) {
+      const mk = sanitizeRestoreText(c.monthKey, 10);
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      const year = Number(c.year);
+      const month = Number(c.month);
+      if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) continue;
+      const weeklyHolidays =
+        typeof c.weeklyHolidays === 'string'
+          ? c.weeklyHolidays
+          : JSON.stringify(c.weeklyHolidays || [5]);
+      const payableMode =
+        c.payableDaysMode === 'calendar_days' ||
+        c.payableDaysMode === 'working_days' ||
+        c.payableDaysMode === 'custom'
+          ? c.payableDaysMode
+          : 'fixed_30';
+
+      upsertCfgStmt.run(
+        mk,
+        year,
+        month,
+        weeklyHolidays,
+        Math.max(0, Number(c.regularOtRate) || 65),
+        Math.max(0, Number(c.holidayOtRate) || 130),
+        c.holidayOtMode === 'fixed' ? 'fixed' : 'multiplier',
+        Math.max(0, Number(c.holidayOtMultiplier) || 2),
+        payableMode,
+        Math.max(1, Number(c.customPayableDays) || 30),
+        c.attendanceDeductionEnabled ? 1 : 0,
+        c.deductionBasis === 'gross' ? 'gross' : 'basic',
+        c.otFormulaMode === 'basic_based' ? 'basic_based' : 'fixed_rate',
+        c.defaultAttendanceBonus != null ? Math.max(0, Number(c.defaultAttendanceBonus) || 0) : 1000,
+        c.isLocked ? 1 : 0,
+        sanitizeRestoreText(c.dataHash, 128),
+        sanitizeRestoreText(c.updatedAt, 40) || now
+      );
+      touchedMonthKeys.add(mk);
+    }
+
+    const upsertAttStmt = db.prepare(`
+      INSERT INTO attendance (
+        monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
+        status = excluded.status,
+        regularOtHours = excluded.regularOtHours,
+        holidayOtHours = excluded.holidayOtHours,
+        inTime = excluded.inTime,
+        outTime = excluded.outTime,
+        lateMinutes = excluded.lateMinutes
+    `);
+
+    for (const a of attendance) {
+      const mk = sanitizeRestoreText(a.monthKey, 10);
+      const empId = sanitizeRestoreText(a.employeeId, 40);
+      const day = Number(a.day);
+      const st = String(a.status) as AttendanceStatus;
+      if (
+        !/^\d{4}-\d{2}$/.test(mk) ||
+        !validEmployeeIds.has(empId) ||
+        !Number.isInteger(day) ||
+        day < 1 ||
+        day > 31 ||
+        !RESTORE_VALID_ATTENDANCE_STATUSES.has(st)
+      ) {
+        continue;
+      }
+      const restInTime = st === 'A' ? '' : normalizeTimeHHMM(typeof a.inTime === 'string' ? a.inTime : '');
+      const restOutTime = st === 'A' ? '' : normalizeTimeHHMM(typeof a.outTime === 'string' ? a.outTime : '');
+      const restLate = st === 'A' ? 0 : Math.max(0, Math.min(720, Math.round(Number(a.lateMinutes) || 0)));
+      upsertAttStmt.run(
+        mk,
+        empId,
+        day,
+        st,
+        st === 'A' ? 0 : Math.max(0, Number(a.regularOtHours) || 0),
+        st === 'A' ? 0 : Math.max(0, Number(a.holidayOtHours) || 0),
+        restInTime,
+        restOutTime,
+        restLate
+      );
+      touchedMonthKeys.add(mk);
+    }
+
+    const upsertRosterStmt = db.prepare(`
+      INSERT INTO roster_entries (monthKey, employeeId, day, shiftId, isWeeklyOff, note)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
+        shiftId = excluded.shiftId,
+        isWeeklyOff = excluded.isWeeklyOff,
+        note = excluded.note
+    `);
+
+    for (const r of rosterEntries) {
+      const mk = sanitizeRestoreText(r.monthKey, 10);
+      const empId = sanitizeRestoreText(r.employeeId, 40);
+      const day = Number(r.day);
+      if (
+        !/^\d{4}-\d{2}$/.test(mk) ||
+        !validEmployeeIds.has(empId) ||
+        !Number.isInteger(day) ||
+        day < 1 ||
+        day > 31
+      ) {
+        continue;
+      }
+      const rawShiftId = normalizePositiveInt(r.shiftId);
+      const mappedShift =
+        rawShiftId !== null && shiftIdMap.has(rawShiftId) ? shiftIdMap.get(rawShiftId)! : null;
+      upsertRosterStmt.run(
+        mk,
+        empId,
+        day,
+        mappedShift,
+        r.isWeeklyOff ? 1 : 0,
+        sanitizeRestoreText(r.note, 120)
+      );
+    }
+
+    const upsertAdjStmt = db.prepare(`
+      INSERT INTO monthly_adjustments (
+        monthKey, employeeId, extraRegularOtHours, extraHolidayOtHours,
+        attendanceBonus, attendanceBonusOverride, festivalBonus, productionBonus, nightAllowance,
+        otherBonus, otherDeduction, deductionNote, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(monthKey, employeeId) DO UPDATE SET
+        extraRegularOtHours = excluded.extraRegularOtHours,
+        extraHolidayOtHours = excluded.extraHolidayOtHours,
+        attendanceBonus = excluded.attendanceBonus,
+        attendanceBonusOverride = excluded.attendanceBonusOverride,
+        festivalBonus = excluded.festivalBonus,
+        productionBonus = excluded.productionBonus,
+        nightAllowance = excluded.nightAllowance,
+        otherBonus = excluded.otherBonus,
+        otherDeduction = excluded.otherDeduction,
+        deductionNote = excluded.deductionNote,
+        updatedAt = excluded.updatedAt
+    `);
+
+    for (const m of monthlyAdjustments) {
+      const mk = sanitizeRestoreText(m.monthKey, 10);
+      const empId = sanitizeRestoreText(m.employeeId, 40);
+      if (!/^\d{4}-\d{2}$/.test(mk) || !validEmployeeIds.has(empId)) {
+        continue;
+      }
+      upsertAdjStmt.run(
+        mk,
+        empId,
+        Math.max(0, Number(m.extraRegularOtHours) || 0),
+        Math.max(0, Number(m.extraHolidayOtHours) || 0),
+        Math.max(0, Number(m.attendanceBonus) || 0),
+        m.attendanceBonusOverride != null && Number.isFinite(Number(m.attendanceBonusOverride))
+          ? Math.max(0, Number(m.attendanceBonusOverride))
+          : null,
+        Math.max(0, Number(m.festivalBonus) || 0),
+        Math.max(0, Number(m.productionBonus) || 0),
+        Math.max(0, Number(m.nightAllowance) || 0),
+        Math.max(0, Number(m.otherBonus) || 0),
+        Math.max(0, Number(m.otherDeduction) || 0),
+        sanitizeRestoreText(m.deductionNote, 200),
+        sanitizeRestoreText(m.updatedAt, 40) || now
+      );
+      touchedMonthKeys.add(mk);
+    }
+
+    ensureDepartmentsInitialized();
+    ensureDesignationsInitialized();
+    if (salaryGrades.length === 0) {
+      ensureSalaryGradesInitialized();
+    } else {
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('grades_seeded_v1', '1')").run();
+      db.prepare(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('grades_officer_seeded_v1', '1')"
+      ).run();
+    }
+    if (shifts.length === 0) {
+      ensureShiftsInitialized();
+    } else {
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('shifts_seeded_v1', '1')").run();
+    }
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('english_labels_migrated_v1', '1')").run();
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('zkteco_numeric_punch_card_v1', '1')").run();
+
+    for (const mk of touchedMonthKeys) {
+      refreshMonthHashIfUnlocked(mk);
+    }
+
+    const modeLabel = mode === 'merge' ? 'Replace & Merge' : 'Full Replace';
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'BACKUP_RESTORE',
+      `Restored ${options.format} backup (${modeLabel}) for ${restoredEmployees} employee(s) while preserving current users & roles`,
+      options.actorUsername || ''
+    );
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  bumpDataRevision();
+  return {restoredEmployees, mode};
+}
+
 

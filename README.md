@@ -64,7 +64,10 @@ An enterprise full-stack HR, attendance, and payroll management platform built w
 
 ### 1.7 Backup, Restore & Selective Data Reset
 - **Storage Engine:** Server-side SQLite (`data/payroll.db`) configured with `WAL` mode, `busy_timeout = 5000`, and foreign-key enforcement.
-- **Snapshots & Recovery:** Full-database JSON **Backup Export** and **Restore Import**, plus a **Custom Data Reset Workbench** that generates an automatic pre-reset JSON backup prior to wiping selected modules.
+- **Dual-Format Snapshots (`.db` & `.json`):** Export live WAL-safe SQLite database snapshots (`.db`) via `node:sqlite` `backup()` or portable JSON backups (`.json`).
+- **Dual-Mode Payroll Recovery:** Restore either `.db` or `.json` backups in **Full Replace** or **Replace & Merge** mode (updating matching records while keeping newer data). Uploaded `.db` files undergo header, `PRAGMA integrity_check`, and schema validation, and restores update payroll/organizational records only—preserving current user accounts, roles, and active sessions.
+- **Selective Data Reset:** Custom Data Reset Workbench lets admins wipe chosen modules (optionally scoped to a single month) while automatically downloading a verified `.db` backup before deleting any records.
+- **Multi-User Live Sync:** Connected clients automatically poll `/api/sync/revision` every 15 seconds (and on tab focus) to stay synchronized across concurrent users.
 
 ---
 
@@ -115,10 +118,9 @@ An enterprise full-stack HR, attendance, and payroll management platform built w
 ├── server.ts                  # Express server entry point, RBAC middleware & REST API routes
 ├── server/
 │   ├── auth.ts                # Password hashing, strength validation, session signing & RBAC helpers
-│   ├── db.ts                  # SQLite schema, migrations, roles, users, sessions & audit log queries
-│   └── demoEmployeesSeed.ts   # Initial demo workforce seed data (ZKTeco punch IDs 1001–1045)
+│   └── db.ts                  # SQLite schema, migrations, .db/.json backup-restore engine, RBAC & audit queries
 ├── src/
-│   ├── App.tsx                # Application shell, forced password reset gate & role-aware navigation
+│   ├── App.tsx                # Application shell, forced password reset gate, live sync & role-aware navigation
 │   ├── index.css              # Tailwind CSS v4 entry & print stylesheets
 │   ├── components/            # Feature views, AuthGate, RBAC/session management console & modals
 │   ├── shared/                # Isomorphic TypeScript payroll engine, RBAC constants & formatters
@@ -148,7 +150,8 @@ All local development setup, environment configuration (`.env`), and production 
 ## 5. Database Backup, Restore & Maintenance
 
 - **Storage Engine:** Server-side SQLite (`data/payroll.db`) configured with `PRAGMA journal_mode = WAL`, `busy_timeout = 5000`, and `foreign_keys = ON`. Auxiliary `.db-wal` and `.db-shm` files are normal during runtime.
-- **Application-Level Backup & Restore:** Export or import complete JSON snapshots from the **Backup & Restore** tab, or run selective module resets with automatic pre-reset snapshot downloads.
+- **Application-Level Backup & Restore:** Download live **SQLite (`.db`)** snapshots or portable **JSON (`.json`)** backups from the **Backup & Restore** tab. Restoring supports both `.db` and `.json` files with selectable **Full Replace** or **Replace & Merge** modes, while keeping current user accounts, passwords, roles, and sessions intact.
+- **Pre-Reset Safety Snapshot:** Running Custom Data Reset automatically downloads and verifies a full **`.db`** snapshot before clearing selected records.
 - **Automated Server Backups:** For WAL-safe scheduled `sqlite3 .backup` cron instructions, see [INSTALL.md](INSTALL.md#5-automated-database-backups-wal-safe).
 
 ---
@@ -173,6 +176,7 @@ All `/api/*` endpoints—excluding `/api/health`, `/api/auth/status`, `/api/auth
 | `POST` | `/api/users/:id/revoke-sessions` | Terminate all active sessions for a user |
 | `GET` / `DELETE` | `/api/sessions`, `/api/sessions/:jti` | List active sessions or remotely revoke a specific session |
 | `GET` | `/api/security/logs` | Retrieve authentication history and security audit trail |
+| `GET` | `/api/sync/revision` | Poll lightweight data revision counter for multi-user auto-sync |
 | `GET` | `/api/bootstrap` | Load settings, master lists, scoped employees, and active month data |
 | `GET` / `POST` / `PUT` / `DELETE` | `/api/employees`, `/api/employees/:id` | Department-scoped employee CRUD operations |
 | `POST` | `/api/attendance/import-punch` | Ingest parsed biometric punch summaries with late/OT calculations |
@@ -180,7 +184,8 @@ All `/api/*` endpoints—excluding `/api/health`, `/api/auth/status`, `/api/auth
 | `PUT` | `/api/month-config` | Update active month holidays, OT rates, and deduction rules |
 | `POST` | `/api/month-config/toggle-lock` | Lock or unlock a payroll month with a SHA-256 integrity hash |
 | `DELETE` | `/api/month-config/selective` | Selectively clear attendance, adjustments, or config for one month |
-| `GET` / `POST` | `/api/backup`, `/api/restore` | Export or restore complete SQLite JSON snapshots |
+| `GET` / `POST` | `/api/backup/db`, `/api/restore/db` | Export WAL-safe SQLite (`.db`) snapshot or restore with `?mode=replace\|merge` |
+| `GET` / `POST` | `/api/backup`, `/api/restore` | Export or restore JSON snapshots (supports `replace` and `merge` modes) |
 | `GET` / `POST` | `/api/system/reset-summary`, `/api/system/custom-reset`, `/api/system/reset-all` | Inspect row counts, run selective module resets, or reset the database |
 
 ---

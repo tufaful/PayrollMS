@@ -234,7 +234,7 @@ Recommended for standalone Ubuntu/Debian servers requiring a custom domain, HTTP
        listen 80;
        server_name payroll.yourcompany.com;
 
-       client_max_body_size 15M;
+       client_max_body_size 100M;
 
        location / {
            proxy_pass http://127.0.0.1:3000;

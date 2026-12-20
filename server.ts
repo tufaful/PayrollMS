@@ -34,6 +34,7 @@ import {
   ensureSalaryGradesInitialized,
   ensureShiftsInitialized,
   executeCustomReset,
+  exportDatabaseSnapshotBuffer,
   findRoleById,
   findRoleBySlug,
   findUserById,
@@ -59,10 +60,12 @@ import {
   normalizeShiftColor,
   parseAllowedDepartments,
   parseDefaultOffDays,
+  readValidatedSqliteBackup,
   recordLoginHistory,
   refreshMonthHashIfUnlocked,
   resetAllApplicationData,
   resetSalaryGradesToGazette2023,
+  restorePayrollDataPayload,
   revokeAllSessionsForUser,
   revokeSessionByJti,
   saveSettings,
@@ -70,6 +73,8 @@ import {
   syncRosterToAttendanceAndNightAllowance,
   toAuthUser,
   type CustomResetCategories,
+  type PayrollBackupData,
+  type RestoreMode,
 } from './server/db.ts';
 import {
   BENGALI_WEEKDAYS,
@@ -5479,21 +5484,86 @@ app.get('/api/backup', (_req, res) => {
   }
 });
 
-app.post('/api/restore', (req, res) => {
+app.get('/api/backup/db', async (_req, res) => {
+  try {
+    const dbBuffer = await exportDatabaseSnapshotBuffer();
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/vnd.sqlite3');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="corporate_payroll_backup_${dateStamp}.db"`
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(dbBuffer);
+  } catch (err) {
+    console.error('SQLite DB backup error:', err);
+    res.status(500).json({
+      error: msg(
+        'ডাটাবেস ব্যাকআপ (.db) তৈরি করা যায়নি।',
+        'Failed to generate SQLite (.db) backup.'
+      ),
+    });
+  }
+});
+
+app.post(
+  '/api/restore/db',
+  express.raw({
+    type: ['application/octet-stream', 'application/vnd.sqlite3', 'application/x-sqlite3'],
+    limit: '100mb',
+  }),
+  (req: AuthenticatedRequest, res) => {
+    try {
+      if (!Buffer.isBuffer(req.body)) {
+        res.status(400).json({
+          error: msg(
+            'অবৈধ বাইনারি ফাইল! অনুগ্রহ করে সঠিক SQLite (.db) ব্যাকআপ ফাইল দিন।',
+            'Invalid binary upload! Please select a valid SQLite (.db) backup file.'
+          ),
+        });
+        return;
+      }
+
+      const mode: RestoreMode = req.query.mode === 'merge' ? 'merge' : 'replace';
+      const parsedData = readValidatedSqliteBackup(req.body);
+      const result = restorePayrollDataPayload(parsedData, {
+        mode,
+        format: 'DB',
+        actorUsername: req.authUser?.username || '',
+      });
+
+      res.json({
+        success: true,
+        ...result,
+        message: msg(
+          mode === 'merge'
+            ? 'ডাটাবেস ফাইল (.db) থেকে ব্যাকআপ সফলভাবে মার্জ ও রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।'
+            : 'ডাটাবেস ফাইল (.db) থেকে সম্পূর্ণ পেরোল ডাটা রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।',
+          mode === 'merge'
+            ? 'Database (.db) backup merged and restored successfully (current user accounts preserved).'
+            : 'Payroll data restored from SQLite (.db) backup successfully (current user accounts preserved).'
+        ),
+      });
+    } catch (err) {
+      console.error('SQLite DB restore error:', err);
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : msg(
+                'ডাটাবেস ফাইল (.db) রিস্টোর করতে ব্যর্থ হয়েছে। ফাইলটি সঠিক কিনা যাচাই করুন।',
+                'Failed to restore SQLite (.db) backup. Please verify the file.'
+              ),
+      });
+    }
+  }
+);
+
+app.post('/api/restore', (req: AuthenticatedRequest, res) => {
   try {
     const payload = req.body as {
-      data?: {
-        settings?: AppSettings;
-        departments?: Partial<Department>[];
-        designations?: Partial<Designation>[];
-        salaryGrades?: Partial<SalaryGrade>[];
-        shifts?: Partial<ShiftDefinition>[];
-        employees?: Employee[];
-        monthConfigs?: Record<string, unknown>[];
-        attendance?: Record<string, unknown>[];
-        rosterEntries?: Record<string, unknown>[];
-        monthlyAdjustments?: Record<string, unknown>[];
-      };
+      mode?: RestoreMode;
+      data?: PayrollBackupData;
     };
 
     if (!payload?.data || !Array.isArray(payload.data.employees)) {
@@ -5506,293 +5576,27 @@ app.post('/api/restore', (req, res) => {
       return;
     }
 
-    const {
-      settings,
-      departments = [],
-      designations = [],
-      salaryGrades = [],
-      shifts = [],
-      employees,
-      monthConfigs = [],
-      attendance = [],
-      rosterEntries = [],
-      monthlyAdjustments = [],
-    } = payload.data;
+    const mode: RestoreMode =
+      payload.mode === 'merge' || req.query.mode === 'merge' ? 'merge' : 'replace';
 
-    db.exec('BEGIN');
-    try {
-      db.exec('DELETE FROM roster_entries');
-      db.exec('DELETE FROM attendance');
-      db.exec('DELETE FROM monthly_adjustments');
-      db.exec('DELETE FROM month_configs');
-      db.exec('DELETE FROM employees');
-      db.exec('DELETE FROM salary_grades');
-      db.exec('DELETE FROM shifts');
-      db.exec('DELETE FROM departments');
-      db.exec('DELETE FROM designations');
+    const result = restorePayrollDataPayload(payload.data, {
+      mode,
+      format: 'JSON',
+      actorUsername: req.authUser?.username || '',
+    });
 
-      if (settings) {
-        saveSettings(settings);
-      }
-
-      const now = new Date().toISOString();
-      const insertDept = db.prepare(
-        'INSERT OR IGNORE INTO departments (name, createdAt, updatedAt) VALUES (?, ?, ?)'
-      );
-      for (const d of departments) {
-        const dName = sanitizeString(d.name, 80);
-        if (dName) {
-          insertDept.run(dName, d.createdAt || now, d.updatedAt || now);
-        }
-      }
-
-      const insertDesig = db.prepare(
-        'INSERT OR IGNORE INTO designations (name, createdAt, updatedAt) VALUES (?, ?, ?)'
-      );
-      for (const d of designations) {
-        const dName = sanitizeString(d.name, 80);
-        if (dName) {
-          insertDesig.run(dName, d.createdAt || now, d.updatedAt || now);
-        }
-      }
-
-      const gradeIdMap = new Map<number, number>();
-      const insertGrade = db.prepare(`
-        INSERT INTO salary_grades (
-          category, gradeName, designationHint, basicSalary, houseRent,
-          medicalAllowance, transportAllowance, otherAllowance, sortOrder, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const g of salaryGrades) {
-        const gName = sanitizeString(g.gradeName, 80);
-        if (!gName) continue;
-        const gCat: StaffCategory = normalizeStaffCategory(g.category);
-        const info = insertGrade.run(
-          gCat,
-          gName,
-          sanitizeString(g.designationHint, 180),
-          Math.max(0, Number(g.basicSalary) || 0),
-          Math.max(0, Number(g.houseRent) || 0),
-          Math.max(0, Number(g.medicalAllowance) || 0),
-          Math.max(0, Number(g.transportAllowance) || 0),
-          Math.max(0, Number(g.otherAllowance) || 0),
-          Math.max(1, Number(g.sortOrder) || 1),
-          g.createdAt || now,
-          g.updatedAt || now
-        );
-        if (typeof g.id === 'number') {
-          gradeIdMap.set(g.id, Number(info.lastInsertRowid));
-        }
-      }
-
-      const shiftIdMap = new Map<number, number>();
-      const insertShift = db.prepare(`
-        INSERT INTO shifts (
-          code, name, startTime, endTime, breakMinutes, graceMinutes, isNightShift,
-          nightAllowanceRate, colorKey, sortOrder, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const s of shifts) {
-        const sCode = sanitizeString(s.code, 6).toUpperCase();
-        const sName = sanitizeString(s.name, 80);
-        if (!sCode || !sName) continue;
-        const info = insertShift.run(
-          sCode,
-          sName,
-          sanitizeTimeHHMM(s.startTime, '08:00'),
-          sanitizeTimeHHMM(s.endTime, '17:00'),
-          Math.max(0, Number(s.breakMinutes) || 0),
-          Math.max(0, Number(s.graceMinutes) || 0),
-          s.isNightShift ? 1 : 0,
-          Math.max(0, Number(s.nightAllowanceRate) || 0),
-          normalizeShiftColor(s.colorKey),
-          Math.max(1, Number(s.sortOrder) || 1),
-          s.createdAt || now,
-          s.updatedAt || now
-        );
-        if (typeof s.id === 'number') {
-          shiftIdMap.set(s.id, Number(info.lastInsertRowid));
-        }
-      }
-
-      const insertEmp = db.prepare(`
-        INSERT INTO employees (
-          employeeId, name, guardianName, mobile, nidNumber, presentAddress, permanentAddress,
-          staffCategory, salaryGradeId, defaultShiftId, defaultOffDays, department, designation, section, joiningDate, basicSalary, houseRent,
-          medicalAllowance, transportAllowance, otherAllowance, bankInfo, isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount, status, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const e of employees) {
-        const mappedGradeId =
-          e.salaryGradeId != null && gradeIdMap.has(Number(e.salaryGradeId))
-            ? gradeIdMap.get(Number(e.salaryGradeId))!
-            : null;
-        const mappedShiftId =
-          e.defaultShiftId != null && shiftIdMap.has(Number(e.defaultShiftId))
-            ? shiftIdMap.get(Number(e.defaultShiftId))!
-            : null;
-        insertEmp.run(
-          sanitizeString(e.employeeId, 40),
-          sanitizeString(e.name, 120),
-          sanitizeString(e.guardianName, 120),
-          sanitizeString(e.mobile, 40),
-          sanitizeString(e.nidNumber, 30),
-          sanitizeString(e.presentAddress, 250),
-          sanitizeString(e.permanentAddress, 250),
-          normalizeStaffCategory(e.staffCategory),
-          mappedGradeId,
-          mappedShiftId,
-          JSON.stringify(parseDefaultOffDays(e.defaultOffDays)),
-          sanitizeString(e.department, 80) || 'Sewing',
-          sanitizeString(e.designation, 80) || 'Operator',
-          sanitizeString(e.section, 60),
-          sanitizeString(e.joiningDate, 20) || now.slice(0, 10),
-          Math.max(0, Number(e.basicSalary) || 0),
-          Math.max(0, Number(e.houseRent) || 0),
-          Math.max(0, Number(e.medicalAllowance) || 0),
-          Math.max(0, Number(e.transportAllowance) || 0),
-          Math.max(0, Number(e.otherAllowance) || 0),
-          sanitizeString(e.bankInfo, 120),
-          e.isNightAllowanceEligible !== false ? 1 : 0,
-          e.isAttendanceBonusEligible !== false ? 1 : 0,
-          e.attendanceBonusAmount != null && Number.isFinite(Number(e.attendanceBonusAmount))
-            ? Math.max(0, Number(e.attendanceBonusAmount))
-            : null,
-          e.status === 'Inactive' ? 'Inactive' : 'Active',
-          e.createdAt || now,
-          e.updatedAt || now
-        );
-      }
-
-      const insertCfg = db.prepare(`
-        INSERT INTO month_configs (
-          monthKey, year, month, weeklyHolidays, regularOtRate, holidayOtRate,
-          holidayOtMode, holidayOtMultiplier, payableDaysMode, customPayableDays,
-          attendanceDeductionEnabled, deductionBasis, otFormulaMode, defaultAttendanceBonus, isLocked, dataHash, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const c of monthConfigs) {
-        insertCfg.run(
-          String(c.monthKey),
-          Number(c.year),
-          Number(c.month),
-          typeof c.weeklyHolidays === 'string' ? c.weeklyHolidays : JSON.stringify(c.weeklyHolidays || [5]),
-          Math.max(0, Number(c.regularOtRate) || 65),
-          Math.max(0, Number(c.holidayOtRate) || 130),
-          c.holidayOtMode === 'fixed' ? 'fixed' : 'multiplier',
-          Math.max(0, Number(c.holidayOtMultiplier) || 2),
-          String(c.payableDaysMode || 'fixed_30'),
-          Math.max(1, Number(c.customPayableDays) || 30),
-          c.attendanceDeductionEnabled ? 1 : 0,
-          c.deductionBasis === 'gross' ? 'gross' : 'basic',
-          c.otFormulaMode === 'basic_based' ? 'basic_based' : 'fixed_rate',
-          c.defaultAttendanceBonus != null ? Math.max(0, Number(c.defaultAttendanceBonus) || 0) : 1000,
-          c.isLocked ? 1 : 0,
-          String(c.dataHash || ''),
-          String(c.updatedAt || now)
-        );
-      }
-
-      const insertAtt = db.prepare(`
-        INSERT OR IGNORE INTO attendance (
-          monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const a of attendance) {
-        const st = String(a.status) as AttendanceStatus;
-        if (VALID_ATTENDANCE_STATUSES.has(st)) {
-          const restInTime = st === 'A' ? '' : normalizeTimeHHMM(typeof a.inTime === 'string' ? a.inTime : '');
-          const restOutTime = st === 'A' ? '' : normalizeTimeHHMM(typeof a.outTime === 'string' ? a.outTime : '');
-          const restLate = st === 'A' ? 0 : Math.max(0, Math.min(720, Math.round(Number(a.lateMinutes) || 0)));
-          insertAtt.run(
-            String(a.monthKey),
-            String(a.employeeId),
-            Number(a.day),
-            st,
-            st === 'A' ? 0 : Math.max(0, Number(a.regularOtHours) || 0),
-            st === 'A' ? 0 : Math.max(0, Number(a.holidayOtHours) || 0),
-            restInTime,
-            restOutTime,
-            restLate
-          );
-        }
-      }
-
-      const insertRoster = db.prepare(`
-        INSERT OR IGNORE INTO roster_entries (monthKey, employeeId, day, shiftId, isWeeklyOff, note)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `);
-      for (const r of rosterEntries) {
-        const mappedShift =
-          r.shiftId != null && shiftIdMap.has(Number(r.shiftId))
-            ? shiftIdMap.get(Number(r.shiftId))!
-            : null;
-        insertRoster.run(
-          String(r.monthKey),
-          String(r.employeeId),
-          Number(r.day),
-          mappedShift,
-          r.isWeeklyOff ? 1 : 0,
-          sanitizeString(r.note, 120)
-        );
-      }
-
-      const insertAdj = db.prepare(`
-        INSERT OR IGNORE INTO monthly_adjustments (
-          monthKey, employeeId, extraRegularOtHours, extraHolidayOtHours,
-          attendanceBonus, attendanceBonusOverride, festivalBonus, productionBonus, nightAllowance,
-          otherBonus, otherDeduction, deductionNote, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const m of monthlyAdjustments) {
-        insertAdj.run(
-          String(m.monthKey),
-          String(m.employeeId),
-          Math.max(0, Number(m.extraRegularOtHours) || 0),
-          Math.max(0, Number(m.extraHolidayOtHours) || 0),
-          Math.max(0, Number(m.attendanceBonus) || 0),
-          m.attendanceBonusOverride != null && Number.isFinite(Number(m.attendanceBonusOverride))
-            ? Math.max(0, Number(m.attendanceBonusOverride))
-            : null,
-          Math.max(0, Number(m.festivalBonus) || 0),
-          Math.max(0, Number(m.productionBonus) || 0),
-          Math.max(0, Number(m.nightAllowance) || 0),
-          Math.max(0, Number(m.otherBonus) || 0),
-          Math.max(0, Number(m.otherDeduction) || 0),
-          sanitizeString(m.deductionNote, 200),
-          String(m.updatedAt || now)
-        );
-      }
-
-      ensureDepartmentsInitialized();
-      ensureDesignationsInitialized();
-      if (salaryGrades.length === 0) {
-        ensureSalaryGradesInitialized();
-      } else {
-        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('grades_seeded_v1', '1')").run();
-        db.prepare(
-          "INSERT OR REPLACE INTO meta (key, value) VALUES ('grades_officer_seeded_v1', '1')"
-        ).run();
-      }
-      if (shifts.length === 0) {
-        ensureShiftsInitialized();
-      } else {
-        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('shifts_seeded_v1', '1')").run();
-      }
-      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
-      addAuditLog(
-        getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
-        'BACKUP_RESTORE',
-        msg(`${employees.length} জন শ্রমিকের ডাটা রিস্টোর করা হয়েছে`, `Restored data for ${employees.length} employees`)
-      );
-      db.exec('COMMIT');
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
-
-    res.json({success: true});
+    res.json({
+      success: true,
+      ...result,
+      message: msg(
+        mode === 'merge'
+          ? 'JSON ব্যাকআপ সফলভাবে মার্জ ও রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।'
+          : 'JSON ব্যাকআপ থেকে সম্পূর্ণ পেরোল ডাটা রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।',
+        mode === 'merge'
+          ? 'JSON backup merged and restored successfully (current user accounts preserved).'
+          : 'Payroll data restored from JSON backup successfully (current user accounts preserved).'
+      ),
+    });
   } catch (err) {
     console.error('Restore error:', err);
     res.status(400).json({

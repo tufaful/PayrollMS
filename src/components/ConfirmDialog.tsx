@@ -1,4 +1,5 @@
 import {AlertTriangle, X} from 'lucide-react';
+import type {ReactNode} from 'react';
 import type {AppLanguage} from '../shared/payrollEngine';
 
 interface ConfirmDialogProps {
@@ -10,6 +11,7 @@ interface ConfirmDialogProps {
   language?: AppLanguage;
   danger?: boolean;
   loading?: boolean;
+  children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -23,6 +25,7 @@ export default function ConfirmDialog({
   language = 'en',
   danger = true,
   loading = false,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -38,7 +41,11 @@ export default function ConfirmDialog({
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
     >
-      <div className="max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
+      <div
+        className={`max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] w-full ${
+          children ? 'max-w-lg' : 'max-w-md'
+        } overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl`}
+      >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div
@@ -64,6 +71,8 @@ export default function ConfirmDialog({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {children && <div className="mt-4">{children}</div>}
 
         <div className="mt-6 grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:justify-end sm:gap-3">
           <button

@@ -488,7 +488,7 @@ export default function App() {
           {/* Factory Footer Note */}
           <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
             <div className="font-semibold text-slate-800 truncate">
-              {data?.settings.factoryName || (isEn ? 'Padma Apparels Ltd.' : 'পদ্মা অ্যাপারেলস লিমিটেড')}
+              {data?.settings.factoryName || (isEn ? 'Corporate HR & Payroll' : 'কর্পোরেট এইচআর ও পেরোল')}
             </div>
             <div className="mt-0.5 text-[11px] truncate">
               {currentUser.displayName} · {roleLabel}

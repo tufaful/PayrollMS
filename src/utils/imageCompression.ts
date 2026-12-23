@@ -47,8 +47,9 @@ export async function compressImageToDataUrl(
 ): Promise<CompressedImageResult> {
   const {maxDimension = 360, quality = 0.8, maxOriginalBytes = 8_000_000} = options;
 
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Please select a valid image file (JPG, PNG, or WebP).');
+  const ALLOWED_RASTER_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+  if (!ALLOWED_RASTER_TYPES.has(file.type.toLowerCase())) {
+    throw new Error('Please select a valid raster image file (JPG, PNG, WebP, or GIF).');
   }
   if (file.size > maxOriginalBytes) {
     throw new Error('Image file size must be under 8 MB.');

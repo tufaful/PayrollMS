@@ -186,6 +186,13 @@ export default function OtImportModal({
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setErrorMsg(
+        isEn ? 'File size must be 15 MB or smaller.' : 'ফাইলের আকার সর্বোচ্চ ১৫ MB হতে পারবে।'
+      );
+      e.target.value = '';
+      return;
+    }
     setErrorMsg('');
     setFileName(file.name);
 

@@ -180,6 +180,20 @@ export default function AttendanceView({
   const [appliedRange, setAppliedRange] = useState<{startDate: string; endDate: string} | null>(null);
   const [rangeReport, setRangeReport] = useState<AttendanceReportResponse | null>(null);
   const [rangeLoading, setRangeLoading] = useState(false);
+  const [compactMatrix, setCompactMatrix] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('payroll_attendance_compact_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleSetCompactMatrix = (next: boolean) => {
+    setCompactMatrix(next);
+    try {
+      localStorage.setItem('payroll_attendance_compact_v1', next ? '1' : '0');
+    } catch {}
+  };
 
   useEffect(() => {
     if (!appliedRange) {
@@ -1859,16 +1873,42 @@ export default function AttendanceView({
                   <span className="font-mono-num">{activeEmployees.length}</span>{' '}
                   {isEn ? 'active staff' : 'জন সক্রিয় কর্মী'}
                 </span>
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={resetAllFilters}
-                    className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    {isEn ? 'Reset All Filters' : 'সব ফিল্টার রিসেট'}
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {isEn ? 'Reset All Filters' : 'সব ফিল্টার রিসেট'}
+                    </button>
+                  )}
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSetCompactMatrix(false)}
+                      className={`rounded-md px-2 py-1 transition-colors whitespace-nowrap ${
+                        !compactMatrix
+                          ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {isEn ? 'Detailed' : 'বিস্তারিত'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetCompactMatrix(true)}
+                      className={`rounded-md px-2 py-1 transition-colors whitespace-nowrap ${
+                        compactMatrix
+                          ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {isEn ? 'Compact' : 'সংক্ষিপ্ত'}
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1954,7 +1994,7 @@ export default function AttendanceView({
                         return (
                           <th
                             key={col.date}
-                            className={`min-w-[48px] border-r border-slate-100 px-1 py-2 text-center font-semibold ${
+                            className={`${compactMatrix ? 'min-w-[30px]' : 'min-w-[48px]'} border-r border-slate-100 px-1 py-2 text-center font-semibold ${
                               isToday
                                 ? 'bg-teal-50 text-teal-900 border-teal-300 ring-1 ring-inset ring-teal-500'
                                 : isWeeklyHol
@@ -2068,12 +2108,12 @@ export default function AttendanceView({
                                         ? `${col.date} (${getColWeekday(col)}): Pending (Future Date) | ${shiftDesc}`
                                         : `${col.date} (${col.weekdayBn}): অপেক্ষমান (ভবিষ্যতের তারিখ) | ${shiftDesc}`
                                     }
-                                    className="flex min-h-[48px] w-full flex-col items-center justify-center rounded border border-dashed border-slate-200 bg-slate-50/70 px-0.5 py-1 text-slate-400 hover:border-slate-300 hover:bg-slate-100/70 transition-colors"
+                                    className={`flex ${compactMatrix ? 'min-h-[30px]' : 'min-h-[48px]'} w-full flex-col items-center justify-center rounded border border-dashed border-slate-200 bg-slate-50/70 px-0.5 py-1 text-slate-400 hover:border-slate-300 hover:bg-slate-100/70 transition-colors`}
                                   >
                                     <span className="font-mono text-[11px] font-bold tracking-wider text-slate-400">
-                                      --
+                                      {compactMatrix ? '·' : '--'}
                                     </span>
-                                    {cell.shiftCode && (
+                                    {!compactMatrix && cell.shiftCode && (
                                       <span className="font-mono text-[8px] font-semibold text-slate-400 opacity-80">
                                         [{cell.shiftCode}]
                                       </span>
@@ -2116,9 +2156,25 @@ export default function AttendanceView({
                                   title={`${col.date} (${getColWeekday(col)}): ${isEn ? info.en : info.bn} | ${shiftDesc}${timeTooltip}${lateTooltip}${
                                     hasOt ? ` | OT: ${formatHours(totalOtHours)} ${isEn ? 'hrs' : 'ঘ.'}` : ''
                                   }`}
-                                  className={`flex min-h-[48px] w-full flex-col items-center justify-center rounded border px-0.5 py-1 transition-colors ${cellSurfaceClass} hover:opacity-85`}
+                                  className={`relative flex ${compactMatrix ? 'min-h-[30px]' : 'min-h-[48px]'} w-full flex-col items-center justify-center rounded border px-0.5 py-1 transition-colors ${cellSurfaceClass} hover:opacity-85`}
                                 >
-                                  {showTimesInsteadOfP ? (
+                                  {compactMatrix ? (
+                                    <>
+                                      <span className="text-[11px] font-bold leading-none">
+                                        {cell.status}
+                                      </span>
+                                      {(hasOt || isLateCell) && (
+                                        <span
+                                          className={`mt-0.5 text-[7px] font-bold leading-none ${
+                                            isLateCell ? 'text-orange-700' : 'text-teal-700'
+                                          }`}
+                                          aria-hidden="true"
+                                        >
+                                          {isLateCell && hasOt ? '•+' : isLateCell ? '•' : '+'}
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : showTimesInsteadOfP ? (
                                     <>
                                       <span className="font-mono-num text-[10px] font-bold leading-tight">
                                         {cell.inTime || '--:--'}
@@ -2564,6 +2620,7 @@ export default function AttendanceView({
         employees={employees}
         monthConfig={monthConfig}
         shifts={shifts}
+        rosterEntries={rosterEntries}
         onClose={() => setPunchImportOpen(false)}
         onSuccess={onRefresh}
       />

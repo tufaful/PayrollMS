@@ -1,4 +1,4 @@
-import {FileDown, Printer, SlidersHorizontal, Users, X} from 'lucide-react';
+import {CheckCircle2, ChevronLeft, ChevronRight, Clock, FileDown, Printer, SlidersHorizontal, Users, X} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   formatAmountInWords,
@@ -9,10 +9,14 @@ import {
 } from '../shared/formatters';
 import {
   parsePaymentChannel,
+  resolveEmployeePaymentDisplay,
   type AppSettings,
   type CalculatedSalaryRow,
+  type CompanyPaymentAccount,
   type MonthConfig,
+  type PaymentMethodDefinition,
   type RosterEntry,
+  type SalaryDisbursement,
   type ShiftDefinition,
 } from '../shared/payrollEngine';
 import {triggerPrintPdf} from '../utils/exportUtils';
@@ -148,6 +152,9 @@ interface SalarySlipViewProps {
   salaryRows: CalculatedSalaryRow[];
   shifts?: ShiftDefinition[];
   rosterEntries?: RosterEntry[];
+  paymentMethods?: PaymentMethodDefinition[];
+  companyPaymentAccounts?: CompanyPaymentAccount[];
+  disbursements?: SalaryDisbursement[];
   initialEmployeeId?: string;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -157,22 +164,27 @@ function PayslipCard({
   settings,
   monthConfig,
   customization,
+  paymentMethods = [],
+  disbursement = null,
+  companyAccount = null,
   onOpenEmployeeProfile,
 }: {
   row: CalculatedSalaryRow;
   settings: AppSettings;
   monthConfig: MonthConfig;
   customization: PayslipCustomizationState;
+  paymentMethods?: PaymentMethodDefinition[];
+  disbursement?: SalaryDisbursement | null;
+  companyAccount?: CompanyPaymentAccount | null;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }) {
   const isEn = settings.language === 'en';
-  const payment = parsePaymentChannel(row.employee.bankInfo);
-  const paymentLabel = isEn ? payment.labelEn : payment.labelBn;
-  const paymentAcc = isEn ? (payment.accountNumberEn ?? payment.accountNumber) : payment.accountNumber;
+  const resolvedPay = resolveEmployeePaymentDisplay(row.employee, paymentMethods);
+  const paymentLabel = isEn ? resolvedPay.labelEn : resolvedPay.labelBn;
   const paymentDisplay =
-    payment.channel === 'Cash' || !paymentAcc
+    resolvedPay.category === 'cash' || !resolvedPay.accountNumber
       ? paymentLabel
-      : `${paymentLabel} · ${paymentAcc}`;
+      : `${resolvedPay.bankOrProvider || paymentLabel} · ${resolvedPay.accountNumber}`;
 
   // Calculate dynamic visible total based on user checkboxes
   const visibleGross =
@@ -569,6 +581,32 @@ function PayslipCard({
               {formatAmountInWords(visibleNet, settings.currency, settings.language)}
             </div>
           )}
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-slate-300/80 pt-1 text-[9.5px] text-slate-700">
+            <span className="inline-flex items-center gap-1 font-semibold">
+              {disbursement?.status === 'paid' ? (
+                <>
+                  <CheckCircle2 className="h-3 w-3 text-emerald-700" />
+                  <span className="text-emerald-800 print:text-slate-900">
+                    {isEn ? 'Status: Paid' : 'অবস্থা: পরিশোধিত (Paid)'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Clock className="h-3 w-3 text-amber-600" />
+                  <span className="text-amber-800 print:text-slate-700">
+                    {isEn ? 'Status: Unpaid' : 'অবস্থা: বাকি (Unpaid)'}
+                  </span>
+                </>
+              )}
+            </span>
+            {disbursement?.status === 'paid' && (
+              <span className="font-mono-num text-[9px] text-slate-600">
+                {disbursement.paymentDate}
+                {disbursement.referenceNo ? ` · Ref: ${disbursement.referenceNo}` : ''}
+                {companyAccount ? ` · ${companyAccount.label}` : ''}
+              </span>
+            )}
+          </div>
         </div>
       )}
 
@@ -615,9 +653,22 @@ export default function SalarySlipView({
   salaryRows,
   shifts = [],
   rosterEntries = [],
+  paymentMethods = [],
+  companyPaymentAccounts = [],
+  disbursements = [],
   initialEmployeeId,
   onOpenEmployeeProfile,
 }: SalarySlipViewProps) {
+  const disbByEmpId = useMemo(() => {
+    const map = new Map<string, SalaryDisbursement>();
+    for (const d of disbursements) map.set(d.employeeId, d);
+    return map;
+  }, [disbursements]);
+  const accById = useMemo(() => {
+    const map = new Map<number, CompanyPaymentAccount>();
+    for (const a of companyPaymentAccounts) map.set(a.id, a);
+    return map;
+  }, [companyPaymentAccounts]);
   const isEn = settings.language === 'en';
   const currSym = getCurrencySymbol(settings.currency);
   const conditionOptions = useMemo(
@@ -698,8 +749,11 @@ export default function SalarySlipView({
     }
   }, [filteredRows, selectedEmpId]);
 
-  const currentRow =
-    filteredRows.find((r) => r.employee.employeeId === selectedEmpId) || filteredRows[0];
+  const currentIndex = Math.max(
+    0,
+    filteredRows.findIndex((r) => r.employee.employeeId === selectedEmpId)
+  );
+  const currentRow = filteredRows[currentIndex] || filteredRows[0];
 
   const toggleField = (key: keyof Omit<PayslipCustomizationState, 'customText'>) => {
     setCustomization((prev) => ({...prev, [key]: !prev[key]}));
@@ -1198,6 +1252,14 @@ export default function SalarySlipView({
                 settings={settings}
                 monthConfig={monthConfig}
                 customization={customization}
+                paymentMethods={paymentMethods}
+                disbursement={disbByEmpId.get(row.employee.employeeId) || null}
+                companyAccount={
+                  (() => {
+                    const d = disbByEmpId.get(row.employee.employeeId);
+                    return d?.companyAccountId ? accById.get(d.companyAccountId) || null : null;
+                  })()
+                }
                 onOpenEmployeeProfile={onOpenEmployeeProfile}
               />
             </div>
@@ -1205,13 +1267,73 @@ export default function SalarySlipView({
         </div>
       ) : (
         currentRow && (
-          <PayslipCard
-            row={currentRow}
-            settings={settings}
-            monthConfig={monthConfig}
-            customization={customization}
-            onOpenEmployeeProfile={onOpenEmployeeProfile}
-          />
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 no-print">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <button
+                  type="button"
+                  disabled={currentIndex <= 0}
+                  onClick={() => {
+                    const prev = filteredRows[currentIndex - 1];
+                    if (prev) setSelectedEmpId(prev.employee.employeeId);
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span className="hidden sm:inline">{isEn ? 'Previous' : 'পূর্ববর্তী'}</span>
+                </button>
+
+                <select
+                  aria-label={isEn ? 'Select employee payslip' : 'কর্মীর পে-স্লিপ নির্বাচন করুন'}
+                  value={currentRow.employee.employeeId}
+                  onChange={(e) => setSelectedEmpId(e.target.value)}
+                  className="min-h-[38px] min-w-0 flex-1 max-w-md rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                >
+                  {filteredRows.map((row) => (
+                    <option key={row.employee.employeeId} value={row.employee.employeeId}>
+                      {row.employee.employeeId} — {row.employee.name} ({row.employee.department})
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  disabled={currentIndex >= filteredRows.length - 1}
+                  onClick={() => {
+                    const next = filteredRows[currentIndex + 1];
+                    if (next) setSelectedEmpId(next.employee.employeeId);
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                >
+                  <span className="hidden sm:inline">{isEn ? 'Next' : 'পরবর্তী'}</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="font-mono-num text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0">
+                {currentIndex + 1} / {filteredRows.length}{' '}
+                <span className="font-normal text-slate-400">
+                  {isEn ? 'employees' : 'জন'}
+                </span>
+              </div>
+            </div>
+
+            <PayslipCard
+              row={currentRow}
+              settings={settings}
+              monthConfig={monthConfig}
+              customization={customization}
+              paymentMethods={paymentMethods}
+              disbursement={disbByEmpId.get(currentRow.employee.employeeId) || null}
+              companyAccount={
+                (() => {
+                  const d = disbByEmpId.get(currentRow.employee.employeeId);
+                  return d?.companyAccountId ? accById.get(d.companyAccountId) || null : null;
+                })()
+              }
+              onOpenEmployeeProfile={onOpenEmployeeProfile}
+            />
+          </div>
         )
       )}
     </div>

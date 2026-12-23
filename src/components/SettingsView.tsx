@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Check,
   Clock,
+  CreditCard,
   Database,
   Edit2,
   Info,
@@ -43,6 +44,7 @@ import {
   type AppSettings,
   type AuditLog,
   type AuthUser,
+  type CompanyPaymentAccount,
   type DeductionBasis,
   type Department,
   type Designation,
@@ -51,6 +53,7 @@ import {
   type MonthConfig,
   type OtFormulaMode,
   type PayableDaysMode,
+  type PaymentMethodDefinition,
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
@@ -58,6 +61,7 @@ import {
 } from '../shared/payrollEngine';
 import ConfirmDialog from './ConfirmDialog';
 import MonthlySalarySettingsView from './MonthlySalarySettingsView';
+import SettingsBankingTab from './SettingsBankingTab';
 import SettingsShiftsTab from './SettingsShiftsTab';
 import UserManagementTab from './UserManagementTab';
 
@@ -69,6 +73,7 @@ export type SettingsTab =
   | 'departments'
   | 'designations'
   | 'grades'
+  | 'banking'
   | 'users';
 
 interface SettingsViewProps {
@@ -76,6 +81,8 @@ interface SettingsViewProps {
   departments: Department[];
   designations?: Designation[];
   salaryGrades: SalaryGrade[];
+  paymentMethods?: PaymentMethodDefinition[];
+  companyPaymentAccounts?: CompanyPaymentAccount[];
   monthConfig: MonthConfig;
   auditLogs: AuditLog[];
   shifts?: ShiftDefinition[];
@@ -121,6 +128,8 @@ export default function SettingsView({
   departments,
   designations = [],
   salaryGrades,
+  paymentMethods = [],
+  companyPaymentAccounts = [],
   monthConfig,
   auditLogs,
   shifts = [],
@@ -866,6 +875,7 @@ export default function SettingsView({
     {id: 'departments', label: isEn ? `Departments (${departments.length})` : `ডিপার্টমেন্ট (${departments.length})`, icon: Building2},
     {id: 'designations', label: isEn ? `Designations (${designations.length})` : `পদবি (${designations.length})`, icon: Briefcase},
     {id: 'grades', label: isEn ? `Salary Structure (${salaryGrades.length})` : `বেতন কাঠামো (${salaryGrades.length})`, icon: Layers},
+    {id: 'banking', label: isEn ? 'Banking & Payment' : 'ব্যাংকিং ও পেমেন্ট', icon: CreditCard},
     {id: 'users', label: isEn ? 'Users & Roles' : 'ইউজার ও রোল', icon: Users},
   ];
   const settingsTabs = allSettingsTabs.filter((tab) => canAccessSettingsTab(effectiveUser, tab.id));
@@ -2353,6 +2363,15 @@ export default function SettingsView({
             </button>
           </div>
         </form>
+      )}
+
+      {activeTab === 'banking' && canAccessSettingsTab(effectiveUser, 'banking') && (
+        <SettingsBankingTab
+          settings={settings}
+          paymentMethods={paymentMethods}
+          companyPaymentAccounts={companyPaymentAccounts}
+          onRefresh={onRefresh}
+        />
       )}
 
       {activeTab === 'users' && canAccessSettingsTab(effectiveUser, 'users') && currentUser && (

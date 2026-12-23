@@ -39,10 +39,13 @@ import {
   type AttendanceStatus,
   type AuthUser,
   type CalculatedSalaryRow,
+  type CompanyPaymentAccount,
   type Employee,
   type MonthConfig,
   type MultiMonthPayrollSummaryItem,
   type PaymentChannel,
+  type PaymentMethodDefinition,
+  type SalaryDisbursement,
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
@@ -55,6 +58,7 @@ import {
   triggerPrintPdf,
   type MultiSheetExcelInput,
 } from '../utils/exportUtils';
+import BankDisbursementPanel from './BankDisbursementPanel';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import SearchableWorkerSelect from './SearchableWorkerSelect';
 
@@ -104,8 +108,13 @@ interface ReportsViewProps {
   salaryRows: CalculatedSalaryRow[];
   salaryGrades?: SalaryGrade[];
   shifts?: ShiftDefinition[];
+  paymentMethods?: PaymentMethodDefinition[];
+  companyPaymentAccounts?: CompanyPaymentAccount[];
+  disbursements?: SalaryDisbursement[];
   userRole?: UserRole;
   currentUser?: AuthUser | null;
+  onRefresh?: () => Promise<void>;
+  onNavigateToSettings?: (subTab: 'banking') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
 
@@ -193,13 +202,22 @@ export default function ReportsView({
   salaryRows,
   salaryGrades = [],
   shifts = [],
+  paymentMethods = [],
+  companyPaymentAccounts = [],
+  disbursements = [],
   userRole = 'admin',
   currentUser = null,
+  onRefresh,
+  onNavigateToSettings,
   onOpenEmployeeProfile,
 }: ReportsViewProps) {
   const isEn = settings.language === 'en';
   const effectiveUser = currentUser || userRole;
   const effectivePerms = resolveEffectivePermissions(effectiveUser);
+  const canManageDisbursements =
+    (typeof effectiveUser === 'object' ? effectiveUser?.role : effectiveUser) === 'admin' ||
+    hasModulePermission(effectivePerms, 'payroll', 'manage') ||
+    hasModulePermission(effectivePerms, 'reports', 'manage');
   const hasFinancialReportAccess =
     hasModulePermission(effectivePerms, 'payroll', 'view') ||
     hasModulePermission(effectivePerms, 'overtime', 'view') ||
@@ -2120,7 +2138,7 @@ export default function ReportsView({
   const allReportOptions: {id: ReportTab; label: string}[] = [
     {id: 'top-sheet', label: isEn ? 'Executive Top Sheet' : 'নির্বাহী টপ-শিট'},
     {id: 'monthly-salary', label: isEn ? 'Monthly Salary' : 'মাসিক বেতন'},
-    {id: 'bank-mfs', label: isEn ? 'Bank & bKash/Nagad Sheet' : 'ব্যাংক ও বিকাশ/নগদ শিট'},
+    {id: 'bank-mfs', label: isEn ? 'Bank & MFS Disbursement' : 'ব্যাংক ও MFS ডিসবার্সমেন্ট'},
     {id: 'category', label: isEn ? 'By Category' : 'বিভাগ অনুযায়ী'},
     {id: 'department', label: isEn ? 'By Department' : 'ডিপার্টমেন্ট অনুযায়ী'},
     {id: 'line-shift-grade', label: isEn ? 'Line, Shift & Grade' : 'লাইন, শিফট ও গ্রেড'},
@@ -2407,8 +2425,8 @@ export default function ReportsView({
           </div>
         )}
 
-        {/* Contextual Controls per Specialized Report */}
-        {activeTab === 'bank-mfs' && (
+        {/* Contextual Controls per Specialized Report (bank-mfs uses dynamic controls inside BankDisbursementPanel) */}
+        {false && activeTab === 'bank-mfs' && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-semibold text-slate-600 mr-1">
@@ -2840,58 +2858,21 @@ export default function ReportsView({
           </div>
         )}
 
-      {/* Bank/MFS Payment Channel Summary Strip (Screen only) */}
-      {activeTab === 'bank-mfs' && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 no-print">
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>{isEn ? 'Bank Transfer' : 'ব্যাংক ট্রান্সফার (Bank)'}</span>
-              <Building2 className="h-4 w-4 text-slate-400" />
-            </div>
-            <div className="font-mono-num mt-1.5 text-lg font-bold text-slate-900">
-              {formatBDT(paymentChannelSummary.buckets.Bank.amount, settings.currency)}
-            </div>
-            <div className="font-mono-num mt-0.5 text-xs text-slate-500">
-              {paymentChannelSummary.buckets.Bank.count} {isEn ? 'employees' : 'জন কর্মী'}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>
-                {isEn
-                  ? 'Mobile Banking (bKash / Nagad / Rocket)'
-                  : 'মোবাইল ব্যাংকিং (bKash / Nagad / Rocket)'}
-              </span>
-              <Wallet className="h-4 w-4 text-teal-700" />
-            </div>
-            <div className="font-mono-num mt-1.5 text-lg font-bold text-teal-800">
-              {formatBDT(paymentChannelSummary.buckets.MFS.amount, settings.currency)}
-            </div>
-            <div className="font-mono-num mt-0.5 text-xs text-slate-500">
-              {paymentChannelSummary.buckets.MFS.count} {isEn ? 'employees' : 'জন কর্মী'} · bKash:{' '}
-              {paymentChannelSummary.byChannel.bKash.count} · Nagad:{' '}
-              {paymentChannelSummary.byChannel.Nagad.count} · Rocket:{' '}
-              {paymentChannelSummary.byChannel.Rocket.count}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>{isEn ? 'Cash in Hand (Cash Pay)' : 'নগদ ক্যাশ (Cash Pay)'}</span>
-              <Wallet className="h-4 w-4 text-slate-400" />
-            </div>
-            <div className="font-mono-num mt-1.5 text-lg font-bold text-slate-900">
-              {formatBDT(paymentChannelSummary.buckets.Cash.amount, settings.currency)}
-            </div>
-            <div className="font-mono-num mt-0.5 text-xs text-slate-500">
-              {paymentChannelSummary.buckets.Cash.count} {isEn ? 'employees' : 'জন কর্মী'}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Printable Report Body */}
+      {/* Upgraded Bank/MFS Disbursement, Advice Letter & Paid/Unpaid Tracking Panel */}
+      {activeTab === 'bank-mfs' ? (
+        <BankDisbursementPanel
+          settings={settings}
+          monthConfig={monthConfig}
+          salaryRows={filteredSalaryRows}
+          paymentMethods={paymentMethods}
+          companyPaymentAccounts={companyPaymentAccounts}
+          disbursements={disbursements}
+          canManage={canManageDisbursements}
+          onRefresh={onRefresh || (async () => {})}
+          onNavigateToSettings={onNavigateToSettings}
+          onOpenEmployeeProfile={onOpenEmployeeProfile}
+        />
+      ) : (
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 print-container">
         {/* Official Factory Report Header (Visible nicely on Print, clean compact header on Top Sheet) */}
         <div
@@ -3392,6 +3373,7 @@ export default function ReportsView({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

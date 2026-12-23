@@ -28,14 +28,17 @@ import {
   calculateGrossSalary,
   EDUCATION_OPTIONS,
   EDUCATION_OPTIONS_EN,
+  formatStructuredBankSummary,
   GENDER_OPTIONS,
   normalizeStaffCategory,
+  parseLegacyBankInfo,
   type AppSettings,
   type Department,
   type Designation,
   type Employee,
   type EmployeeGender,
   type EmployeeStatus,
+  type PaymentMethodDefinition,
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
@@ -68,6 +71,12 @@ export interface EmployeeFormState {
   transportAllowance: string;
   otherAllowance: string;
   bankInfo: string;
+  paymentMethodId: string;
+  bankName: string;
+  branchName: string;
+  accountHolderName: string;
+  accountNumber: string;
+  routingNumber: string;
   status: EmployeeStatus;
   emergencyContactName: string;
   emergencyContactMobile: string;
@@ -125,6 +134,12 @@ const buildEmptyForm = (
   transportAllowance: '450',
   otherAllowance: '1250',
   bankInfo: '',
+  paymentMethodId: '',
+  bankName: '',
+  branchName: '',
+  accountHolderName: '',
+  accountNumber: '',
+  routingNumber: '',
   status: 'Active',
   emergencyContactName: '',
   emergencyContactMobile: '',
@@ -167,6 +182,12 @@ const buildFormFromEmployee = (emp: Employee): EmployeeFormState => ({
   transportAllowance: String(emp.transportAllowance),
   otherAllowance: String(emp.otherAllowance),
   bankInfo: emp.bankInfo || '',
+  paymentMethodId: emp.paymentMethodId != null ? String(emp.paymentMethodId) : '',
+  bankName: emp.bankName || '',
+  branchName: emp.branchName || '',
+  accountHolderName: emp.accountHolderName || '',
+  accountNumber: emp.accountNumber || '',
+  routingNumber: emp.routingNumber || '',
   status: emp.status,
   emergencyContactName: emp.emergencyContactName || '',
   emergencyContactMobile: emp.emergencyContactMobile || '',
@@ -191,6 +212,7 @@ interface EmployeeFormModalProps {
   managedDesignations: Designation[];
   salaryGrades: SalaryGrade[];
   shifts: ShiftDefinition[];
+  paymentMethods?: PaymentMethodDefinition[];
   settings: AppSettings;
   onClose: () => void;
   onSaved: (savedEmployeeId: string) => Promise<void>;
@@ -204,6 +226,7 @@ export default function EmployeeFormModal({
   managedDesignations,
   salaryGrades,
   shifts,
+  paymentMethods = [],
   settings,
   onClose,
   onSaved,
@@ -224,10 +247,35 @@ export default function EmployeeFormModal({
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [photoCompressionNote, setPhotoCompressionNote] = useState('');
 
+  const selectablePaymentMethods = useMemo(
+    () =>
+      paymentMethods.filter(
+        (m) => m.isActive || String(m.id) === form.paymentMethodId
+      ),
+    [paymentMethods, form.paymentMethodId]
+  );
+  const selectedPaymentMethod = useMemo(
+    () => paymentMethods.find((m) => String(m.id) === form.paymentMethodId) || null,
+    [paymentMethods, form.paymentMethodId]
+  );
+
   useEffect(() => {
     if (!open) return;
     if (editingEmployee) {
-      setForm(buildFormFromEmployee(editingEmployee));
+      const next = buildFormFromEmployee(editingEmployee);
+      if (!next.paymentMethodId && paymentMethods.length > 0) {
+        const legacy = parseLegacyBankInfo(editingEmployee.bankInfo);
+        const matched =
+          paymentMethods.find((m) => m.code === legacy.methodCode) ||
+          paymentMethods.find((m) => m.category === 'cash');
+        if (matched) {
+          next.paymentMethodId = String(matched.id);
+          next.bankName = next.bankName || legacy.bankName || (matched.category === 'mfs' ? matched.nameEn : '');
+          next.accountNumber = next.accountNumber || legacy.accountNumber;
+          next.accountHolderName = next.accountHolderName || editingEmployee.name;
+        }
+      }
+      setForm(next);
     } else {
       const maxNum = employees.reduce((max, e) => {
         const m = /\d+/.exec(e.employeeId);
@@ -470,7 +518,31 @@ export default function EmployeeFormModal({
         nomineeNid: form.nomineeNid.trim(),
         education: form.education.trim(),
         experienceDetails: form.experienceDetails.trim(),
-        bankInfo: form.bankInfo.trim(),
+        bankInfo: (() => {
+          const pmId = form.paymentMethodId ? Number(form.paymentMethodId) : null;
+          if (pmId && paymentMethods.length > 0) {
+            return formatStructuredBankSummary(
+              {
+                paymentMethodId: pmId,
+                bankName: form.bankName.trim(),
+                accountNumber: form.accountNumber.trim(),
+                bankInfo: form.bankInfo.trim(),
+              },
+              paymentMethods
+            );
+          }
+          return form.bankInfo.trim();
+        })(),
+        paymentMethodId: form.paymentMethodId ? Number(form.paymentMethodId) : null,
+        bankName:
+          selectedPaymentMethod?.category === 'cash'
+            ? ''
+            : form.bankName.trim() || (selectedPaymentMethod?.category === 'mfs' ? selectedPaymentMethod.nameEn : ''),
+        branchName: selectedPaymentMethod?.category === 'cash' ? '' : form.branchName.trim(),
+        accountHolderName:
+          selectedPaymentMethod?.category === 'cash' ? '' : form.accountHolderName.trim(),
+        accountNumber: selectedPaymentMethod?.category === 'cash' ? '' : form.accountNumber.trim(),
+        routingNumber: selectedPaymentMethod?.category === 'cash' ? '' : form.routingNumber.trim(),
         basicSalary: Number(form.basicSalary) || 0,
         houseRent: Number(form.houseRent) || 0,
         medicalAllowance: Number(form.medicalAllowance) || 0,
@@ -1370,23 +1442,191 @@ export default function EmployeeFormModal({
                   />
                 </div>
 
-                <div className="sm:col-span-2 lg:col-span-3">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    {isEn
-                      ? 'Bank / Mobile Banking Account (Payment Account)'
-                      : 'ব্যাংক / মোবাইল ব্যাংকিং হিসাব (Payment Account)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={form.bankInfo}
-                    onChange={(e) => setForm({...form, bankInfo: e.target.value})}
-                    placeholder={
-                      isEn
-                        ? 'bKash / Nagad / Rocket / Bank Account No. & Branch Name'
-                        : 'বিকাশ / নগদ / রকেট / ব্যাংক হিসাব নম্বর ও শাখার নাম'
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                  />
+                <div className="sm:col-span-2 lg:col-span-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                      <CreditCard className="h-4 w-4 text-teal-700" />
+                      <span>
+                        {isEn
+                          ? 'Salary Payment & Banking Details'
+                          : 'বেতন পরিশোধ ও ব্যাংকিং তথ্য'}
+                      </span>
+                    </div>
+                    {selectedPaymentMethod && selectedPaymentMethod.category !== 'cash' && form.name.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            accountHolderName: prev.name.trim(),
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 hover:text-teal-800"
+                      >
+                        <Copy className="h-3 w-3" />
+                        {isEn ? 'Use Employee Name as Account Holder' : 'কর্মীর নামই অ্যাকাউন্ট হোল্ডার'}
+                      </button>
+                    )}
+                  </div>
+
+                  {paymentMethods.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          {isEn ? 'Payment Method' : 'পেমেন্ট মাধ্যম'}
+                        </label>
+                        <select
+                          value={form.paymentMethodId}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            const nextMethod = paymentMethods.find((m) => String(m.id) === nextId);
+                            setForm((prev) => ({
+                              ...prev,
+                              paymentMethodId: nextId,
+                              bankName:
+                                nextMethod?.category === 'cash'
+                                  ? ''
+                                  : nextMethod?.category === 'mfs'
+                                    ? nextMethod.nameEn
+                                    : prev.bankName,
+                              accountHolderName:
+                                nextMethod?.category === 'cash'
+                                  ? ''
+                                  : prev.accountHolderName || prev.name.trim(),
+                              accountNumber: nextMethod?.category === 'cash' ? '' : prev.accountNumber,
+                              branchName: nextMethod?.category === 'cash' ? '' : prev.branchName,
+                              routingNumber: nextMethod?.category === 'cash' ? '' : prev.routingNumber,
+                            }));
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                        >
+                          <option value="">
+                            {isEn ? '-- Select Method --' : '-- মাধ্যম নির্বাচন করুন --'}
+                          </option>
+                          {selectablePaymentMethods.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {isEn ? m.nameEn : m.nameBn}
+                              {!m.isActive ? (isEn ? ' (Inactive)' : ' (নিষ্ক্রিয়)') : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {selectedPaymentMethod?.category === 'cash' ? (
+                        <div className="sm:col-span-1 lg:col-span-2 flex items-end pb-1">
+                          <p className="text-xs text-slate-600">
+                            {isEn
+                              ? 'Salary will be disbursed in cash at hand. No bank account or wallet number is required.'
+                              : 'বেতন হাতে নগদ পরিশোধ করা হবে। ব্যাংক বা মোবাইল ওয়ালেট নম্বরের প্রয়োজন নেই।'}
+                          </p>
+                        </div>
+                      ) : selectedPaymentMethod ? (
+                        <>
+                          {(selectedPaymentMethod.requiresBankDetails || selectedPaymentMethod.category === 'bank') && (
+                            <>
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  {isEn ? 'Bank Name' : 'ব্যাংকের নাম'}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={form.bankName}
+                                  onChange={(e) => setForm({...form, bankName: e.target.value})}
+                                  placeholder="e.g., Dutch-Bangla Bank, BRAC Bank"
+                                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  {isEn ? 'Branch Name' : 'শাখার নাম (Branch)'}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={form.branchName}
+                                  onChange={(e) => setForm({...form, branchName: e.target.value})}
+                                  placeholder="e.g., Savar / Ashulia Branch"
+                                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                                />
+                              </div>
+                            </>
+                          )}
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700">
+                              {isEn ? 'Account / Wallet Holder Name' : 'হিসাবধারীর নাম'}
+                            </label>
+                            <input
+                              type="text"
+                              value={form.accountHolderName}
+                              onChange={(e) => setForm({...form, accountHolderName: e.target.value})}
+                              placeholder={form.name || (isEn ? 'Full name as in bank/MFS' : 'ব্যাংক/ওয়ালেট অনুযায়ী নাম')}
+                              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                            />
+                          </div>
+
+                          {selectedPaymentMethod.requiresAccountNumber && (
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700">
+                                {selectedPaymentMethod.category === 'mfs'
+                                  ? isEn
+                                    ? `${selectedPaymentMethod.nameEn} Mobile / Wallet No.`
+                                    : `${selectedPaymentMethod.nameBn} মোবাইল / ওয়ালেট নম্বর`
+                                  : isEn
+                                    ? 'Account Number'
+                                    : 'অ্যাকাউন্ট নম্বর'}
+                              </label>
+                              <input
+                                type="text"
+                                value={form.accountNumber}
+                                onChange={(e) => setForm({...form, accountNumber: e.target.value})}
+                                placeholder={
+                                  selectedPaymentMethod.category === 'mfs'
+                                    ? '01XXXXXXXXX'
+                                    : 'e.g., 105.101.45892'
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm focus:border-teal-600 focus:outline-none"
+                              />
+                            </div>
+                          )}
+
+                          {(selectedPaymentMethod.requiresBankDetails || selectedPaymentMethod.category === 'bank') && (
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700">
+                                {isEn ? 'Routing Number' : 'রাউটিং নম্বর (Routing No.)'}
+                              </label>
+                              <input
+                                type="text"
+                                value={form.routingNumber}
+                                onChange={(e) => setForm({...form, routingNumber: e.target.value})}
+                                placeholder="e.g., 090260432"
+                                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm focus:border-teal-600 focus:outline-none"
+                              />
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="sm:col-span-1 lg:col-span-2 flex items-end pb-1">
+                          <p className="text-xs text-slate-500">
+                            {isEn
+                              ? 'Select a payment method to enter structured Bank or MFS details.'
+                              : 'ব্যাংক বা MFS তথ্য দিতে একটি পেমেন্ট মাধ্যম নির্বাচন করুন।'}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={form.bankInfo}
+                      onChange={(e) => setForm({...form, bankInfo: e.target.value})}
+                      placeholder={
+                        isEn
+                          ? 'bKash / Nagad / Rocket / Bank Account No. & Branch Name'
+                          : 'বিকাশ / নগদ / রকেট / ব্যাংক হিসাব নম্বর ও শাখার নাম'
+                      }
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    />
+                  )}
                 </div>
 
                 <div className="sm:col-span-1 lg:col-span-1">

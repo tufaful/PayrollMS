@@ -4,6 +4,7 @@ import {
   CreditCard,
   Edit2,
   Eye,
+  EyeOff,
   FileSpreadsheet,
   GraduationCap,
   History,
@@ -26,13 +27,16 @@ import {
 import {
   calculateAge,
   calculateGrossSalary,
+  maskAccountValue,
   normalizeStaffCategory,
+  resolveEmployeePaymentDisplay,
   STAFF_CATEGORY_LABELS,
   type AppSettings,
   type CalculatedSalaryRow,
   type Department,
   type Designation,
   type Employee,
+  type PaymentMethodDefinition,
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
@@ -50,6 +54,7 @@ interface EmployeeManagementViewProps {
   designations?: Designation[];
   salaryGrades: SalaryGrade[];
   shifts: ShiftDefinition[];
+  paymentMethods?: PaymentMethodDefinition[];
   employees: Employee[];
   defaultYear?: number;
   defaultMonth?: number;
@@ -71,6 +76,7 @@ export default function EmployeeManagementView({
   designations: managedDesignations = [],
   salaryGrades,
   shifts,
+  paymentMethods = [],
   employees,
   defaultYear,
   defaultMonth,
@@ -89,6 +95,31 @@ export default function EmployeeManagementView({
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Active' | 'Inactive'>('ALL');
   const [viewMode, setViewMode] = useResponsiveViewMode();
+  const [showSensitive, setShowSensitive] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('payroll_emp_show_sensitive_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleShowSensitive = () => {
+    setShowSensitive((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('payroll_emp_show_sensitive_v1', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+
+  const maskSensitiveValue = (val?: string | null): string => {
+    const trimmed = (val || '').trim();
+    if (!trimmed) return '—';
+    if (showSensitive) return trimmed;
+    if (trimmed.length <= 4) return '••••';
+    return `•••• ${trimmed.slice(-4)}`;
+  };
 
   const [modalOpen, setModalOpen] = useState(false);
   const [profileModal, setProfileModal] = useState<Employee | null>(null);
@@ -316,6 +347,35 @@ export default function EmployeeManagementView({
             </p>
           </div>
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <button
+              type="button"
+              onClick={toggleShowSensitive}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                showSensitive
+                  ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+              title={
+                isEn
+                  ? 'Toggle masking of NID & mobile numbers in directory views'
+                  : 'তালিকায় এনআইডি ও মোবাইল নম্বর দেখান বা গোপন করুন'
+              }
+            >
+              {showSensitive ? (
+                <EyeOff className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                {showSensitive
+                  ? isEn
+                    ? 'Hide Sensitive'
+                    : 'তথ্য গোপন করুন'
+                  : isEn
+                    ? 'Show Sensitive'
+                    : 'তথ্য দেখান'}
+              </span>
+            </button>
             <ViewModeToggle mode={viewMode} onChange={setViewMode} language={settings.language} />
             <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <button
@@ -538,13 +598,17 @@ export default function EmployeeManagementView({
                     <div className="rounded border border-slate-100 bg-white p-2">
                       <div className="text-[10px] text-slate-400">{isEn ? 'Mobile' : 'মোবাইল'}</div>
                       <div className="font-mono-num truncate font-medium text-slate-800">
-                        {emp.mobile || '—'}
+                        {maskSensitiveValue(emp.mobile)}
                       </div>
                     </div>
                     <div className="rounded border border-slate-100 bg-white p-2">
                       <div className="text-[10px] text-slate-400">{isEn ? 'Payment Method' : 'পেমেন্ট মাধ্যম'}</div>
                       <div className="truncate font-medium text-slate-700">
-                        {emp.bankInfo || (isEn ? 'Cash' : 'নগদ ক্যাশ')}
+                        {(() => {
+                          const p = resolveEmployeePaymentDisplay(emp, paymentMethods);
+                          if (p.category === 'cash') return isEn ? 'Cash' : 'নগদ ক্যাশ';
+                          return `${p.bankOrProvider || (isEn ? p.labelEn : p.labelBn)}: ${maskAccountValue(p.accountNumber, showSensitive)}`;
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -719,12 +783,12 @@ export default function EmployeeManagementView({
                       </td>
                       <td className="px-4 py-3 max-w-xs">
                         <div className="font-mono-num text-xs font-medium text-slate-800">
-                          {emp.nidNumber ? `NID: ${emp.nidNumber}` : 'NID: —'}
+                          {emp.nidNumber ? `NID: ${maskSensitiveValue(emp.nidNumber)}` : 'NID: —'}
                         </div>
                         {emp.emergencyContactMobile ? (
                           <div className="text-xs text-slate-600 truncate">
                             {isEn ? 'Emergency:' : 'জরুরি:'}{' '}
-                            {emp.emergencyContactName ? `${emp.emergencyContactName} ` : ''}({emp.emergencyContactMobile})
+                            {emp.emergencyContactName ? `${emp.emergencyContactName} ` : ''}({maskSensitiveValue(emp.emergencyContactMobile)})
                           </div>
                         ) : null}
                         <div className="text-xs text-slate-500 truncate" title={emp.presentAddress || undefined}>
@@ -732,9 +796,13 @@ export default function EmployeeManagementView({
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-mono-num text-xs text-slate-800">{emp.mobile || '—'}</div>
-                        <div className="text-xs text-slate-500 truncate">
-                          {emp.bankInfo || (isEn ? 'Cash / Unspecified' : 'নগদ / অনির্ধারিত')}
+                        <div className="font-mono-num text-xs text-slate-800">{maskSensitiveValue(emp.mobile)}</div>
+                        <div className="text-xs text-slate-500 truncate font-mono-num">
+                          {(() => {
+                            const p = resolveEmployeePaymentDisplay(emp, paymentMethods);
+                            if (p.category === 'cash') return isEn ? 'Cash in Hand' : 'নগদ ক্যাশ';
+                            return `${p.bankOrProvider || (isEn ? p.labelEn : p.labelBn)}: ${maskAccountValue(p.accountNumber, showSensitive)}`;
+                          })()}
                         </div>
                       </td>
                       <td className="font-mono-num px-4 py-3 text-right text-slate-700 whitespace-nowrap">
@@ -824,6 +892,7 @@ export default function EmployeeManagementView({
         managedDesignations={managedDesignations}
         salaryGrades={salaryGrades}
         shifts={shifts}
+        paymentMethods={paymentMethods}
         settings={settings}
         onClose={() => setModalOpen(false)}
         onSaved={async () => {
@@ -1133,7 +1202,7 @@ export default function EmployeeManagementView({
                       <span className="text-slate-500">{isEn ? 'Mobile:' : 'মোবাইল:'}</span>{' '}
                       {profileModal.emergencyContactMobile ? (
                         <a
-                          href={`tel:${profileModal.emergencyContactMobile}`}
+                          href={`tel:${profileModal.emergencyContactMobile.replace(/[^0-9+*#()-]/g, '')}`}
                           className="font-mono-num font-bold text-teal-700 hover:underline"
                         >
                           {profileModal.emergencyContactMobile}
@@ -1252,7 +1321,11 @@ export default function EmployeeManagementView({
                       {isEn ? 'Payment Account' : 'পেমেন্ট হিসাব'}
                     </div>
                     <div className="font-mono-num font-bold text-teal-900 mt-0.5 text-[11px] truncate" title={profileModal.bankInfo || undefined}>
-                      {profileModal.bankInfo || (isEn ? 'Cash' : 'নগদ')}
+                      {(() => {
+                        const p = resolveEmployeePaymentDisplay(profileModal, paymentMethods);
+                        if (p.category === 'cash') return isEn ? 'Cash' : 'নগদ';
+                        return `${p.bankOrProvider || (isEn ? p.labelEn : p.labelBn)}${p.branchName ? ` (${p.branchName})` : ''}: ${p.accountNumber || '—'}`;
+                      })()}
                     </div>
                   </div>
                 </div>

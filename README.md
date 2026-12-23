@@ -2,72 +2,77 @@
 
 # Corporate HR, Attendance & Payroll Management System
 
-[![React 19](https://img.shields.io/badge/React-19-blue.svg)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-8.3-646CFF.svg)](https://vitejs.dev/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4.3-38B2AC.svg)](https://tailwindcss.com/)
-[![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-green.svg)](https://nodejs.org/)
-[![SQLite](https://img.shields.io/badge/SQLite-node:sqlite-003B57.svg)](https://www.sqlite.org/)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![GitHub Repo](https://img.shields.io/badge/GitHub-tufaful%2FPayrollMS-informational?logo=github)](https://github.com/tufaful/PayrollMS)
+A complete, ready-to-use HR, attendance, and payroll management platform designed for factories, corporate offices, and multi-department organizations. Manage the entire employee lifecycle in one place—from biometric punch imports and shift rostering to overtime, bonuses, monthly salary sheets, Bank & MFS salary disbursement, official Bank Advice letters, and role-based team access.
 
-An enterprise full-stack HR, attendance, and payroll management platform built with React, TypeScript, Express, and native Node.js SQLite. Engineered for end-to-end workforce operations—from biometric punch ingestion (ZKTeco USB `attlog.dat`, AttendGate, and Excel/CSV) and shift rostering to automated overtime, bonus distribution, 14-view compliance reporting, multi-sheet Excel exports, and granular Role-Based Access Control (RBAC).
+**Bilingual Workspace:** Switch seamlessly between **English** and **বাংলা (Bengali)** across screens, payslips, and reports.
+
+[User Guide — English (USER_GUIDE_EN.md)](USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা (USER_GUIDE_BN.md)](USER_GUIDE_BN.md) · [Installation Guide](INSTALL.md) · [Screenshots](#2-application-screenshots)
 
 </div>
 
 ---
 
-## Table of Contents
+## Documentation Quick Links
 
-- [1. Core Capabilities](#1-core-capabilities)
-- [2. Application Screenshots](#2-application-screenshots)
-- [3. Project Architecture & Structure](#3-project-architecture--structure)
-- [4. Installation & Deployment](#4-installation--deployment)
-- [5. Database Backup, Restore & Maintenance](#5-database-backup-restore--maintenance)
-- [6. API Reference](#6-api-reference)
-- [7. License](#7-license)
+- **For Operators, HR & Accounts Teams (User Handbooks):**
+  - **[Complete User Handbook — English Edition (USER_GUIDE_EN.md)](USER_GUIDE_EN.md)** *(A-to-Z step-by-step book with chapter directory)*
+  - **[ব্যবহারকারীর পূর্ণাঙ্গ গাইড — বাংলা সংস্করণ (USER_GUIDE_BN.md)](USER_GUIDE_BN.md)** *(সহজ বাংলায় অধ্যায়ভিত্তিক এ-টু-জেড বই)*
+- **For Administrators & IT Setup:** Follow the **[Installation & Deployment Guide (INSTALL.md)](INSTALL.md)** for local setup, Office LAN access, Docker, or Linux server deployment.
 
 ---
 
-## 1. Core Capabilities
+## Table of Contents
 
-### 1.1 Executive Dashboard & Attendance Intelligence
-- **Dual-Mode Workspace:** Instant switching between **Daily Overview** and **Monthly Payroll** summaries.
-- **Operational Visibility:** Defaults to the current date (or latest recorded day in the active month) with date navigation, attendance KPI progress indicators, workforce distribution, department/shift breakdowns, and interactive late/absent alerts.
+- [1. What You Can Do With This Software](#1-what-you-can-do-with-this-software)
+  - [Clean Installation & Instant Demo Showcase (`demo.db`)](#clean-installation--instant-demo-showcase-demodb)
+- [2. Application Screenshots](#2-application-screenshots)
+- [3. Included Sample Files](#3-included-sample-files)
+- [4. Security, Access Control & Data Safety](#4-security-access-control--data-safety)
+- [5. Installation & Support](#5-installation--support)
+- [6. License](#6-license)
 
-### 1.2 Employee Lifecycle & Workforce Directory
-- **Multi-Division CRUD:** Manage **Workers**, **Staff**, and **Officers** across switchable **Table** and responsive **Card** layouts.
-- **Comprehensive Profiles:** Capture NID, contact numbers, bank/MFS disbursement details, addresses, emergency contacts, nominee records, biometric punch IDs, joining dates, and **auto-compressed profile photos**.
-- **Global Profile Overlay:** Slide-over employee dossier accessible directly from any table row, alert, or roster view.
-- **Organizational Master Data:** Configurable **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades**.
+---
 
-### 1.3 Attendance, Shift Rosters & Biometric Ingestion
-- **Interactive Attendance Matrix:** Monthly calendar supporting `Present (P)`, `Absent (A)`, `Half-Day (H)`, `Weekly Off (W)`, `Leave (L)`, and `Holiday (G)`.
-- **Shift Scheduling:** Custom start/end times, break durations, late grace windows, and night-shift allowance rates.
-- **Biometric & Spreadsheet Parsers:** Native ingestion for **ZKTeco USB `1_attlog.dat` / `.txt` / `.log`**, **AttendGate Daily & ERP Punches CSV** (auto-filtering superseded/ineffective entries), and **ZKBioTime / ZKTime.Net / Excel (`.xlsx`, `.xls`, `.csv`)** with automated late-minute, regular OT, and holiday OT calculations.
+## 1. What You Can Do With This Software
 
-### 1.4 Overtime, Bonuses & Payroll Engine
-- **Configurable OT Formulas:** Supports both **Fixed OT Rate** and **Basic-Based (`Basic ÷ 208 × 2`)** rules alongside holiday OT multipliers or fixed holiday rates.
-- **Payable-Day Policies:** Supports `Fixed 30 Days`, `Calendar Days`, `Working Days`, and `Custom` day counts with absence deduction controls.
-- **Adjustments & Disbursements:** Bulk and individual adjustments for extra regular/holiday OT, automated full-attendance bonuses, festival/production bonuses, night allowances, and itemized deductions.
-- **Payroll Artifacts:** Automated monthly **Salary Sheet** with month-locking integrity hashes and printable individual **Payslips**.
+### Clean Installation & Instant Demo Showcase (`demo.db`)
+The software starts cleanly with **zero pre-filled sample employees** so your real production workspace is never mixed with test records.
+When an Administrator signs in for the first time, a **Clean Installation Setup** pop-up offers two choices:
+1. **Load Demo Showcase (`demo.db`):** Instantly loads a realistic 100-employee garment/corporate demonstration dataset—including company branding and logo, Bank Advice signatories, 3 company Bank/MFS payroll accounts, custom payment methods, a custom role, a completed & locked month (November 2026 — 100% Paid), and an active month (December 2026 — partial Paid).
+2. **Skip & Start Fresh Clean:** Begin immediately with an empty employee roster while keeping ready-to-use default departments, salary grades, shifts, and payroll settings.
 
-### 1.5 Reporting & Multi-Sheet Exports
-- **14 Specialized Reports:** Executive summaries, payroll registers, bank/MFS disbursement sheets, department cost breakdowns, and compliance audits.
-- **Unified Export Suite:** Single-sheet **Excel (`.xlsx`)**, **CSV**, **All-Reports Multi-Sheet Workbook (`.xlsx`)**, and print-ready **PDF**.
+> **Switch Anytime:** You can load `demo.db` or clear everything back cleanly via **Reset to Clean Defaults** anytime under **Backup & Restore**—without affecting user login accounts.
 
-### 1.6 Security, Custom Roles (RBAC) & Audit Trails
-- **Authentication:** First-run Admin provisioning screen (or optional `ADMIN_PASSCODE` override), `scrypt` password hashing, and HMAC-SHA256 signed bearer tokens.
-- **9-Module RBAC Matrix:** Built-in (`admin`, `hr`, `accounts`) and unlimited custom roles with granular `None / View / Manage` permissions across `dashboard`, `employees`, `attendance`, `overtime`, `bonus`, `payroll`, `reports`, `organization`, and `system`.
-- **Department-Level Scoping:** Restrict non-admin accounts to assigned departments across API bootstrap, employees, attendance, adjustments, and reports.
-- **Account & Session Governance:** Active/Inactive status controls, **5-attempt failed-login lockout** (15-minute lock + Admin unlock), **Force Password Reset**, database-backed active session tracking (`user_sessions`) with remote **Force Logout**, **Login History**, and **Security Audit Trail**.
+---
 
-### 1.7 Backup, Restore & Selective Data Reset
-- **Storage Engine:** Server-side SQLite (`data/payroll.db`) configured with `WAL` mode, `busy_timeout = 5000`, and foreign-key enforcement.
-- **Dual-Format Snapshots (`.db` & `.json`):** Export live WAL-safe SQLite database snapshots (`.db`) via `node:sqlite` `backup()` or portable JSON backups (`.json`).
-- **Dual-Mode Payroll Recovery:** Restore either `.db` or `.json` backups in **Full Replace** or **Replace & Merge** mode (updating matching records while keeping newer data). Uploaded `.db` files undergo header, `PRAGMA integrity_check`, and schema validation, and restores update payroll/organizational records only—preserving current user accounts, roles, and active sessions.
-- **Selective Data Reset:** Custom Data Reset Workbench lets admins wipe chosen modules (optionally scoped to a single month) while automatically downloading a verified `.db` backup before deleting any records.
-- **Multi-User Live Sync:** Connected clients automatically poll `/api/sync/revision` every 15 seconds (and on tab focus) to stay synchronized across concurrent users.
+### 1.1 Executive Dashboard
+- Switch instantly between **Daily Overview** and **Monthly Payroll** views.
+- Monitor active headcount, daily presence/absence/late rates, net payroll totals, overtime costs, department breakdowns, and attendance alerts at a glance.
+- Click any alert or employee row to open the full **Employee Profile Overlay** immediately.
+
+### 1.2 Employee Directory & Master Setup
+- Manage **Workers**, **Staff**, and **Officers** in either a structured **Table** or **Card** layout with quick department, category, and status filters.
+- Maintain complete records: Employee ID, biometric punch card ID, NID, contact details, address, emergency contact, nominee info, joining date, profile photo, and structured **Bank / MFS payment details** (Bank Transfer, bKash, Nagad, Rocket, Cash in Hand, or custom methods) with privacy masking toggles.
+- Import entire staff rosters via **Excel/CSV templates** or export clean directories in one click.
+- Configure **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including one-click restoration of standard Gazette 2023 RMG wage structures).
+
+### 1.3 Daily Attendance, Shift Rosters & Biometric Imports
+- Track daily status codes: **Present (`P`)**, **Absent (`A`)**, **Half-Day (`H`)**, **Weekly Off (`W`)**, **Paid Leave (`L`)**, and **Government Holiday (`G`)**, along with check-in/out times, late minutes, early-out tracking, and overtime hours.
+- **Overnight / Night Shifts:** Configure cross-day night shifts with automatic night-shift allowance synchronization from the **Shift Roster**. *(Syncing weekly off-days preserves existing `G` holidays and `L` approved leaves.)*
+- **Direct Biometric Machine Support:** Import USB punch logs directly from **ZKTeco (`1_attlog.dat` / `.txt` / `.log`)**, **AttendGate Daily/ERP CSV**, and **Excel/ZKBioTime spreadsheets (`.xlsx`, `.xls`, `.csv`)**—automatically pairing overnight check-ins/outs and calculating late minutes, regular OT, and holiday OT.
+
+### 1.4 Overtime, Bonuses, Salary Sheet & Payslips
+- **Flexible OT & Payable-Day Rules:** Choose **Fixed OT Rate** or **Basic-Based (`Basic ÷ 208 × 2`)** formulas, holiday OT rules, and `Fixed 30 Days`, `Calendar Days`, `Working Days`, or `Custom` payable-day policies.
+- **Bulk & Individual Adjustments:** Add extra regular/holiday OT hours, automated or overridden **Attendance Bonuses**, **Festival/Production Bonuses**, **Night Allowances**, and itemized **Other Deductions** (with reason notes).
+- **Salary Sheet & Printable Payslips:** Review the full monthly **Salary Sheet**, lock finalized months to prevent accidental edits, and print or save PDF **Salary Slips** showing each employee's itemized earnings, deductions, and live **Paid / Unpaid** disbursement status.
+
+### 1.5 Banking, MFS Disbursement & Bank Advice Letters
+- Configure custom payment channels and manage your company's **Payroll Bank & MFS Source Accounts** under **Settings → Banking & Payment**, along with **Bank Advice Signatories** (`Prepared By`, `Checked By`, `Authorized By`).
+- Open **Reports → Bank & MFS Disbursement** to filter salaries by payment channel or status, generate ready-to-print **A4 Bank Advice Letters (PDF)** with your logo and grand total in words, export clean **Bank/MFS Excel sheets**, and mark salaries **Paid / Unpaid** (with payment date, source account, and transaction reference—even after a payroll month is locked).
+
+### 1.6 Reports & Multi-Sheet Exports
+- Access **14 specialized reports**, including Executive Top Sheet, Monthly Salary Register, Category/Department/Line/Shift/Grade breakdowns, Attendance/OT/Bonus/Deduction reports, Compliance Audit (underage, missing NID/nominee, excessive OT alerts), Multi-Month Comparison, and Employee Salary History.
+- Export single reports as **Excel (`.xlsx`)**, **CSV**, or **PDF**, or download an **All-Reports Multi-Sheet Workbook (`.xlsx`)** in one click.
 
 ---
 
@@ -97,100 +102,48 @@ An enterprise full-stack HR, attendance, and payroll management platform built w
 ### 8. Reports & Multi-Sheet Exports
 ![Reports Workspace](assets/screenshots/reports.png)
 
-### 9. System Settings & Configuration
+### 9. Bank & MFS Disbursement & Bank Advice
+![Bank and MFS Disbursement](assets/screenshots/disbursement.png)
+
+### 10. System Settings & Configuration
 ![Settings View](assets/screenshots/settings.png)
 
-### 10. Backup, Restore & Data Reset
+### 11. Banking, Custom Payment Methods & Company Accounts
+![Banking and Payment Settings](assets/screenshots/settings-banking.png)
+
+### 12. Backup, Restore & Data Reset
 ![Backup & Restore](assets/screenshots/backup.png)
 
 ---
 
-## 3. Project Architecture & Structure
+## 3. Included Sample Files
 
-| Layer | Technology |
-| :--- | :--- |
-| **Frontend** | React 19, TypeScript 7, Vite 8.3, Tailwind CSS v4, Lucide Icons, Motion |
-| **Backend** | Node.js 22.5+, Express 4, `tsx`, custom HMAC-SHA256 + `scrypt` auth & RBAC middleware |
-| **Persistence** | Native `node:sqlite` (`DatabaseSync`) in WAL mode (`data/payroll.db`) |
-| **Data & Exports** | ExcelJS, SheetJS (`xlsx`), native ZKTeco `.dat` & AttendGate CSV parsers |
-
-```text
-├── server.ts                  # Express server entry point, RBAC middleware & REST API routes
-├── server/
-│   ├── auth.ts                # Password hashing, strength validation, session signing & RBAC helpers
-│   └── db.ts                  # SQLite schema, migrations, .db/.json backup-restore engine, RBAC & audit queries
-├── src/
-│   ├── App.tsx                # Application shell, forced password reset gate, live sync & role-aware navigation
-│   ├── index.css              # Tailwind CSS v4 entry & print stylesheets
-│   ├── components/            # Feature views, AuthGate, RBAC/session management console & modals
-│   ├── shared/                # Isomorphic TypeScript payroll engine, RBAC constants & formatters
-│   └── utils/                 # Auth client, ZKTeco/AttendGate/Excel parsers, image compression & exporters
-├── assets/screenshots/        # UI module screenshots
-├── samples/
-│   └── 1_attlog.dat           # Sample ZKTeco USB biometric punch log for import testing
-├── data/                      # Runtime SQLite database directory (auto-created, gitignored)
-├── .env.example               # Environment variable template (no secrets)
-├── Dockerfile                 # Node 22 production container with /api/health healthcheck
-├── docker-compose.yml         # Docker Compose definition with persistent volume
-├── INSTALL.md                 # Complete local & production installation guide
-├── LICENSE                    # GNU General Public License v3.0
-└── package.json               # Project metadata, scripts, and dependencies
-```
+Ready-to-use files in `samples/` let you explore and test the platform safely:
+- **`samples/demo.db`** — Standalone 100-employee multi-month showcase database loaded via the **Clean Install** pop-up or **Backup & Restore → Load Demo Showcase (`demo.db`)**.
+- **`samples/1_attlog.dat`** — Sample ZKTeco biometric USB punch log for testing attendance imports.
 
 ---
 
-## 4. Installation & Deployment
+## 4. Security, Access Control & Data Safety
 
-All local development setup, environment configuration (`.env`), and production deployment guides—including **Docker & Docker Compose**, **Linux VPS (PM2 + Nginx + TLS)**, **On-Premise / Office LAN**, and **Managed PaaS**—have been moved to the dedicated installation guide:
-
-👉 **[Read the Complete Installation & Deployment Guide (INSTALL.md)](INSTALL.md)**
-
----
-
-## 5. Database Backup, Restore & Maintenance
-
-- **Storage Engine:** Server-side SQLite (`data/payroll.db`) configured with `PRAGMA journal_mode = WAL`, `busy_timeout = 5000`, and `foreign_keys = ON`. Auxiliary `.db-wal` and `.db-shm` files are normal during runtime.
-- **Application-Level Backup & Restore:** Download live **SQLite (`.db`)** snapshots or portable **JSON (`.json`)** backups from the **Backup & Restore** tab. Restoring supports both `.db` and `.json` files with selectable **Full Replace** or **Replace & Merge** modes, while keeping current user accounts, passwords, roles, and sessions intact.
-- **Pre-Reset Safety Snapshot:** Running Custom Data Reset automatically downloads and verifies a full **`.db`** snapshot before clearing selected records.
-- **Automated Server Backups:** For WAL-safe scheduled `sqlite3 .backup` cron instructions, see [INSTALL.md](INSTALL.md#5-automated-database-backups-wal-safe).
+- **Role-Based Team Access (RBAC):** Start with built-in **Admin**, **HR**, and **Accounts** roles or create unlimited custom roles with `None / View / Manage` permissions across 9 modules—plus optional **Department Scoping** so supervisors only access their assigned floors/departments.
+- **Account & Session Controls:** Includes strong password rules, automatic failed-login lockout protection, remote active-session management, forced password resets, and a complete **Login History & Audit Log**.
+- **Safe Server-Side Storage & Backups:** All records are stored persistently on the server rather than temporary browser storage. Download full **`.db`** snapshots or portable **`.json`** backups anytime, restore in **Full Replace** or **Replace & Merge** mode, or use **Custom Data Reset** (which automatically downloads a verified `.db` backup before clearing selected data).
+- **Multi-User Live Sync:** Multiple operators working at the same time automatically receive updates every 15 seconds without manual page refreshes.
 
 ---
 
-## 6. API Reference
+## 5. Installation & Support
 
-All `/api/*` endpoints—excluding `/api/health`, `/api/auth/status`, `/api/auth/setup-admin`, and `/api/auth/login`—require a valid `Authorization: Bearer <token>` header and enforce module-level RBAC and department scoping.
+Requires **Node.js `22.5+`** (or **Docker**) on a host with persistent disk storage.
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | Server and SQLite connectivity healthcheck (`200` / `500`) |
-| `GET` | `/api/auth/status` | Check whether initial Admin provisioning is required |
-| `POST` | `/api/auth/setup-admin` | Provision the initial Admin account on a fresh install |
-| `POST` | `/api/auth/login` | Authenticate user and issue a tracked session token |
-| `POST` | `/api/auth/logout` | Revoke the active session token |
-| `POST` | `/api/auth/change-password` | Update password, rotate token version, and clear forced reset |
-| `GET` / `POST` / `PUT` / `DELETE` | `/api/roles`, `/api/roles/:id` | Manage custom roles and the 9-module permission matrix |
-| `GET` / `POST` / `PUT` / `DELETE` | `/api/users`, `/api/users/:id` | Manage user accounts, role assignments, and department scopes |
-| `POST` | `/api/users/:id/toggle-status` | Activate or deactivate a user account |
-| `POST` | `/api/users/:id/unlock` | Unlock a user account after failed-login lockout |
-| `POST` | `/api/users/:id/force-password-reset` | Require password change on next sign-in and revoke active sessions |
-| `POST` | `/api/users/:id/revoke-sessions` | Terminate all active sessions for a user |
-| `GET` / `DELETE` | `/api/sessions`, `/api/sessions/:jti` | List active sessions or remotely revoke a specific session |
-| `GET` | `/api/security/logs` | Retrieve authentication history and security audit trail |
-| `GET` | `/api/sync/revision` | Poll lightweight data revision counter for multi-user auto-sync |
-| `GET` | `/api/bootstrap` | Load settings, master lists, scoped employees, and active month data |
-| `GET` / `POST` / `PUT` / `DELETE` | `/api/employees`, `/api/employees/:id` | Department-scoped employee CRUD operations |
-| `POST` | `/api/attendance/import-punch` | Ingest parsed biometric punch summaries with late/OT calculations |
-| `PUT` | `/api/settings` | Update organization profile, currency, language, and global defaults |
-| `PUT` | `/api/month-config` | Update active month holidays, OT rates, and deduction rules |
-| `POST` | `/api/month-config/toggle-lock` | Lock or unlock a payroll month with a SHA-256 integrity hash |
-| `DELETE` | `/api/month-config/selective` | Selectively clear attendance, adjustments, or config for one month |
-| `GET` / `POST` | `/api/backup/db`, `/api/restore/db` | Export WAL-safe SQLite (`.db`) snapshot or restore with `?mode=replace\|merge` |
-| `GET` / `POST` | `/api/backup`, `/api/restore` | Export or restore JSON snapshots (supports `replace` and `merge` modes) |
-| `GET` / `POST` | `/api/system/reset-summary`, `/api/system/custom-reset`, `/api/system/reset-all` | Inspect row counts, run selective module resets, or reset the database |
+👉 **[Follow the Complete Installation & Deployment Guide (INSTALL.md)](INSTALL.md)**  
+👉 **[Read the English User Handbook (USER_GUIDE_EN.md)](USER_GUIDE_EN.md)**  
+👉 **[বাংলা ব্যবহারকারীর বই পড়ুন (USER_GUIDE_BN.md)](USER_GUIDE_BN.md)**
 
 ---
 
-## 7. License
+## 6. License
 
 This project is licensed under the **GNU General Public License v3.0 (GPLv3)** — see the [LICENSE](LICENSE) file for the full license text.
 

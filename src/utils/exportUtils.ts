@@ -6,8 +6,22 @@ export interface MultiSheetExcelInput {
   rows: (string | number)[][];
 }
 
+function neutralizeFormulaCell(val: string | number): string | number {
+  if (typeof val !== 'string') return val;
+  if (/^[=@\t\r]/.test(val)) {
+    return `'${val}`;
+  }
+  // Block formulas like +1+1+cmd|... or -2+3 while allowing plain signed numbers (+500, -12.50)
+  if (/^[+-]/.test(val) && !/^[+-]?\s*৳?\s*[\d,]+(\.\d+)?\s*%?$/.test(val.trim())) {
+    return `'${val}`;
+  }
+  return val;
+}
+
 function buildWorksheet(headers: string[], rows: (string | number)[][]): XLSX.WorkSheet {
-  const worksheetData = [headers, ...rows];
+  const safeHeaders = headers.map((h) => String(neutralizeFormulaCell(h)));
+  const safeRows = rows.map((row) => row.map(neutralizeFormulaCell));
+  const worksheetData = [safeHeaders, ...safeRows];
   const worksheet = XLSX.utils.aoa_to_sheet(worksheetData);
 
   worksheet['!cols'] = headers.map((header, colIdx) => {
@@ -72,12 +86,7 @@ export function exportToCSV(
   rows: (string | number)[][]
 ): void {
   const escapeCsvCell = (cell: string | number): string => {
-    let str = String(cell ?? '');
-    if (typeof cell === 'string' && /^[=@\t\r]/.test(str)) {
-      str = `'${str}`;
-    } else if (typeof cell === 'string' && /^[+-](?![\d.\s৳])/.test(str)) {
-      str = `'${str}`;
-    }
+    const str = String(neutralizeFormulaCell(cell ?? ''));
     if (/[",\n\r]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }

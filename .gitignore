@@ -10,6 +10,7 @@ coverage/
 # Local SQLite database & runtime state (do not commit credentials or production data)
 data/
 *.db
+!samples/demo.db
 *.db-shm
 *.db-wal
 

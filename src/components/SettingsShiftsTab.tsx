@@ -33,6 +33,7 @@ import {
 } from '../shared/payrollEngine';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
+import HelpTooltip from './HelpTooltip';
 
 interface SettingsShiftsTabProps {
   shifts: ShiftDefinition[];
@@ -695,8 +696,16 @@ export default function SettingsShiftsTab({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Break (Minutes)' : 'বিরতি (Break Minutes)'}
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <span>{isEn ? 'Break (Minutes)' : 'বিরতি (Break Minutes)'}</span>
+                      <HelpTooltip
+                        text={
+                          isEn
+                            ? 'Unpaid meal/rest break deducted from the total shift span when calculating net work hours.'
+                            : 'শিফটের মোট সময় থেকে খাবার/বিশ্রামের বিরতি বাদ দিয়ে নিট কাজের ঘণ্টা হিসাব করা হয়।'
+                        }
+                        ariaLabel={isEn ? 'Break minutes info' : 'বিরতি মিনিট তথ্য'}
+                      />
                     </label>
                     <input
                       type="number"
@@ -709,8 +718,19 @@ export default function SettingsShiftsTab({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Grace / Late Time (Minutes)' : 'লেট / গ্রেস টাইম (Grace Minutes)'}
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <span>
+                        {isEn ? 'Grace / Late Time (Minutes)' : 'লেট / গ্রেস টাইম (Grace Minutes)'}
+                      </span>
+                      <HelpTooltip
+                        align="right"
+                        text={
+                          isEn
+                            ? 'Allowed minutes after shift start before an employee is marked Late. For example, 15 min on a 08:00 shift means 08:15 is on time.'
+                            : 'শিফট শুরুর পর কত মিনিট পর্যন্ত দেরিতে এলেও লেট ধরা হবে না। যেমন ০৮:০০ শিফটে ১৫ মিনিট হলে ০৮:১৫ পর্যন্ত সময়মতো ধরা হয়।'
+                        }
+                        ariaLabel={isEn ? 'Grace minutes info' : 'গ্রেস টাইম তথ্য'}
+                      />
                     </label>
                     <input
                       type="number"
@@ -738,17 +758,27 @@ export default function SettingsShiftsTab({
 
                 {/* Night shift toggle & allowance */}
                 <div className="space-y-3 rounded-lg border border-slate-200 p-3.5 bg-slate-50">
-                  <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={shiftForm.isNightShift}
-                      onChange={(e) =>
-                        setShiftForm({...shiftForm, isNightShift: e.target.checked})
+                  <div className="flex items-center gap-1.5">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={shiftForm.isNightShift}
+                        onChange={(e) =>
+                          setShiftForm({...shiftForm, isNightShift: e.target.checked})
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-700"
+                      />
+                      {isEn ? 'This is a Night Shift' : 'এটি একটি নাইট শিফট (Night Shift)'}
+                    </label>
+                    <HelpTooltip
+                      text={
+                        isEn
+                          ? 'Enables automatic cross-day punch pairing (evening IN paired with next morning OUT) and unlocks per-night allowance calculation.'
+                          : 'এটি চালু করলে রাতের IN পাঞ্চের সাথে পরদিন সকালের OUT পাঞ্চ স্বয়ংক্রিয়ভাবে জোড়া লাগবে এবং প্রতি রাতের নাইট ভাতা হিসাব করা যাবে।'
                       }
-                      className="h-4 w-4 rounded border-slate-300 text-indigo-700"
+                      ariaLabel={isEn ? 'Night shift info' : 'নাইট শিফট তথ্য'}
                     />
-                    {isEn ? 'This is a Night Shift' : 'এটি একটি নাইট শিফট (Night Shift)'}
-                  </label>
+                  </div>
 
                   {shiftForm.isNightShift && (
                     <div>

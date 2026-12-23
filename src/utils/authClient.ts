@@ -305,7 +305,8 @@ export function canAccessSettingsTab(
       return hasModulePermission(perms, 'system', 'manage');
     case 'monthly':
     case 'grades':
-      return hasModulePermission(perms, 'payroll', 'manage');
+    case 'banking':
+      return hasModulePermission(perms, 'payroll', 'manage') || (subTab === 'banking' && hasModulePermission(perms, 'system', 'manage'));
     case 'shifts':
     case 'departments':
     case 'designations':
@@ -317,10 +318,10 @@ export function canAccessSettingsTab(
 
 export function getFirstAllowedSettingsTab(
   userOrRole: AuthUser | UserRole | null | undefined
-): 'general' | 'payroll-defaults' | 'monthly' | 'shifts' | 'departments' | 'designations' | 'grades' | 'users' {
+): 'general' | 'payroll-defaults' | 'monthly' | 'shifts' | 'departments' | 'designations' | 'grades' | 'banking' | 'users' {
   const ordered: Array<
-    'general' | 'payroll-defaults' | 'monthly' | 'shifts' | 'departments' | 'designations' | 'grades' | 'users'
-  > = ['general', 'payroll-defaults', 'monthly', 'shifts', 'departments', 'designations', 'grades', 'users'];
+    'general' | 'payroll-defaults' | 'monthly' | 'shifts' | 'departments' | 'designations' | 'grades' | 'banking' | 'users'
+  > = ['general', 'payroll-defaults', 'monthly', 'shifts', 'departments', 'designations', 'grades', 'banking', 'users'];
   for (const tab of ordered) {
     if (canAccessSettingsTab(userOrRole, tab)) return tab;
   }

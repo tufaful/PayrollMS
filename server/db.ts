@@ -10,6 +10,8 @@ import {
   normalizeStaffCategory,
   normalizeTimeHHMM,
   resolveEmployeeDayRoster,
+  formatStructuredBankSummary,
+  parseLegacyBankInfo,
   round2,
   DEFAULT_ROLE_PERMISSIONS,
   EMPTY_PERMISSIONS,
@@ -17,18 +19,23 @@ import {
   type AppSettings,
   type AttendanceRecord,
   type AttendanceStatus,
+  type CompanyPaymentAccount,
   type Department,
   type Designation,
+  type DisbursementStatus,
   type Employee,
   type LoginEventType,
   type LoginHistoryEntry,
   type MonthConfig,
   type MonthlyAdjustment,
+  type PaymentMethodCategory,
+  type PaymentMethodDefinition,
   type PermissionLevel,
   type PermissionModule,
   type RoleDefinition,
   type RolePermissions,
   type RosterEntry,
+  type SalaryDisbursement,
   type SalaryGrade,
   type ShiftColorKey,
   type ShiftDefinition,
@@ -288,6 +295,54 @@ db.exec(`
     userAgent TEXT DEFAULT '',
     createdAt TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS payment_methods (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    nameEn TEXT NOT NULL,
+    nameBn TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('bank', 'mfs', 'cash', 'other')) DEFAULT 'other',
+    requiresAccountNumber INTEGER NOT NULL DEFAULT 1,
+    requiresBankDetails INTEGER NOT NULL DEFAULT 0,
+    isActive INTEGER NOT NULL DEFAULT 1,
+    isSystem INTEGER NOT NULL DEFAULT 0,
+    sortOrder INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS company_payment_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,
+    paymentMethodId INTEGER NOT NULL,
+    bankOrProviderName TEXT DEFAULT '',
+    branchName TEXT DEFAULT '',
+    accountName TEXT DEFAULT '',
+    accountNumber TEXT DEFAULT '',
+    routingNumber TEXT DEFAULT '',
+    isDefault INTEGER NOT NULL DEFAULT 0,
+    isActive INTEGER NOT NULL DEFAULT 1,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL,
+    FOREIGN KEY(paymentMethodId) REFERENCES payment_methods(id) ON DELETE RESTRICT
+  );
+
+  CREATE TABLE IF NOT EXISTS salary_disbursements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monthKey TEXT NOT NULL,
+    employeeId TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('paid', 'unpaid')) DEFAULT 'unpaid',
+    paidAmount REAL NOT NULL DEFAULT 0,
+    paymentMethodId INTEGER DEFAULT NULL,
+    companyAccountId INTEGER DEFAULT NULL,
+    paymentDate TEXT DEFAULT '',
+    referenceNo TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    updatedBy TEXT DEFAULT '',
+    updatedAt TEXT NOT NULL,
+    UNIQUE(monthKey, employeeId),
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
 `);
 
 function ensureEmployeeColumns(): void {
@@ -364,6 +419,24 @@ function ensureEmployeeColumns(): void {
   }
   if (!existing.has('attendanceBonusAmount')) {
     db.exec('ALTER TABLE employees ADD COLUMN attendanceBonusAmount REAL DEFAULT NULL');
+  }
+  if (!existing.has('paymentMethodId')) {
+    db.exec('ALTER TABLE employees ADD COLUMN paymentMethodId INTEGER DEFAULT NULL');
+  }
+  if (!existing.has('bankName')) {
+    db.exec("ALTER TABLE employees ADD COLUMN bankName TEXT DEFAULT ''");
+  }
+  if (!existing.has('branchName')) {
+    db.exec("ALTER TABLE employees ADD COLUMN branchName TEXT DEFAULT ''");
+  }
+  if (!existing.has('accountHolderName')) {
+    db.exec("ALTER TABLE employees ADD COLUMN accountHolderName TEXT DEFAULT ''");
+  }
+  if (!existing.has('accountNumber')) {
+    db.exec("ALTER TABLE employees ADD COLUMN accountNumber TEXT DEFAULT ''");
+  }
+  if (!existing.has('routingNumber')) {
+    db.exec("ALTER TABLE employees ADD COLUMN routingNumber TEXT DEFAULT ''");
   }
 }
 
@@ -1341,6 +1414,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   currency: 'BDT',
   currencySymbol: '',
   language: 'en',
+  bankAdvice: {
+    preparedByName: '',
+    preparedByTitle: 'HR & Payroll Officer',
+    checkedByName: '',
+    checkedByTitle: 'Accounts Manager',
+    authorizedByName: '',
+    authorizedByTitle: 'Managing Director / Director',
+    defaultSubject: 'Request for Salary Disbursement via Bank Transfer / MFS',
+    defaultFooterNote: 'Please debit our company account and credit the respective employee accounts as listed above.',
+  },
 };
 
 export function getSettings(): AppSettings {
@@ -1738,14 +1821,317 @@ function ensureNumericPunchCardIdsV1(): void {
   }
 }
 
+export const DEFAULT_PAYMENT_METHODS: Array<Omit<PaymentMethodDefinition, 'id' | 'employeeCount' | 'createdAt' | 'updatedAt'>> = [
+  {
+    code: 'bank',
+    nameEn: 'Bank Transfer',
+    nameBn: 'ব্যাংক ট্রান্সফার',
+    category: 'bank',
+    requiresAccountNumber: true,
+    requiresBankDetails: true,
+    isActive: true,
+    isSystem: true,
+    sortOrder: 1,
+  },
+  {
+    code: 'bkash',
+    nameEn: 'bKash',
+    nameBn: 'বিকাশ (bKash)',
+    category: 'mfs',
+    requiresAccountNumber: true,
+    requiresBankDetails: false,
+    isActive: true,
+    isSystem: true,
+    sortOrder: 2,
+  },
+  {
+    code: 'nagad',
+    nameEn: 'Nagad',
+    nameBn: 'নগদ (Nagad)',
+    category: 'mfs',
+    requiresAccountNumber: true,
+    requiresBankDetails: false,
+    isActive: true,
+    isSystem: true,
+    sortOrder: 3,
+  },
+  {
+    code: 'rocket',
+    nameEn: 'Rocket',
+    nameBn: 'রকেট (Rocket)',
+    category: 'mfs',
+    requiresAccountNumber: true,
+    requiresBankDetails: false,
+    isActive: true,
+    isSystem: true,
+    sortOrder: 4,
+  },
+  {
+    code: 'cash',
+    nameEn: 'Cash in Hand',
+    nameBn: 'নগদ ক্যাশ',
+    category: 'cash',
+    requiresAccountNumber: false,
+    requiresBankDetails: false,
+    isActive: true,
+    isSystem: true,
+    sortOrder: 5,
+  },
+];
+
+export function ensurePaymentMethodsInitialized(): void {
+  const now = new Date().toISOString();
+  const countRow = db.prepare('SELECT COUNT(*) as cnt FROM payment_methods').get() as {cnt: number};
+  if (countRow.cnt === 0) {
+    const insertStmt = db.prepare(`
+      INSERT OR IGNORE INTO payment_methods (
+        code, nameEn, nameBn, category, requiresAccountNumber, requiresBankDetails,
+        isActive, isSystem, sortOrder, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const pm of DEFAULT_PAYMENT_METHODS) {
+      insertStmt.run(
+        pm.code,
+        pm.nameEn,
+        pm.nameBn,
+        pm.category,
+        pm.requiresAccountNumber ? 1 : 0,
+        pm.requiresBankDetails ? 1 : 0,
+        pm.isActive ? 1 : 0,
+        pm.isSystem ? 1 : 0,
+        pm.sortOrder,
+        now,
+        now
+      );
+    }
+  }
+}
+
+export function ensureLegacyBankInfoMigratedV1(): void {
+  const rows = db
+    .prepare(
+      `SELECT id, employeeId, name, bankInfo, paymentMethodId, bankName, accountHolderName, accountNumber
+       FROM employees
+       WHERE paymentMethodId IS NULL`
+    )
+    .all() as unknown as Array<{
+      id: number;
+      employeeId: string;
+      name: string;
+      bankInfo: string;
+      paymentMethodId: number | null;
+      bankName: string;
+      accountHolderName: string;
+      accountNumber: string;
+    }>;
+
+  if (rows.length === 0) return;
+
+  const methods = listPaymentMethods();
+  const byCode = new Map(methods.map((m) => [m.code.toLowerCase(), m]));
+  const updateStmt = db.prepare(`
+    UPDATE employees
+    SET paymentMethodId = ?,
+        bankName = ?,
+        accountHolderName = ?,
+        accountNumber = ?,
+        bankInfo = ?
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN');
+  try {
+    for (const row of rows) {
+      const parsed = parseLegacyBankInfo(row.bankInfo);
+      const matched = byCode.get(parsed.methodCode) || byCode.get('cash') || methods[0];
+      if (!matched) continue;
+      const bankName = (row.bankName || '').trim() || parsed.bankName || (matched.category === 'mfs' ? matched.nameEn : '');
+      const accountNumber =
+        matched.category === 'cash'
+          ? ''
+          : (row.accountNumber || '').trim() || parsed.accountNumber;
+      const accountHolderName =
+        matched.category === 'cash'
+          ? ''
+          : (row.accountHolderName || '').trim() || row.name;
+      const summary = formatStructuredBankSummary(
+        {
+          paymentMethodId: matched.id,
+          bankName,
+          accountNumber,
+          bankInfo: row.bankInfo,
+        },
+        methods
+      );
+      updateStmt.run(matched.id, bankName, accountHolderName, accountNumber, summary || row.bankInfo || '', row.id);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function listPaymentMethods(): PaymentMethodDefinition[] {
+  const counts = db
+    .prepare(
+      `SELECT paymentMethodId, COUNT(*) as cnt
+       FROM employees
+       WHERE paymentMethodId IS NOT NULL
+       GROUP BY paymentMethodId`
+    )
+    .all() as unknown as Array<{paymentMethodId: number; cnt: number}>;
+  const countMap = new Map(counts.map((c) => [Number(c.paymentMethodId), Number(c.cnt)]));
+
+  const rows = db
+    .prepare('SELECT * FROM payment_methods ORDER BY sortOrder ASC, id ASC')
+    .all() as unknown as Array<Record<string, unknown>>;
+
+  return rows.map((row) => {
+    const id = Number(row.id);
+    const cat = String(row.category || 'other');
+    const category: PaymentMethodCategory =
+      cat === 'bank' || cat === 'mfs' || cat === 'cash' ? cat : 'other';
+    return {
+      id,
+      code: String(row.code || ''),
+      nameEn: String(row.nameEn || ''),
+      nameBn: String(row.nameBn || ''),
+      category,
+      requiresAccountNumber: row.requiresAccountNumber !== 0,
+      requiresBankDetails: row.requiresBankDetails === 1,
+      isActive: row.isActive !== 0,
+      isSystem: row.isSystem === 1,
+      sortOrder: Number(row.sortOrder) || 0,
+      employeeCount: countMap.get(id) || 0,
+      createdAt: String(row.createdAt || ''),
+      updatedAt: String(row.updatedAt || ''),
+    };
+  });
+}
+
+export function getPaymentMethodById(id: number): PaymentMethodDefinition | null {
+  return listPaymentMethods().find((m) => m.id === id) || null;
+}
+
+export function listCompanyPaymentAccounts(): CompanyPaymentAccount[] {
+  const rows = db
+    .prepare('SELECT * FROM company_payment_accounts ORDER BY isDefault DESC, isActive DESC, id ASC')
+    .all() as unknown as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    label: String(row.label || ''),
+    paymentMethodId: Number(row.paymentMethodId),
+    bankOrProviderName: String(row.bankOrProviderName || ''),
+    branchName: String(row.branchName || ''),
+    accountName: String(row.accountName || ''),
+    accountNumber: String(row.accountNumber || ''),
+    routingNumber: String(row.routingNumber || ''),
+    isDefault: row.isDefault === 1,
+    isActive: row.isActive !== 0,
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+  }));
+}
+
+export function getMonthDisbursements(monthKey: string): SalaryDisbursement[] {
+  const rows = db
+    .prepare(
+      `SELECT id, monthKey, employeeId, status, paidAmount, paymentMethodId, companyAccountId,
+              COALESCE(paymentDate, '') as paymentDate,
+              COALESCE(referenceNo, '') as referenceNo,
+              COALESCE(note, '') as note,
+              COALESCE(updatedBy, '') as updatedBy,
+              updatedAt
+       FROM salary_disbursements
+       WHERE monthKey = ?
+       ORDER BY employeeId ASC`
+    )
+    .all(monthKey) as unknown as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    monthKey: String(row.monthKey),
+    employeeId: String(row.employeeId),
+    status: row.status === 'paid' ? 'paid' : 'unpaid',
+    paidAmount: Number(row.paidAmount) || 0,
+    paymentMethodId: row.paymentMethodId != null ? Number(row.paymentMethodId) : null,
+    companyAccountId: row.companyAccountId != null ? Number(row.companyAccountId) : null,
+    paymentDate: String(row.paymentDate || ''),
+    referenceNo: String(row.referenceNo || ''),
+    note: String(row.note || ''),
+    updatedBy: String(row.updatedBy || ''),
+    updatedAt: String(row.updatedAt || ''),
+  }));
+}
+
+export function upsertDisbursementsBatch(
+  entries: Array<{
+    monthKey: string;
+    employeeId: string;
+    status: DisbursementStatus;
+    paidAmount: number;
+    paymentMethodId: number | null;
+    companyAccountId: number | null;
+    paymentDate: string;
+    referenceNo: string;
+    note: string;
+    updatedBy: string;
+  }>
+): number {
+  if (entries.length === 0) return 0;
+  const now = new Date().toISOString();
+  const stmt = db.prepare(`
+    INSERT INTO salary_disbursements (
+      monthKey, employeeId, status, paidAmount, paymentMethodId, companyAccountId,
+      paymentDate, referenceNo, note, updatedBy, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(monthKey, employeeId) DO UPDATE SET
+      status = excluded.status,
+      paidAmount = excluded.paidAmount,
+      paymentMethodId = excluded.paymentMethodId,
+      companyAccountId = excluded.companyAccountId,
+      paymentDate = excluded.paymentDate,
+      referenceNo = excluded.referenceNo,
+      note = excluded.note,
+      updatedBy = excluded.updatedBy,
+      updatedAt = excluded.updatedAt
+  `);
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const e of entries) {
+      stmt.run(
+        e.monthKey,
+        e.employeeId,
+        e.status === 'paid' ? 'paid' : 'unpaid',
+        e.status === 'paid' ? Math.max(0, round2(Number(e.paidAmount) || 0)) : 0,
+        e.paymentMethodId,
+        e.companyAccountId,
+        e.status === 'paid' ? e.paymentDate : '',
+        e.status === 'paid' ? e.referenceNo : '',
+        e.note,
+        e.updatedBy,
+        now
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  bumpDataRevision();
+  return entries.length;
+}
+
 export function seedInitialDataIfNeeded(): void {
   ensureRolesInitialized();
   ensureDepartmentsInitialized();
   ensureDesignationsInitialized();
   ensureSalaryGradesInitialized();
   ensureShiftsInitialized();
+  ensurePaymentMethodsInitialized();
   ensureEnglishLabelsMigrationV1();
   ensureNumericPunchCardIdsV1();
+  ensureLegacyBankInfoMigratedV1();
 
   const seeded = db.prepare("SELECT value FROM meta WHERE key = 'seeded_v1'").get();
   if (seeded) {
@@ -1807,6 +2193,12 @@ export function listEmployees(): Employee[] {
     transportAllowance: Number(row.transportAllowance) || 0,
     otherAllowance: Number(row.otherAllowance) || 0,
     bankInfo: String(row.bankInfo || ''),
+    paymentMethodId: row.paymentMethodId != null ? Number(row.paymentMethodId) : null,
+    bankName: String(row.bankName || ''),
+    branchName: String(row.branchName || ''),
+    accountHolderName: String(row.accountHolderName || ''),
+    accountNumber: String(row.accountNumber || ''),
+    routingNumber: String(row.routingNumber || ''),
     status: row.status === 'Inactive' ? 'Inactive' : 'Active',
     photo: String(row.photo || ''),
     dob: String(row.dob || ''),
@@ -1964,10 +2356,89 @@ export function bulkAssignDefaultShiftAndOffDays(params: {
   }
 }
 
+export const ONBOARDING_META_KEY = 'onboarding_choice_status';
+export type OnboardingChoiceStatus = 'pending' | 'loaded_demo' | 'skipped_clean';
+
+export function getDemoDatabasePath(): string | null {
+  const candidates = [
+    process.env.DEMO_DB_PATH ? path.resolve(process.env.DEMO_DB_PATH) : '',
+    path.resolve(process.cwd(), 'samples', 'demo.db'),
+    path.resolve(process.cwd(), 'demo.db'),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // ignore unreadable candidate path
+    }
+  }
+  return null;
+}
+
+export function getOnboardingStatus(): {
+  status: OnboardingChoiceStatus;
+  needsOnboardingChoice: boolean;
+  demoDbAvailable: boolean;
+} {
+  const row = db
+    .prepare('SELECT value FROM meta WHERE key = ?')
+    .get(ONBOARDING_META_KEY) as {value?: string} | undefined;
+  const empCount = Number(
+    (db.prepare('SELECT COUNT(*) as cnt FROM employees').get() as {cnt: number} | undefined)?.cnt ?? 0
+  );
+  const demoDbAvailable = Boolean(getDemoDatabasePath());
+
+  if (row?.value === 'loaded_demo' || row?.value === 'skipped_clean') {
+    return {
+      status: row.value,
+      needsOnboardingChoice: false,
+      demoDbAvailable,
+    };
+  }
+  if (empCount > 0) {
+    return {
+      status: 'loaded_demo',
+      needsOnboardingChoice: false,
+      demoDbAvailable,
+    };
+  }
+  return {
+    status: 'pending',
+    needsOnboardingChoice: true,
+    demoDbAvailable,
+  };
+}
+
+export function markOnboardingChoice(
+  choice: 'loaded_demo' | 'skipped_clean',
+  actorUsername = ''
+): void {
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+    ONBOARDING_META_KEY,
+    choice
+  );
+  if (choice === 'skipped_clean') {
+    const now = new Date();
+    addAuditLog(
+      getMonthKey(now.getFullYear(), now.getMonth() + 1),
+      'ONBOARDING_SKIPPED',
+      'Administrator chose clean fresh installation without loading demo.db',
+      actorUsername
+    );
+  }
+  bumpDataRevision();
+}
+
 export function resetAllApplicationData(): void {
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN');
   try {
+    db.prepare('DELETE FROM salary_disbursements').run();
+    db.prepare('DELETE FROM company_payment_accounts').run();
+    db.prepare('DELETE FROM payment_methods').run();
     db.prepare('DELETE FROM roster_entries').run();
     db.prepare('DELETE FROM attendance').run();
     db.prepare('DELETE FROM monthly_adjustments').run();
@@ -1982,7 +2453,7 @@ export function resetAllApplicationData(): void {
     db.prepare('DELETE FROM meta').run();
 
     try {
-      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'attendance', 'monthly_adjustments', 'roster_entries', 'audit_logs')").run();
+      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'attendance', 'monthly_adjustments', 'roster_entries', 'audit_logs')").run();
     } catch {
       // sqlite_sequence table may not exist if no rows were written
     }
@@ -2001,6 +2472,12 @@ export function resetAllApplicationData(): void {
   ensureShiftsInitialized();
   seedInitialDataIfNeeded();
 
+  // Explicit factory reset yields a clean production state unless user explicitly clicks Load Demo
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+    ONBOARDING_META_KEY,
+    'skipped_clean'
+  );
+
   const now = new Date();
   const curMonthKey = getMonthKey(now.getFullYear(), now.getMonth() + 1);
   addAuditLog(
@@ -2008,6 +2485,7 @@ export function resetAllApplicationData(): void {
     'FACTORY_RESET',
     'Reset all application data and restored factory defaults'
   );
+  bumpDataRevision();
 }
 
 export interface CustomResetCategories {
@@ -2020,11 +2498,15 @@ export interface CustomResetCategories {
 }
 
 export interface DatabaseResetSummary {
+  demoDbAvailable: boolean;
+  onboardingStatus: OnboardingChoiceStatus;
   counts: {
     employees: number;
     attendance: number;
     rosterEntries: number;
     adjustments: number;
+    disbursements: number;
+    companyAccounts: number;
     departments: number;
     designations: number;
     shifts: number;
@@ -2045,11 +2527,15 @@ export function getDatabaseResetSummary(): DatabaseResetSummary {
   const getCount = (sql: string) =>
     Number((db.prepare(sql).get() as {cnt: number} | undefined)?.cnt ?? 0);
 
+  const onboarding = getOnboardingStatus();
+
   const counts = {
     employees: getCount('SELECT COUNT(*) as cnt FROM employees'),
     attendance: getCount('SELECT COUNT(*) as cnt FROM attendance'),
     rosterEntries: getCount('SELECT COUNT(*) as cnt FROM roster_entries'),
     adjustments: getCount('SELECT COUNT(*) as cnt FROM monthly_adjustments'),
+    disbursements: getCount('SELECT COUNT(*) as cnt FROM salary_disbursements'),
+    companyAccounts: getCount('SELECT COUNT(*) as cnt FROM company_payment_accounts'),
     departments: getCount('SELECT COUNT(*) as cnt FROM departments'),
     designations: getCount('SELECT COUNT(*) as cnt FROM designations'),
     shifts: getCount('SELECT COUNT(*) as cnt FROM shifts'),
@@ -2068,6 +2554,8 @@ export function getDatabaseResetSummary(): DatabaseResetSummary {
        SELECT monthKey FROM roster_entries
        UNION
        SELECT monthKey FROM monthly_adjustments
+       UNION
+       SELECT monthKey FROM salary_disbursements
        UNION
        SELECT monthKey FROM audit_logs
        ORDER BY monthKey DESC`
@@ -2092,7 +2580,12 @@ export function getDatabaseResetSummary(): DatabaseResetSummary {
       };
     });
 
-  return {counts, availableMonths};
+  return {
+    demoDbAvailable: onboarding.demoDbAvailable,
+    onboardingStatus: onboarding.status,
+    counts,
+    availableMonths,
+  };
 }
 
 export function executeCustomReset(params: {
@@ -2143,13 +2636,16 @@ export function executeCustomReset(params: {
     if (clearAdjustments) {
       if (scopedMonthKey) {
         db.prepare('DELETE FROM monthly_adjustments WHERE monthKey = ?').run(scopedMonthKey);
+        db.prepare('DELETE FROM salary_disbursements WHERE monthKey = ?').run(scopedMonthKey);
       } else {
         db.prepare('DELETE FROM monthly_adjustments').run();
+        db.prepare('DELETE FROM salary_disbursements').run();
       }
-      clearedSections.push('OT, Bonus & Deductions');
+      clearedSections.push('OT, Bonus, Disbursements & Deductions');
     }
 
     if (clearEmployees) {
+      db.prepare('DELETE FROM salary_disbursements').run();
       db.prepare('DELETE FROM employees').run();
       clearedSections.push('Employees');
     }
@@ -2174,6 +2670,7 @@ export function executeCustomReset(params: {
     }
 
     if (clearSettings) {
+      db.prepare('DELETE FROM company_payment_accounts').run();
       const neutralSettings: AppSettings = {
         ...DEFAULT_SETTINGS,
         factoryName: 'My Company',
@@ -2181,7 +2678,7 @@ export function executeCustomReset(params: {
         factoryLogo: '',
       };
       saveSettings(neutralSettings);
-      clearedSections.push('Company Settings & Payroll Defaults');
+      clearedSections.push('Company Settings, Bank Accounts & Payroll Defaults');
     }
 
     if (clearAuditAndLocks) {
@@ -2198,14 +2695,19 @@ export function executeCustomReset(params: {
     // Keep initialization flags intact so empty resets remain empty on restart
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('english_labels_migrated_v1', '1')").run();
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+      ONBOARDING_META_KEY,
+      'skipped_clean'
+    );
 
     // Reset autoincrement counters for completely cleared global tables
     if (!scopedMonthKey) {
       const seqTargets: string[] = [];
       if (clearAttendance) seqTargets.push('attendance', 'roster_entries');
-      if (clearAdjustments) seqTargets.push('monthly_adjustments');
-      if (clearEmployees) seqTargets.push('employees');
+      if (clearAdjustments) seqTargets.push('monthly_adjustments', 'salary_disbursements');
+      if (clearEmployees) seqTargets.push('employees', 'salary_disbursements');
       if (clearOrgStructure) seqTargets.push('departments', 'designations', 'shifts', 'salary_grades');
+      if (clearSettings) seqTargets.push('company_payment_accounts');
       if (clearAuditAndLocks) seqTargets.push('audit_logs');
       if (seqTargets.length > 0) {
         try {
@@ -2785,6 +3287,11 @@ export interface PayrollBackupData {
   attendance?: Array<Record<string, unknown>>;
   rosterEntries?: Array<Record<string, unknown>>;
   monthlyAdjustments?: Array<Record<string, unknown>>;
+  paymentMethods?: Array<Record<string, unknown>>;
+  companyPaymentAccounts?: Array<Record<string, unknown>>;
+  salaryDisbursements?: Array<Record<string, unknown>>;
+  customRoles?: Array<Record<string, unknown>>;
+  auditLogs?: Array<Record<string, unknown>>;
 }
 
 const SQLITE_HEADER_MAGIC = 'SQLite format 3\0';
@@ -2815,11 +3322,13 @@ function sanitizeRestoreText(val: unknown, maxLen = 200): string {
   return val.trim().slice(0, maxLen);
 }
 
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
 function sanitizeImageDataUrl(val: unknown): string {
   if (typeof val !== 'string') return '';
   const trimmed = val.trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('data:image/') && trimmed.length <= 2_500_000) {
+  if (!trimmed || trimmed.length > 2_500_000) return '';
+  if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) {
     return trimmed;
   }
   return '';
@@ -2867,6 +3376,7 @@ export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
   try {
     fs.writeFileSync(tempPath, buffer, {mode: 0o600});
     srcDb = new DatabaseSync(tempPath, {readOnly: true});
+    srcDb.exec('PRAGMA trusted_schema = OFF;');
 
     const integrityRows = srcDb
       .prepare('PRAGMA integrity_check;')
@@ -2905,6 +3415,13 @@ export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
     const readAll = (sql: string) =>
       srcDb!.prepare(sql).all() as unknown as Array<Record<string, unknown>>;
 
+    const safeReadOptionalTable = (tableName: string, sql: string) => {
+      const exists = srcDb!
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(tableName);
+      return exists ? readAll(sql) : [];
+    };
+
     return {
       settings,
       departments: readAll('SELECT * FROM departments ORDER BY id ASC'),
@@ -2916,6 +3433,17 @@ export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
       attendance: readAll('SELECT * FROM attendance'),
       rosterEntries: readAll('SELECT * FROM roster_entries'),
       monthlyAdjustments: readAll('SELECT * FROM monthly_adjustments'),
+      paymentMethods: safeReadOptionalTable('payment_methods', 'SELECT * FROM payment_methods ORDER BY sortOrder ASC, id ASC'),
+      companyPaymentAccounts: safeReadOptionalTable('company_payment_accounts', 'SELECT * FROM company_payment_accounts ORDER BY id ASC'),
+      salaryDisbursements: safeReadOptionalTable('salary_disbursements', 'SELECT * FROM salary_disbursements'),
+      customRoles: safeReadOptionalTable('roles', 'SELECT * FROM roles WHERE isSystem = 0 ORDER BY id ASC'),
+      auditLogs: safeReadOptionalTable(
+        'audit_logs',
+        `SELECT monthKey, action, details, actorUsername, targetUsername, createdAt
+         FROM audit_logs
+         WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
+         ORDER BY id ASC LIMIT 250`
+      ),
     };
   } finally {
     if (srcDb) {
@@ -2927,6 +3455,8 @@ export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
     }
     try {
       fs.rmSync(tempPath, {force: true});
+      fs.rmSync(`${tempPath}-wal`, {force: true});
+      fs.rmSync(`${tempPath}-shm`, {force: true});
     } catch {
       // ignore temp file cleanup errors
     }
@@ -2939,6 +3469,7 @@ export function restorePayrollDataPayload(
     mode: RestoreMode;
     format: 'DB' | 'JSON';
     actorUsername?: string;
+    includeCustomRolesAndAudits?: boolean;
   }
 ): {restoredEmployees: number; mode: RestoreMode} {
   if (!payload || !Array.isArray(payload.employees)) {
@@ -2946,57 +3477,65 @@ export function restorePayrollDataPayload(
   }
 
   const mode: RestoreMode = options.mode === 'merge' ? 'merge' : 'replace';
-  const {
-    settings,
-    departments = [],
-    designations = [],
-    salaryGrades = [],
-    shifts = [],
-    employees = [],
-    monthConfigs = [],
-    attendance = [],
-    rosterEntries = [],
-    monthlyAdjustments = [],
-  } = payload;
+    const {
+      settings,
+      departments = [],
+      designations = [],
+      salaryGrades = [],
+      shifts = [],
+      employees = [],
+      monthConfigs = [],
+      attendance = [],
+      rosterEntries = [],
+      monthlyAdjustments = [],
+      paymentMethods = [],
+      companyPaymentAccounts = [],
+      salaryDisbursements = [],
+      customRoles = [],
+      auditLogs = [],
+    } = payload;
 
-  const now = new Date().toISOString();
-  let restoredEmployees = 0;
-  const touchedMonthKeys = new Set<string>();
+    const now = new Date().toISOString();
+    let restoredEmployees = 0;
+    const touchedMonthKeys = new Set<string>();
 
-  db.exec('PRAGMA foreign_keys = OFF;');
-  db.exec('BEGIN IMMEDIATE;');
-  try {
-    const validEmployeeIds = new Set<string>();
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      const validEmployeeIds = new Set<string>();
 
-    if (mode === 'replace') {
-      db.exec('DELETE FROM roster_entries');
-      db.exec('DELETE FROM attendance');
-      db.exec('DELETE FROM monthly_adjustments');
-      db.exec('DELETE FROM month_configs');
-      db.exec('DELETE FROM employees');
-      db.exec('DELETE FROM salary_grades');
-      db.exec('DELETE FROM shifts');
-      db.exec('DELETE FROM departments');
-      db.exec('DELETE FROM designations');
-      db.exec(
-        "DELETE FROM audit_logs WHERE NOT (action LIKE 'USER_%' OR action LIKE 'ROLE_%' OR action LIKE 'AUTH_%' OR action LIKE 'SESSION_%')"
-      );
-
-      try {
+      if (mode === 'replace') {
+        db.exec('DELETE FROM salary_disbursements');
+        db.exec('DELETE FROM company_payment_accounts');
+        db.exec('DELETE FROM payment_methods');
+        db.exec('DELETE FROM roster_entries');
+        db.exec('DELETE FROM attendance');
+        db.exec('DELETE FROM monthly_adjustments');
+        db.exec('DELETE FROM month_configs');
+        db.exec('DELETE FROM employees');
+        db.exec('DELETE FROM salary_grades');
+        db.exec('DELETE FROM shifts');
+        db.exec('DELETE FROM departments');
+        db.exec('DELETE FROM designations');
         db.exec(
-          "DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'attendance', 'monthly_adjustments', 'roster_entries')"
+          "DELETE FROM audit_logs WHERE NOT (action LIKE 'USER_%' OR action LIKE 'ROLE_%' OR action LIKE 'AUTH_%' OR action LIKE 'SESSION_%')"
         );
-      } catch {
-        // sqlite_sequence may not exist yet
-      }
 
-      if (settings && typeof settings === 'object') {
-        saveSettings({
-          ...DEFAULT_SETTINGS,
-          ...settings,
-          factoryLogo: sanitizeImageDataUrl(settings.factoryLogo),
-        });
-      }
+        try {
+          db.exec(
+            "DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'attendance', 'monthly_adjustments', 'roster_entries')"
+          );
+        } catch {
+          // sqlite_sequence may not exist yet
+        }
+
+        if (settings && typeof settings === 'object') {
+          saveSettings({
+            ...DEFAULT_SETTINGS,
+            ...settings,
+            factoryLogo: sanitizeImageDataUrl(settings.factoryLogo),
+          });
+        }
     } else {
       const existingSetting = db.prepare('SELECT id FROM settings WHERE id = 1').get();
       if (!existingSetting && settings && typeof settings === 'object') {
@@ -3170,16 +3709,107 @@ export function restorePayrollDataPayload(
       }
     }
 
+    const paymentMethodIdMap = new Map<number, number>();
+    if (paymentMethods.length > 0) {
+      const findPmByCode = db.prepare('SELECT id FROM payment_methods WHERE LOWER(code) = LOWER(?)');
+      const insertPm = db.prepare(`
+        INSERT INTO payment_methods (
+          code, nameEn, nameBn, category, requiresAccountNumber, requiresBankDetails,
+          isActive, isSystem, sortOrder, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const updatePm = db.prepare(`
+        UPDATE payment_methods
+        SET nameEn = ?, nameBn = ?, category = ?, requiresAccountNumber = ?, requiresBankDetails = ?,
+            isActive = ?, sortOrder = ?, updatedAt = ?
+        WHERE id = ?
+      `);
+      for (const pm of paymentMethods) {
+        const code = sanitizeRestoreText(pm.code, 40).toLowerCase();
+        const nameEn = sanitizeRestoreText(pm.nameEn, 80);
+        if (!code || !nameEn) continue;
+        const nameBn = sanitizeRestoreText(pm.nameBn, 80) || nameEn;
+        const rawCat = sanitizeRestoreText(pm.category, 20);
+        const category: PaymentMethodCategory =
+          rawCat === 'bank' || rawCat === 'mfs' || rawCat === 'cash' ? rawCat : 'other';
+        const reqAcc = pm.requiresAccountNumber === false || pm.requiresAccountNumber === 0 ? 0 : 1;
+        const reqBank = pm.requiresBankDetails === true || pm.requiresBankDetails === 1 ? 1 : 0;
+        const isActive = pm.isActive === false || pm.isActive === 0 ? 0 : 1;
+        const isSystem = pm.isSystem === true || pm.isSystem === 1 ? 1 : 0;
+        const sortOrder = Math.max(0, Number(pm.sortOrder) || 0);
+        const oldPmId = normalizePositiveInt(pm.id);
+        const existingPm = findPmByCode.get(code) as {id: number} | undefined;
+        let targetPmId: number;
+        if (existingPm) {
+          updatePm.run(nameEn, nameBn, category, reqAcc, reqBank, isActive, sortOrder, now, existingPm.id);
+          targetPmId = existingPm.id;
+        } else {
+          const info = insertPm.run(
+            code,
+            nameEn,
+            nameBn,
+            category,
+            reqAcc,
+            reqBank,
+            isActive,
+            isSystem,
+            sortOrder,
+            sanitizeRestoreText(pm.createdAt, 40) || now,
+            sanitizeRestoreText(pm.updatedAt, 40) || now
+          );
+          targetPmId = Number(info.lastInsertRowid);
+        }
+        if (oldPmId !== null) paymentMethodIdMap.set(oldPmId, targetPmId);
+      }
+    } else {
+      ensurePaymentMethodsInitialized();
+    }
+
+    const companyAccountIdMap = new Map<number, number>();
+    if (companyPaymentAccounts.length > 0) {
+      const insertAcc = db.prepare(`
+        INSERT INTO company_payment_accounts (
+          label, paymentMethodId, bankOrProviderName, branchName, accountName, accountNumber,
+          routingNumber, isDefault, isActive, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const acc of companyPaymentAccounts) {
+        const label = sanitizeRestoreText(acc.label, 100);
+        const rawPmId = normalizePositiveInt(acc.paymentMethodId);
+        const mappedPmId =
+          rawPmId !== null && paymentMethodIdMap.has(rawPmId)
+            ? paymentMethodIdMap.get(rawPmId)!
+            : (db.prepare('SELECT id FROM payment_methods ORDER BY sortOrder ASC LIMIT 1').get() as {id: number} | undefined)?.id;
+        if (!label || !mappedPmId) continue;
+        const oldAccId = normalizePositiveInt(acc.id);
+        const info = insertAcc.run(
+          label,
+          mappedPmId,
+          sanitizeRestoreText(acc.bankOrProviderName, 100),
+          sanitizeRestoreText(acc.branchName, 100),
+          sanitizeRestoreText(acc.accountName, 120),
+          sanitizeRestoreText(acc.accountNumber, 80),
+          sanitizeRestoreText(acc.routingNumber, 30),
+          acc.isDefault === true || acc.isDefault === 1 ? 1 : 0,
+          acc.isActive === false || acc.isActive === 0 ? 0 : 1,
+          sanitizeRestoreText(acc.createdAt, 40) || now,
+          sanitizeRestoreText(acc.updatedAt, 40) || now
+        );
+        if (oldAccId !== null) companyAccountIdMap.set(oldAccId, Number(info.lastInsertRowid));
+      }
+    }
+
     const upsertEmpStmt = db.prepare(`
       INSERT INTO employees (
         employeeId, name, guardianName, mobile, nidNumber, presentAddress, permanentAddress,
         staffCategory, salaryGradeId, defaultShiftId, defaultOffDays, department, designation, section,
         joiningDate, basicSalary, houseRent, medicalAllowance, transportAllowance, otherAllowance,
-        bankInfo, isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount, status,
+        bankInfo, paymentMethodId, bankName, branchName, accountHolderName, accountNumber, routingNumber,
+        isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount, status,
         photo, dob, gender, bloodGroup, emergencyContactName, emergencyContactMobile,
         emergencyContactRelation, nomineeName, nomineeRelation, nomineeMobile, nomineeNid,
         education, experienceDetails, punchCardId, createdAt, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(employeeId) DO UPDATE SET
         name = excluded.name,
         guardianName = excluded.guardianName,
@@ -3201,6 +3831,12 @@ export function restorePayrollDataPayload(
         transportAllowance = excluded.transportAllowance,
         otherAllowance = excluded.otherAllowance,
         bankInfo = excluded.bankInfo,
+        paymentMethodId = excluded.paymentMethodId,
+        bankName = excluded.bankName,
+        branchName = excluded.branchName,
+        accountHolderName = excluded.accountHolderName,
+        accountNumber = excluded.accountNumber,
+        routingNumber = excluded.routingNumber,
         isNightAllowanceEligible = excluded.isNightAllowanceEligible,
         isAttendanceBonusEligible = excluded.isAttendanceBonusEligible,
         attendanceBonusAmount = excluded.attendanceBonusAmount,
@@ -3265,6 +3901,17 @@ export function restorePayrollDataPayload(
         Math.max(0, Number(e.transportAllowance) || 0),
         Math.max(0, Number(e.otherAllowance) || 0),
         sanitizeRestoreText(e.bankInfo, 120),
+        (() => {
+          const rawPmId = normalizePositiveInt(e.paymentMethodId);
+          return rawPmId !== null && paymentMethodIdMap.has(rawPmId)
+            ? paymentMethodIdMap.get(rawPmId)!
+            : null;
+        })(),
+        sanitizeRestoreText(e.bankName, 100),
+        sanitizeRestoreText(e.branchName, 100),
+        sanitizeRestoreText(e.accountHolderName, 120),
+        sanitizeRestoreText(e.accountNumber, 80),
+        sanitizeRestoreText(e.routingNumber, 30),
         isNightEligible,
         isBonusEligible,
         e.attendanceBonusAmount != null && Number.isFinite(Number(e.attendanceBonusAmount))
@@ -3482,8 +4129,49 @@ export function restorePayrollDataPayload(
       touchedMonthKeys.add(mk);
     }
 
+    if (salaryDisbursements.length > 0) {
+      const upsertDisbStmt = db.prepare(`
+        INSERT INTO salary_disbursements (
+          monthKey, employeeId, status, paidAmount, paymentMethodId, companyAccountId,
+          paymentDate, referenceNo, note, updatedBy, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(monthKey, employeeId) DO UPDATE SET
+          status = excluded.status,
+          paidAmount = excluded.paidAmount,
+          paymentMethodId = excluded.paymentMethodId,
+          companyAccountId = excluded.companyAccountId,
+          paymentDate = excluded.paymentDate,
+          referenceNo = excluded.referenceNo,
+          note = excluded.note,
+          updatedBy = excluded.updatedBy,
+          updatedAt = excluded.updatedAt
+      `);
+      for (const d of salaryDisbursements) {
+        const mk = sanitizeRestoreText(d.monthKey, 10);
+        const empId = sanitizeRestoreText(d.employeeId, 40);
+        if (!mk || !empId || !validEmployeeIds.has(empId)) continue;
+        const rawPmId = normalizePositiveInt(d.paymentMethodId);
+        const rawAccId = normalizePositiveInt(d.companyAccountId);
+        upsertDisbStmt.run(
+          mk,
+          empId,
+          d.status === 'paid' ? 'paid' : 'unpaid',
+          Math.max(0, Number(d.paidAmount) || 0),
+          rawPmId !== null && paymentMethodIdMap.has(rawPmId) ? paymentMethodIdMap.get(rawPmId)! : null,
+          rawAccId !== null && companyAccountIdMap.has(rawAccId) ? companyAccountIdMap.get(rawAccId)! : null,
+          sanitizeRestoreText(d.paymentDate, 20),
+          sanitizeRestoreText(d.referenceNo, 100),
+          sanitizeRestoreText(d.note, 250),
+          sanitizeRestoreText(d.updatedBy, 80),
+          sanitizeRestoreText(d.updatedAt, 40) || now
+        );
+      }
+    }
+
     ensureDepartmentsInitialized();
     ensureDesignationsInitialized();
+    ensurePaymentMethodsInitialized();
+    ensureLegacyBankInfoMigratedV1();
     if (salaryGrades.length === 0) {
       ensureSalaryGradesInitialized();
     } else {
@@ -3497,9 +4185,86 @@ export function restorePayrollDataPayload(
     } else {
       db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('shifts_seeded_v1', '1')").run();
     }
+    if (options.includeCustomRolesAndAudits) {
+      if (customRoles.length > 0) {
+        ensureRolesInitialized();
+        const insertRoleStmt = db.prepare(`
+          INSERT OR IGNORE INTO roles (
+            slug, nameEn, nameBn, descriptionEn, descriptionBn, isSystem, permissions, createdAt, updatedAt
+          ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+        `);
+        for (const r of customRoles) {
+          const slug = sanitizeRestoreText(r.slug, 40).toLowerCase();
+          if (
+            !/^[a-z0-9_-]{2,40}$/.test(slug) ||
+            slug === 'admin' ||
+            slug === 'hr' ||
+            slug === 'accounts'
+          ) {
+            continue;
+          }
+          const nameEn = sanitizeRestoreText(r.nameEn, 80);
+          if (!nameEn) continue;
+          const nameBn = sanitizeRestoreText(r.nameBn, 80) || nameEn;
+          const descEn = sanitizeRestoreText(r.descriptionEn, 240);
+          const descBn = sanitizeRestoreText(r.descriptionBn, 240);
+          const perms = parseRolePermissionsJson(
+            typeof r.permissions === 'string' ? r.permissions : JSON.stringify(r.permissions || {}),
+            slug
+          );
+          insertRoleStmt.run(
+            slug,
+            nameEn,
+            nameBn,
+            descEn,
+            descBn,
+            JSON.stringify(perms),
+            sanitizeRestoreText(r.createdAt, 40) || now,
+            sanitizeRestoreText(r.updatedAt, 40) || now
+          );
+        }
+      }
+
+      if (auditLogs.length > 0) {
+        const insertAuditStmt = db.prepare(`
+          INSERT INTO audit_logs (monthKey, action, details, actorUsername, targetUsername, createdAt)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        for (const log of auditLogs) {
+          const action = sanitizeRestoreText(log.action, 60).toUpperCase();
+          const details = sanitizeRestoreText(log.details, 300);
+          const mk = sanitizeRestoreText(log.monthKey, 10);
+          if (
+            !action ||
+            !details ||
+            action.startsWith('USER_') ||
+            action.startsWith('ROLE_') ||
+            action.startsWith('AUTH_') ||
+            action.startsWith('SESSION_')
+          ) {
+            continue;
+          }
+          insertAuditStmt.run(
+            /^\d{4}-\d{2}$/.test(mk) ? mk : getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+            action,
+            details,
+            sanitizeRestoreText(log.actorUsername, 60),
+            sanitizeRestoreText(log.targetUsername, 60),
+            sanitizeRestoreText(log.createdAt, 40) || now
+          );
+        }
+      }
+    }
+
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('english_labels_migrated_v1', '1')").run();
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('zkteco_numeric_punch_card_v1', '1')").run();
+    if (restoredEmployees > 0) {
+      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+        ONBOARDING_META_KEY,
+        'loaded_demo'
+      );
+    }
 
     for (const mk of touchedMonthKeys) {
       refreshMonthHashIfUnlocked(mk);
@@ -3508,8 +4273,10 @@ export function restorePayrollDataPayload(
     const modeLabel = mode === 'merge' ? 'Replace & Merge' : 'Full Replace';
     addAuditLog(
       getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
-      'BACKUP_RESTORE',
-      `Restored ${options.format} backup (${modeLabel}) for ${restoredEmployees} employee(s) while preserving current users & roles`,
+      options.includeCustomRolesAndAudits ? 'DEMO_DB_LOAD' : 'BACKUP_RESTORE',
+      options.includeCustomRolesAndAudits
+        ? `Loaded ${restoredEmployees} demo employees & full multi-month showcase from demo.db (current user accounts preserved)`
+        : `Restored ${options.format} backup (${modeLabel}) for ${restoredEmployees} employee(s) while preserving current users & roles`,
       options.actorUsername || ''
     );
 
@@ -3524,5 +4291,32 @@ export function restorePayrollDataPayload(
   bumpDataRevision();
   return {restoredEmployees, mode};
 }
+
+export function loadDemoDatabase(actorUsername = ''): {
+  restoredEmployees: number;
+  demoDbPath: string;
+} {
+  const demoPath = getDemoDatabasePath();
+  if (!demoPath) {
+    throw new Error('Standalone demo.db snapshot file was not found on the server.');
+  }
+  const buffer = fs.readFileSync(demoPath);
+  const parsedData = readValidatedSqliteBackup(buffer);
+  const result = restorePayrollDataPayload(parsedData, {
+    mode: 'replace',
+    format: 'DB',
+    actorUsername,
+    includeCustomRolesAndAudits: true,
+  });
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+    ONBOARDING_META_KEY,
+    'loaded_demo'
+  );
+  return {
+    restoredEmployees: result.restoredEmployees,
+    demoDbPath: demoPath,
+  };
+}
+
 
 

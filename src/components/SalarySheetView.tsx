@@ -79,6 +79,20 @@ export default function SalarySheetView({
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
   const [detailRow, setDetailRow] = useState<CalculatedSalaryRow | null>(null);
   const [viewMode, setViewMode] = useResponsiveViewMode();
+  const [compactMode, setCompactMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('payroll_salary_sheet_compact_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleSetCompactMode = (next: boolean) => {
+    setCompactMode(next);
+    try {
+      localStorage.setItem('payroll_salary_sheet_compact_v1', next ? '1' : '0');
+    } catch {}
+  };
 
   const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
   const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
@@ -400,7 +414,31 @@ export default function SalarySheetView({
             </>
           )}
         </div>
-        <ViewModeToggle mode={viewMode} onChange={setViewMode} language={settings.language} />
+        <div className="flex flex-wrap items-center gap-2">
+          {(viewMode !== 'card' && viewMode !== 'cards') && (
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => handleSetCompactMode(false)}
+                className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                  !compactMode ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {isEn ? 'Full View' : 'পূর্ণ ভিউ'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetCompactMode(true)}
+                className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                  compactMode ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {isEn ? 'Compact View' : 'সংক্ষিপ্ত ভিউ'}
+              </button>
+            </div>
+          )}
+          <ViewModeToggle mode={viewMode} onChange={setViewMode} language={settings.language} />
+        </div>
       </div>
 
       {/* Full 30-column Salary Sheet Table / Responsive Card View */}
@@ -526,16 +564,20 @@ export default function SalarySheetView({
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
               <tr>
                 <th className="px-2.5 py-2.5 text-center">#</th>
-                <th className="sticky left-0 z-10 bg-slate-50 px-2.5 py-2.5 border-r border-slate-200 print:static">ID</th>
-                <th className="px-2.5 py-2.5 min-w-[150px]">Employee Name</th>
-                <th className="px-2.5 py-2.5 min-w-[90px]">Category</th>
+                <th className="sticky left-0 z-20 w-[92px] min-w-[92px] bg-slate-50 px-2.5 py-2.5 border-r border-slate-200 print:static">
+                  ID
+                </th>
+                <th className="sticky left-[92px] z-20 min-w-[155px] bg-slate-50 px-2.5 py-2.5 border-r border-slate-200 print:static">
+                  Employee Name
+                </th>
+                {!compactMode && <th className="px-2.5 py-2.5 min-w-[90px]">Category</th>}
                 <th className="px-2.5 py-2.5 min-w-[110px]">Department</th>
-                <th className="px-2.5 py-2.5 min-w-[120px]">Designation</th>
+                {!compactMode && <th className="px-2.5 py-2.5 min-w-[120px]">Designation</th>}
                 <th className="px-2.5 py-2.5 text-right">Basic</th>
-                <th className="px-2.5 py-2.5 text-right">House Rent</th>
-                <th className="px-2.5 py-2.5 text-right">Medical</th>
-                <th className="px-2.5 py-2.5 text-right">Transport</th>
-                <th className="px-2.5 py-2.5 text-right">Other Allow.</th>
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">House Rent</th>}
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Medical</th>}
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Transport</th>}
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Other Allow.</th>}
                 <th className="px-2.5 py-2.5 text-right bg-slate-100">Gross Salary</th>
                 <th className="px-2 py-2.5 text-center">P</th>
                 <th className="px-2 py-2.5 text-center">A</th>
@@ -543,27 +585,31 @@ export default function SalarySheetView({
                 <th className="px-2 py-2.5 text-center">W</th>
                 <th className="px-2 py-2.5 text-center">L</th>
                 <th className="px-2 py-2.5 text-center">G</th>
-                <th className="px-2.5 py-2.5 text-right">Reg. OT Hr</th>
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Reg. OT Hr</th>}
                 <th className="px-2.5 py-2.5 text-right">Reg. OT Amt</th>
-                <th className="px-2.5 py-2.5 text-right">Hol. OT Hr</th>
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Hol. OT Hr</th>}
                 <th className="px-2.5 py-2.5 text-right">Hol. OT Amt</th>
-                <th className="px-2.5 py-2.5 text-right">Att. Bonus</th>
-                <th className="px-2.5 py-2.5 text-right">Fest. Bonus</th>
-                <th className="px-2.5 py-2.5 text-right">Prod. Bonus</th>
-                <th className="px-2.5 py-2.5 text-right">Night Allow.</th>
-                <th className="px-2.5 py-2.5 text-right">Other Bonus</th>
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Att. Bonus</th>}
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Fest. Bonus</th>}
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Prod. Bonus</th>}
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Night Allow.</th>}
+                {!compactMode && <th className="px-2.5 py-2.5 text-right">Other Bonus</th>}
                 <th className="px-2.5 py-2.5 text-right bg-slate-100">Total Bonus</th>
                 <th className="px-2.5 py-2.5 text-right text-rose-700">Att. Ded.</th>
                 <th className="px-2.5 py-2.5 text-right text-rose-700">Other Ded.</th>
-                <th className="px-2.5 py-2.5 text-right bg-teal-50 text-teal-900 font-bold">Net Salary</th>
-                <th className="px-2.5 py-2.5 text-center no-print">{isEn ? 'Actions' : 'বিস্তারিত'}</th>
+                <th className="sticky right-[72px] z-20 min-w-[105px] px-2.5 py-2.5 text-right bg-teal-50 text-teal-900 font-bold border-l border-teal-200 print:static">
+                  Net Salary
+                </th>
+                <th className="sticky right-0 z-20 w-[72px] min-w-[72px] px-2.5 py-2.5 text-center bg-slate-50 border-l border-slate-200 no-print">
+                  {isEn ? 'Actions' : 'বিস্তারিত'}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map((r, idx) => (
-                <tr key={r.employee.id} className="hover:bg-slate-50/80">
+                <tr key={r.employee.id} className="group bg-white hover:bg-slate-50">
                   <td className="font-mono-num px-2.5 py-2 text-center text-slate-500">{idx + 1}</td>
-                  <td className="sticky left-0 bg-white px-2.5 py-2 border-r border-slate-200 whitespace-nowrap print:static">
+                  <td className="sticky left-0 z-10 w-[92px] min-w-[92px] bg-white group-hover:bg-slate-50 px-2.5 py-2 border-r border-slate-200 whitespace-nowrap print:static">
                     <ClickableWorkerTrigger
                       employeeId={r.employee.employeeId}
                       label={r.employee.employeeId}
@@ -572,7 +618,7 @@ export default function SalarySheetView({
                       language={settings.language}
                     />
                   </td>
-                  <td className="px-2.5 py-2 whitespace-nowrap">
+                  <td className="sticky left-[92px] z-10 min-w-[155px] bg-white group-hover:bg-slate-50 px-2.5 py-2 border-r border-slate-200 whitespace-nowrap print:static">
                     <ClickableWorkerTrigger
                       employeeId={r.employee.employeeId}
                       label={r.employee.name}
@@ -581,18 +627,30 @@ export default function SalarySheetView({
                       language={settings.language}
                     />
                   </td>
-                  <td className="px-2.5 py-2 text-teal-700 font-medium whitespace-nowrap">
-                    {isEn
-                      ? STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)].en
-                      : STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)].bn}
-                  </td>
+                  {!compactMode && (
+                    <td className="px-2.5 py-2 text-teal-700 font-medium whitespace-nowrap">
+                      {isEn
+                        ? STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)].en
+                        : STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)].bn}
+                    </td>
+                  )}
                   <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">{r.employee.department}</td>
-                  <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">{r.employee.designation}</td>
+                  {!compactMode && (
+                    <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">{r.employee.designation}</td>
+                  )}
                   <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.basicSalary.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.houseRent.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.medicalAllowance.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.transportAllowance.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.otherAllowance.toFixed(2)}</td>
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.houseRent.toFixed(2)}</td>
+                  )}
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.medicalAllowance.toFixed(2)}</td>
+                  )}
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.transportAllowance.toFixed(2)}</td>
+                  )}
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.otherAllowance.toFixed(2)}</td>
+                  )}
                   <td className="font-mono-num px-2.5 py-2 text-right font-semibold bg-slate-50">{r.grossSalary.toFixed(2)}</td>
                   <td className="font-mono-num px-2 py-2 text-center text-emerald-700">{r.presentDays}</td>
                   <td className="font-mono-num px-2 py-2 text-center text-rose-700">{r.absentDays}</td>
@@ -600,28 +658,42 @@ export default function SalarySheetView({
                   <td className="font-mono-num px-2 py-2 text-center text-sky-700">{r.weeklyHolidayDays}</td>
                   <td className="font-mono-num px-2 py-2 text-center text-indigo-700">{r.paidLeaveDays}</td>
                   <td className="font-mono-num px-2 py-2 text-center text-violet-700">{r.publicHolidayDays}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{formatHours(r.totalRegularOtHours)}</td>
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{formatHours(r.totalRegularOtHours)}</td>
+                  )}
                   <td className="font-mono-num px-2.5 py-2 text-right">{r.regularOtAmount.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{formatHours(r.totalHolidayOtHours)}</td>
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{formatHours(r.totalHolidayOtHours)}</td>
+                  )}
                   <td className="font-mono-num px-2.5 py-2 text-right">{r.holidayOtAmount.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.attendanceBonus.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.festivalBonus.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.productionBonus.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.nightAllowance.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.otherBonus.toFixed(2)}</td>
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.attendanceBonus.toFixed(2)}</td>
+                  )}
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.festivalBonus.toFixed(2)}</td>
+                  )}
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.productionBonus.toFixed(2)}</td>
+                  )}
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.nightAllowance.toFixed(2)}</td>
+                  )}
+                  {!compactMode && (
+                    <td className="font-mono-num px-2.5 py-2 text-right">{r.otherBonus.toFixed(2)}</td>
+                  )}
                   <td className="font-mono-num px-2.5 py-2 text-right font-semibold bg-slate-50">{r.totalBonus.toFixed(2)}</td>
                   <td className="font-mono-num px-2.5 py-2 text-right text-rose-700">{r.attendanceDeduction.toFixed(2)}</td>
                   <td className="font-mono-num px-2.5 py-2 text-right text-rose-700">{r.otherDeduction.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50/40 whitespace-nowrap">
+                  <td className="sticky right-[72px] z-10 min-w-[105px] font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50 group-hover:bg-teal-100/80 border-l border-teal-200 whitespace-nowrap print:static">
                     {formatBDT(r.netSalary, settings.currency)}
                   </td>
-                  <td className="px-2.5 py-2 text-center no-print whitespace-nowrap">
+                  <td className="sticky right-0 z-10 w-[72px] min-w-[72px] bg-white group-hover:bg-slate-50 border-l border-slate-200 px-2.5 py-2 text-center no-print whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => setDetailRow(r)}
                         title={isEn ? 'View Breakdown' : 'বিস্তারিত হিসাব'}
-                        className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                        className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </button>
@@ -629,7 +701,7 @@ export default function SalarySheetView({
                         type="button"
                         onClick={() => onOpenPayslip(r.employee.employeeId)}
                         title={isEn ? 'View Payslip' : 'স্যালারি স্লিপ'}
-                        className="rounded p-1 text-teal-700 hover:bg-teal-50"
+                        className="rounded p-1 text-teal-700 hover:bg-teal-100"
                       >
                         <Receipt className="h-3.5 w-3.5" />
                       </button>
@@ -640,34 +712,34 @@ export default function SalarySheetView({
             </tbody>
             <tfoot className="border-t-2 border-slate-300 bg-slate-100 font-bold text-slate-900">
               <tr>
-                <td colSpan={6} className="px-3 py-3 text-right">
+                <td colSpan={compactMode ? 4 : 6} className="px-3 py-3 text-right">
                   {isEn ? 'Total:' : 'সর্বমোট (Total):'}
                 </td>
                 <td className="font-mono-num px-2.5 py-3 text-right">{totals.basic.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.houseRent.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.medical.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.transport.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.otherAllow.toFixed(2)}</td>
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.houseRent.toFixed(2)}</td>}
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.medical.toFixed(2)}</td>}
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.transport.toFixed(2)}</td>}
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.otherAllow.toFixed(2)}</td>}
                 <td className="font-mono-num px-2.5 py-3 text-right">{totals.gross.toFixed(2)}</td>
                 <td colSpan={6} className="px-2 py-3 text-center text-slate-400">
                   —
                 </td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{formatHours(totals.regOtHours)}</td>
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{formatHours(totals.regOtHours)}</td>}
                 <td className="font-mono-num px-2.5 py-3 text-right">{totals.regOtAmount.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{formatHours(totals.holOtHours)}</td>
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{formatHours(totals.holOtHours)}</td>}
                 <td className="font-mono-num px-2.5 py-3 text-right">{totals.holOtAmount.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.attBonus.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.festBonus.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.prodBonus.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.nightAllow.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.otherBonus.toFixed(2)}</td>
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.attBonus.toFixed(2)}</td>}
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.festBonus.toFixed(2)}</td>}
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.prodBonus.toFixed(2)}</td>}
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.nightAllow.toFixed(2)}</td>}
+                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.otherBonus.toFixed(2)}</td>}
                 <td className="font-mono-num px-2.5 py-3 text-right">{totals.totalBonus.toFixed(2)}</td>
                 <td className="font-mono-num px-2.5 py-3 text-right text-rose-700">{totals.attDed.toFixed(2)}</td>
                 <td className="font-mono-num px-2.5 py-3 text-right text-rose-700">{totals.otherDed.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right text-teal-800 whitespace-nowrap">
+                <td className="sticky right-[72px] z-10 min-w-[105px] font-mono-num px-2.5 py-3 text-right text-teal-900 bg-teal-50 border-l border-teal-200 whitespace-nowrap print:static">
                   {formatBDT(totals.net, settings.currency)}
                 </td>
-                <td className="no-print" />
+                <td className="sticky right-0 z-10 w-[72px] min-w-[72px] bg-slate-100 border-l border-slate-200 no-print" />
               </tr>
             </tfoot>
           </table>

@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {apiFetch} from '../utils/authClient';
 import {
   buildSampleZktecoDatContent,
@@ -22,6 +22,7 @@ import type {
   AppSettings,
   Employee,
   MonthConfig,
+  RosterEntry,
   ShiftDefinition,
 } from '../shared/payrollEngine';
 
@@ -31,6 +32,7 @@ interface PunchImportModalProps {
   employees: Employee[];
   monthConfig: MonthConfig;
   shifts: ShiftDefinition[];
+  rosterEntries?: RosterEntry[];
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }
@@ -42,7 +44,8 @@ export default function PunchImportModal({
   settings,
   employees,
   monthConfig,
-  shifts: _shifts,
+  shifts,
+  rosterEntries = [],
   onClose,
   onSuccess,
 }: PunchImportModalProps) {
@@ -76,6 +79,8 @@ export default function PunchImportModal({
       activeMonthKey: monthConfig.monthKey,
       dateOrder: order,
       isEn,
+      shifts,
+      rosterEntries,
     });
     setParseResult(result);
     if (result.parseError) {
@@ -83,11 +88,25 @@ export default function PunchImportModal({
     }
   };
 
+  useEffect(() => {
+    if (!open || !rawBuffer || !fileName) return;
+    runParse(fileName, rawBuffer, dateOrder);
+    // Re-parse only if shift/roster context updates while previewing an already-loaded file
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shifts, rosterEntries]);
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg('');
     setSuccessMsg('');
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setErrorMsg(
+        isEn ? 'File size must be 15 MB or smaller.' : 'ফাইলের আকার সর্বোচ্চ ১৫ MB হতে পারবে।'
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
 
     setFileName(file.name);
     setLoading(true);
@@ -501,6 +520,18 @@ export default function PunchImportModal({
                 </div>
               )}
 
+              {/* Cross-day night-shift pairing info */}
+              {(parseResult.crossDayPairedCount ?? 0) > 0 && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900">
+                  <Info className="h-4 w-4 shrink-0 mt-0.5 text-indigo-600" />
+                  <span>
+                    {isEn
+                      ? `${parseResult.crossDayPairedCount} night-shift record(s) automatically paired an evening IN punch with the next morning's OUT punch (+1d OUT).`
+                      : `${parseResult.crossDayPairedCount}টি নাইট শিফট রেকর্ডে রাতের IN পাঞ্চের সাথে পরদিন সকালের OUT পাঞ্চ স্বয়ংক্রিয়ভাবে জোড়া লাগানো হয়েছে (+1d OUT)।`}
+                  </span>
+                </div>
+              )}
+
               {/* Single-punch explanation */}
               {parseResult.singlePunchCount > 0 && (
                 <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
@@ -581,7 +612,23 @@ export default function PunchImportModal({
                             </td>
                             <td className="font-mono-num px-3 py-2 font-semibold whitespace-nowrap">
                               {s.outTime ? (
-                                <span className="text-rose-700">{s.outTime}</span>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="text-rose-700">{s.outTime}</span>
+                                  {s.isCrossDayOut && (
+                                    <span
+                                      className="text-[10px] font-semibold text-indigo-700"
+                                      title={
+                                        s.outDate
+                                          ? isEn
+                                            ? `Paired from next day (${s.outDate})`
+                                            : `পরের দিনের পাঞ্চ (${s.outDate})`
+                                          : undefined
+                                      }
+                                    >
+                                      +1d OUT
+                                    </span>
+                                  )}
+                                </span>
                               ) : (
                                 <span className="text-amber-700 font-normal">
                                   {isEn ? 'Missing' : 'অনুপস্থিত'}

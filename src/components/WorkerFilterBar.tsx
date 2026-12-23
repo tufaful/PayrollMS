@@ -1,5 +1,5 @@
-import {RotateCcw, Search} from 'lucide-react';
-import {useMemo} from 'react';
+import {ChevronDown, ChevronUp, RotateCcw, Search, SlidersHorizontal} from 'lucide-react';
+import {useMemo, useState} from 'react';
 import {
   normalizeStaffCategory,
   STAFF_CATEGORY_LABELS,
@@ -164,12 +164,20 @@ export default function WorkerFilterBar({
     return Array.from(s).sort((a, b) => a.localeCompare(b));
   }, [employees]);
 
+  const secondaryActiveCount =
+    (filters.shiftFilter !== 'ALL' ? 1 : 0) +
+    (filters.sectionFilter !== 'ALL' ? 1 : 0) +
+    (filters.categoryFilter !== 'ALL' ? 1 : 0) +
+    (filters.designationFilter !== 'ALL' ? 1 : 0) +
+    (conditionOptions.length > 0 && filters.conditionFilter !== 'ALL' ? 1 : 0);
+
+  const [expanded, setExpanded] = useState(secondaryActiveCount > 0);
   const active = hasActiveWorkerFilters(filters);
 
   return (
     <div className={`space-y-3 ${className}`}>
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="relative sm:col-span-2">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <div className="relative flex-1 min-w-0">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
@@ -187,7 +195,7 @@ export default function WorkerFilterBar({
         <select
           value={filters.deptFilter}
           onChange={(e) => onChange({...filters, deptFilter: e.target.value})}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none sm:w-52 shrink-0"
         >
           <option value="ALL">{isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}</option>
           {departments.map((d) => (
@@ -197,74 +205,102 @@ export default function WorkerFilterBar({
           ))}
         </select>
 
-        <select
-          value={filters.shiftFilter}
-          onChange={(e) => onChange({...filters, shiftFilter: e.target.value})}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+            expanded || secondaryActiveCount > 0
+              ? 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
+              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
         >
-          <option value="ALL">{isEn ? 'All Shifts' : 'সকল শিফট'}</option>
-          {shifts.map((s) => (
-            <option key={s.id} value={String(s.id)}>
-              {s.code} — {s.name}
-            </option>
-          ))}
-          <option value="UNASSIGNED">{isEn ? 'Unassigned Shift' : 'শিফট অনির্ধারিত'}</option>
-        </select>
+          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {isEn ? 'More Filters' : 'আরও ফিল্টার'}
+            {secondaryActiveCount > 0
+              ? ` · ${secondaryActiveCount} ${isEn ? 'active' : 'সক্রিয়'}`
+              : ''}
+          </span>
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          )}
+        </button>
+      </div>
 
-        <select
-          value={filters.sectionFilter}
-          onChange={(e) => onChange({...filters, sectionFilter: e.target.value})}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
-        >
-          <option value="ALL">{isEn ? 'All Sections / Lines' : 'সকল সেকশন / লাইন'}</option>
-          {sections.map((sec) => (
-            <option key={sec} value={sec}>
-              {sec}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={filters.categoryFilter}
-          onChange={(e) =>
-            onChange({...filters, categoryFilter: e.target.value as 'ALL' | StaffCategory})
-          }
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
-        >
-          <option value="ALL">{isEn ? 'All Categories' : 'সকল বিভাগ (ক্যাটাগরি)'}</option>
-          <option value="worker">{isEn ? 'Worker' : 'শ্রমিক (Worker)'}</option>
-          <option value="staff">{isEn ? 'Staff' : 'কর্মচারী (Staff)'}</option>
-          <option value="officer">{isEn ? 'Officer' : 'কর্মকর্তা (Officer)'}</option>
-        </select>
-
-        <select
-          value={filters.designationFilter}
-          onChange={(e) => onChange({...filters, designationFilter: e.target.value})}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
-        >
-          <option value="ALL">{isEn ? 'All Designations' : 'সকল পদবি (Designation)'}</option>
-          {designations.map((des) => (
-            <option key={des} value={des}>
-              {des}
-            </option>
-          ))}
-        </select>
-
-        {conditionOptions.length > 0 && (
+      {expanded && (
+        <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2 lg:grid-cols-4">
           <select
-            value={filters.conditionFilter}
-            onChange={(e) => onChange({...filters, conditionFilter: e.target.value})}
+            value={filters.shiftFilter}
+            onChange={(e) => onChange({...filters, shiftFilter: e.target.value})}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
-            <option value="ALL">{resolvedConditionDefault}</option>
-            {conditionOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
+            <option value="ALL">{isEn ? 'All Shifts' : 'সকল শিফট'}</option>
+            {shifts.map((s) => (
+              <option key={s.id} value={String(s.id)}>
+                {s.code} — {s.name}
+              </option>
+            ))}
+            <option value="UNASSIGNED">{isEn ? 'Unassigned Shift' : 'শিফট অনির্ধারিত'}</option>
+          </select>
+
+          <select
+            value={filters.sectionFilter}
+            onChange={(e) => onChange({...filters, sectionFilter: e.target.value})}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+          >
+            <option value="ALL">{isEn ? 'All Sections / Lines' : 'সকল সেকশন / লাইন'}</option>
+            {sections.map((sec) => (
+              <option key={sec} value={sec}>
+                {sec}
               </option>
             ))}
           </select>
-        )}
-      </div>
+
+          <select
+            value={filters.categoryFilter}
+            onChange={(e) =>
+              onChange({...filters, categoryFilter: e.target.value as 'ALL' | StaffCategory})
+            }
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+          >
+            <option value="ALL">{isEn ? 'All Categories' : 'সকল বিভাগ (ক্যাটাগরি)'}</option>
+            <option value="worker">{isEn ? 'Worker' : 'শ্রমিক (Worker)'}</option>
+            <option value="staff">{isEn ? 'Staff' : 'কর্মচারী (Staff)'}</option>
+            <option value="officer">{isEn ? 'Officer' : 'কর্মকর্তা (Officer)'}</option>
+          </select>
+
+          <select
+            value={filters.designationFilter}
+            onChange={(e) => onChange({...filters, designationFilter: e.target.value})}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+          >
+            <option value="ALL">{isEn ? 'All Designations' : 'সকল পদবি (Designation)'}</option>
+            {designations.map((des) => (
+              <option key={des} value={des}>
+                {des}
+              </option>
+            ))}
+          </select>
+
+          {conditionOptions.length > 0 && (
+            <select
+              value={filters.conditionFilter}
+              onChange={(e) => onChange({...filters, conditionFilter: e.target.value})}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none sm:col-span-2 lg:col-span-1"
+            >
+              <option value="ALL">{resolvedConditionDefault}</option>
+              {conditionOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         <span>

@@ -32,6 +32,7 @@ import {
   type Department,
   type Designation,
   type Employee,
+  type PaymentMethodDefinition,
   type SalaryGrade,
   type ShiftDefinition,
   type UserRole,
@@ -56,6 +57,7 @@ interface GlobalEmployeeProfileOverlayProps {
   designations?: Designation[];
   salaryGrades: SalaryGrade[];
   shifts: ShiftDefinition[];
+  paymentMethods?: PaymentMethodDefinition[];
   defaultYear: number;
   defaultMonth: number;
   userRole?: UserRole;
@@ -75,6 +77,7 @@ export default function GlobalEmployeeProfileOverlay({
   designations = [],
   salaryGrades,
   shifts,
+  paymentMethods = [],
   defaultYear,
   defaultMonth,
   userRole = 'admin',
@@ -226,6 +229,7 @@ export default function GlobalEmployeeProfileOverlay({
         managedDesignations={designations}
         salaryGrades={salaryGrades}
         shifts={shifts}
+        paymentMethods={paymentMethods}
         settings={settings}
         onClose={() => setSubView('profile')}
         onSaved={async (savedEmployeeId) => {
@@ -638,7 +642,7 @@ export default function GlobalEmployeeProfileOverlay({
                   <span className="text-slate-500">{isEn ? 'Mobile:' : 'মোবাইল:'}</span>{' '}
                   {employee.emergencyContactMobile ? (
                     <a
-                      href={`tel:${employee.emergencyContactMobile}`}
+                      href={`tel:${employee.emergencyContactMobile.replace(/[^0-9+*#()-]/g, '')}`}
                       className="font-mono-num font-bold text-teal-700 hover:underline"
                     >
                       {employee.emergencyContactMobile}

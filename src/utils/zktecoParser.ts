@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import type {Employee} from '../shared/payrollEngine';
+import type {Employee, RosterEntry, ShiftDefinition} from '../shared/payrollEngine';
 
 export type ZkDetectedFormat =
   | 'zkteco_dat'
@@ -36,6 +36,8 @@ export interface ProcessedPunchDaySummary {
   punchCount: number;
   isSinglePunch: boolean;
   inMonth: boolean;
+  isCrossDayOut?: boolean;
+  outDate?: string;
 }
 
 export interface ZkParseResult {
@@ -50,6 +52,7 @@ export interface ZkParseResult {
   otherMonthKeys: string[];
   unmatchedIdentifiers: string[];
   singlePunchCount: number;
+  crossDayPairedCount?: number;
   parseError?: string;
 }
 
@@ -709,20 +712,83 @@ function detectHeaderAndColumns(rows: unknown[][]): DetectedColumns | null {
   return null;
 }
 
+function timeStrToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function getNextCalendarDate(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  const ny = next.getUTCFullYear();
+  const nm = String(next.getUTCMonth() + 1).padStart(2, '0');
+  const nd = String(next.getUTCDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+function isShiftOvernight(shift?: ShiftDefinition | null): boolean {
+  if (!shift) return false;
+  if (shift.isNightShift) return true;
+  const s = timeStrToMinutes(shift.startTime);
+  const e = timeStrToMinutes(shift.endTime);
+  return e <= s;
+}
+
 function summarizePunchEvents(
   events: ParsedPunchEvent[],
-  activeMonthKey: string
+  activeMonthKey: string,
+  options?: {
+    shifts?: ShiftDefinition[];
+    rosterEntries?: RosterEntry[];
+    allowCrossDayPairing?: boolean;
+  }
 ): {
   activeMonthSummaries: ProcessedPunchDaySummary[];
   otherMonthSummariesCount: number;
   otherMonthKeys: string[];
   singlePunchCount: number;
+  crossDayPairedCount: number;
 } {
   interface DayBucket {
     employee: Employee;
     date: string;
     punches: Array<{time: string; punchType?: 'IN' | 'OUT'}>;
+    pairedOut?: string;
+    pairedOutDate?: string;
+    pairedOutCount?: number;
   }
+
+  const shifts = options?.shifts ?? [];
+  const rosterEntries = options?.rosterEntries ?? [];
+  const allowCrossDayPairing = options?.allowCrossDayPairing ?? true;
+
+  const shiftById = new Map<number, ShiftDefinition>();
+  for (const s of shifts) shiftById.set(s.id, s);
+
+  const rosterByEmpDay = new Map<string, RosterEntry>();
+  for (const r of rosterEntries) {
+    rosterByEmpDay.set(`${r.employeeId}_${r.day}`, r);
+  }
+
+  const resolveNightShiftForDate = (emp: Employee, date: string): ShiftDefinition | null => {
+    if (date.startsWith(activeMonthKey)) {
+      const dayNum = Number(date.slice(8, 10));
+      const rEntry = rosterByEmpDay.get(`${emp.employeeId}_${dayNum}`);
+      if (rEntry) {
+        if (rEntry.isWeeklyOff) return null;
+        if (rEntry.shiftId != null) {
+          const rShift = shiftById.get(rEntry.shiftId);
+          return isShiftOvernight(rShift) ? rShift! : null;
+        }
+      }
+    }
+    if (emp.defaultShiftId != null) {
+      const dShift = shiftById.get(emp.defaultShiftId);
+      return isShiftOvernight(dShift) ? dShift! : null;
+    }
+    return null;
+  };
 
   const map = new Map<string, DayBucket>();
 
@@ -741,12 +807,100 @@ function summarizePunchEvents(
     bucket.punches.push({time: ev.time, punchType: ev.punchType});
   }
 
+  // Sort & deduplicate punches inside each bucket first so cross-day pairing sees clean timelines
+  for (const bucket of map.values()) {
+    bucket.punches.sort((a, b) => a.time.localeCompare(b.time));
+  }
+
+  let crossDayPairedCount = 0;
+
+  if (allowCrossDayPairing && shifts.length > 0) {
+    const sortedKeys = Array.from(map.keys()).sort((ka, kb) => {
+      const ba = map.get(ka)!;
+      const bb = map.get(kb)!;
+      if (ba.employee.employeeId !== bb.employee.employeeId) {
+        return ba.employee.employeeId.localeCompare(bb.employee.employeeId, undefined, {
+          numeric: true,
+        });
+      }
+      return ba.date.localeCompare(bb.date);
+    });
+
+    for (const key of sortedKeys) {
+      const bucket = map.get(key);
+      if (!bucket || bucket.punches.length === 0) continue;
+
+      const nightShift = resolveNightShiftForDate(bucket.employee, bucket.date);
+      if (!nightShift) continue;
+
+      const schedStartM = timeStrToMinutes(nightShift.startTime);
+      const schedEndM = timeStrToMinutes(nightShift.endTime);
+      // Evening/night window starts up to 4 hours before shift start (or 17:00)
+      const eveningFloorM = Math.max(12 * 60, Math.min(schedStartM - 240, 17 * 60));
+      // Morning window on next calendar day runs up to 5 hours past scheduled end (capped before 15:00)
+      const morningCeilM = Math.min(15 * 60, Math.max(schedEndM + 300, 12 * 60));
+
+      const hasExplicitIn = bucket.punches.some((p) => p.punchType === 'IN');
+      const hasExplicitOut = bucket.punches.some((p) => p.punchType === 'OUT');
+      if (hasExplicitIn && hasExplicitOut) {
+        // Already explicitly paired on same attendance_date
+        continue;
+      }
+
+      const eveningPunches = bucket.punches.filter(
+        (p) => p.punchType !== 'OUT' && timeStrToMinutes(p.time) >= eveningFloorM
+      );
+      if (eveningPunches.length === 0) continue;
+
+      const nextDate = getNextCalendarDate(bucket.date);
+      if (!nextDate) continue;
+      const nextKey = `${bucket.employee.employeeId}_${nextDate}`;
+      const nextBucket = map.get(nextKey);
+      if (!nextBucket || nextBucket.punches.length === 0) continue;
+
+      // Prefer explicit morning OUT punches; on raw ZKTeco devices where staff just tap fingerprint
+      // (emitting default state '0' / 'IN' on every punch), allow morning-window punches as the exit
+      // as long as the next day doesn't already have its own explicit IN+OUT pair in the morning.
+      const explicitMorningOuts = nextBucket.punches.filter(
+        (p) => p.punchType === 'OUT' && timeStrToMinutes(p.time) <= morningCeilM
+      );
+      const nextHasExplicitOut = nextBucket.punches.some((p) => p.punchType === 'OUT');
+      const nextHasExplicitIn = nextBucket.punches.some((p) => p.punchType === 'IN');
+      const morningCandidates =
+        explicitMorningOuts.length > 0
+          ? explicitMorningOuts
+          : nextHasExplicitIn && nextHasExplicitOut
+            ? []
+            : nextBucket.punches.filter((p) => timeStrToMinutes(p.time) <= morningCeilM);
+      if (morningCandidates.length === 0) continue;
+
+      // Take the latest morning punch inside the morning exit window (handles double-tap exit)
+      const chosenOut = morningCandidates[morningCandidates.length - 1];
+      bucket.pairedOut = chosenOut.time;
+      bucket.pairedOutDate = nextDate;
+      bucket.pairedOutCount = morningCandidates.length;
+
+      // Remove consumed morning punch(es) from next day's bucket
+      const consumedSet = new Set(morningCandidates);
+      nextBucket.punches = nextBucket.punches.filter((p) => !consumedSet.has(p));
+      if (nextBucket.punches.length === 0) {
+        map.delete(nextKey);
+      }
+
+      if (bucket.date.startsWith(activeMonthKey)) {
+        crossDayPairedCount++;
+      }
+    }
+  }
+
   const activeMonthSummaries: ProcessedPunchDaySummary[] = [];
   const otherMonthKeySet = new Set<string>();
   let otherMonthSummariesCount = 0;
   let singlePunchCount = 0;
 
   for (const bucket of map.values()) {
+    if (bucket.punches.length === 0 && !bucket.pairedOut) continue;
+
     // Sort chronologically and deduplicate exact same HH:MM punches
     bucket.punches.sort((a, b) => a.time.localeCompare(b.time));
     const uniquePunches: Array<{time: string; punchType?: 'IN' | 'OUT'}> = [];
@@ -757,12 +911,21 @@ function summarizePunchEvents(
       }
     }
 
-    const rawCount = bucket.punches.length;
-    const isSingle = uniquePunches.length === 1;
+    const nightShift = resolveNightShiftForDate(bucket.employee, bucket.date);
+    const rawCount = bucket.punches.length + (bucket.pairedOutCount || 0);
     let inTime = '';
     let outTime = '';
+    let isSingle = false;
+    let isCrossDayOut = false;
 
-    if (isSingle) {
+    if (bucket.pairedOut) {
+      const inPool = uniquePunches.filter((p) => p.punchType !== 'OUT');
+      inTime = (inPool.length > 0 ? inPool[0] : uniquePunches[0])?.time || '';
+      outTime = bucket.pairedOut;
+      isSingle = !inTime || !outTime;
+      isCrossDayOut = Boolean(inTime && outTime);
+    } else if (uniquePunches.length === 1) {
+      isSingle = true;
       const only = uniquePunches[0];
       if (only.punchType === 'OUT') {
         outTime = only.time;
@@ -777,6 +940,20 @@ function summarizePunchEvents(
       if (explicitIns.length > 0 && explicitOuts.length > 0) {
         inTime = explicitIns[0].time;
         outTime = explicitOuts[explicitOuts.length - 1].time;
+      } else if (nightShift) {
+        // For unlabeled same-day punches on a night shift (e.g. 08:00 & 20:00 stored on one date),
+        // treat evening punch as IN and morning punch as OUT when spread spans overnight.
+        const schedStartM = timeStrToMinutes(nightShift.startTime);
+        const eveningFloorM = Math.max(12 * 60, Math.min(schedStartM - 240, 17 * 60));
+        const firstM = timeStrToMinutes(uniquePunches[0].time);
+        const lastM = timeStrToMinutes(uniquePunches[uniquePunches.length - 1].time);
+        if (firstM <= 12 * 60 && lastM >= eveningFloorM) {
+          inTime = uniquePunches[uniquePunches.length - 1].time;
+          outTime = uniquePunches[0].time;
+        } else {
+          inTime = uniquePunches[0].time;
+          outTime = uniquePunches[uniquePunches.length - 1].time;
+        }
       } else {
         inTime = uniquePunches[0].time;
         outTime = uniquePunches[uniquePunches.length - 1].time;
@@ -797,6 +974,7 @@ function summarizePunchEvents(
         punchCount: rawCount,
         isSinglePunch: isSingle,
         inMonth: true,
+        ...(isCrossDayOut ? {isCrossDayOut: true, outDate: bucket.pairedOutDate} : {}),
       });
     } else {
       otherMonthSummariesCount++;
@@ -814,6 +992,7 @@ function summarizePunchEvents(
     otherMonthSummariesCount,
     otherMonthKeys: Array.from(otherMonthKeySet).sort().reverse(),
     singlePunchCount,
+    crossDayPairedCount,
   };
 }
 
@@ -828,8 +1007,19 @@ export function parseZktecoPunchFile(params: {
   activeMonthKey: string;
   dateOrder?: DateOrderPreference;
   isEn?: boolean;
+  shifts?: ShiftDefinition[];
+  rosterEntries?: RosterEntry[];
 }): ZkParseResult {
-  const {fileName, buffer, employees, activeMonthKey, dateOrder = 'auto_dmy', isEn = false} = params;
+  const {
+    fileName,
+    buffer,
+    employees,
+    activeMonthKey,
+    dateOrder = 'auto_dmy',
+    isEn = false,
+    shifts = [],
+    rosterEntries = [],
+  } = params;
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
   const matchEmployee = buildEmployeeMatcher(employees);
 
@@ -869,7 +1059,11 @@ export function parseZktecoPunchFile(params: {
         });
       }
 
-      const summary = summarizePunchEvents(events, activeMonthKey);
+      const summary = summarizePunchEvents(events, activeMonthKey, {
+        shifts,
+        rosterEntries,
+        allowCrossDayPairing: true,
+      });
       const isDatExt = ext === 'dat' || fileName.toLowerCase().includes('attlog');
 
       return {
@@ -888,6 +1082,7 @@ export function parseZktecoPunchFile(params: {
         otherMonthKeys: summary.otherMonthKeys,
         unmatchedIdentifiers: Array.from(unmatchedSet),
         singlePunchCount: summary.singlePunchCount,
+        crossDayPairedCount: summary.crossDayPairedCount,
       };
     }
   }
@@ -1035,7 +1230,11 @@ export function parseZktecoPunchFile(params: {
     }
   }
 
-  const summary = summarizePunchEvents(events, activeMonthKey);
+  const summary = summarizePunchEvents(events, activeMonthKey, {
+    shifts,
+    rosterEntries,
+    allowCrossDayPairing: detected.mode !== 'daily_inout',
+  });
   const formatType: ZkDetectedFormat =
     detected.detectedSubtype === 'attendgate_erp'
       ? 'attendgate_erp'

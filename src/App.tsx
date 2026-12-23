@@ -8,6 +8,8 @@ import {
   Gift,
   KeyRound,
   LayoutDashboard,
+  Lock,
+  LockOpen,
   LogOut,
   Menu,
   Receipt,
@@ -22,6 +24,7 @@ import AuthGateView from './components/AuthGateView';
 import BackupRestoreView from './components/BackupRestoreView';
 import BonusManagementView from './components/BonusManagementView';
 import ChangePasswordModal from './components/ChangePasswordModal';
+import CleanInstallOnboardingModal from './components/CleanInstallOnboardingModal';
 import DashboardView, {type NavTab} from './components/DashboardView';
 import EmployeeManagementView from './components/EmployeeManagementView';
 import GlobalEmployeeProfileOverlay, {
@@ -40,12 +43,15 @@ import {
   type AttendanceRecord,
   type AuditLog,
   type AuthUser,
+  type CompanyPaymentAccount,
   type Department,
   type Designation,
   type Employee,
   type MonthConfig,
   type MonthlyAdjustment,
+  type PaymentMethodDefinition,
   type RosterEntry,
+  type SalaryDisbursement,
   type SalaryGrade,
   type ShiftDefinition,
 } from './shared/payrollEngine';
@@ -66,16 +72,24 @@ import {
 interface BootstrapResponse {
   revision?: number;
   lastModifiedAt?: string;
+  onboarding?: {
+    needsOnboardingChoice: boolean;
+    demoDbAvailable: boolean;
+    status: string;
+  };
   settings: AppSettings;
   departments: Department[];
   designations: Designation[];
   salaryGrades: SalaryGrade[];
   shifts: ShiftDefinition[];
+  paymentMethods?: PaymentMethodDefinition[];
+  companyPaymentAccounts?: CompanyPaymentAccount[];
   employees: Employee[];
   monthConfig: MonthConfig;
   attendance: AttendanceRecord[];
   rosterEntries: RosterEntry[];
   adjustments: MonthlyAdjustment[];
+  disbursements?: SalaryDisbursement[];
   auditLogs: AuditLog[];
 }
 
@@ -104,6 +118,7 @@ export default function App() {
   const [data, setData] = useState<BootstrapResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [onboardingBanner, setOnboardingBanner] = useState('');
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('synced');
   const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
   const lastRevisionRef = useRef<number | null>(null);
@@ -547,6 +562,53 @@ export default function App() {
                 ))}
               </select>
 
+              {data?.monthConfig && (() => {
+                const isMonthLocked = Boolean(data.monthConfig.isLocked);
+                const canOpenMonthly =
+                  canAccessNavTab(currentUser, 'settings') &&
+                  canAccessSettingsTab(currentUser, 'monthly');
+                return (
+                  <button
+                    type="button"
+                    disabled={!canOpenMonthly}
+                    onClick={() => {
+                      if (!canOpenMonthly) return;
+                      setActiveTab('settings');
+                      setSettingsSubTab('monthly');
+                    }}
+                    title={
+                      isMonthLocked
+                        ? isEn
+                          ? 'This month is locked. Click to manage in Monthly Settings.'
+                          : 'এই মাসটি লক করা আছে। মাসিক সেটিংসে দেখতে ক্লিক করুন।'
+                        : isEn
+                          ? 'This month is open for edits. Click to manage lock status.'
+                          : 'এই মাসটি সম্পাদনার জন্য খোলা আছে। লক অবস্থা পরিচালনা করতে ক্লিক করুন।'
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      isMonthLocked
+                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
+                    } ${canOpenMonthly ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
+                  >
+                    {isMonthLocked ? (
+                      <Lock className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <LockOpen className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isMonthLocked
+                        ? isEn
+                          ? 'Locked'
+                          : 'লকড'
+                        : isEn
+                          ? 'Open'
+                          : 'খোলা'}
+                    </span>
+                  </button>
+                );
+              })()}
+
               {/* Multi-User Live Sync Status & Trigger */}
               <button
                 type="button"
@@ -648,6 +710,19 @@ export default function App() {
             </div>
           ) : data ? (
             <>
+              {onboardingBanner && (
+                <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 no-print">
+                  <span>{onboardingBanner}</span>
+                  <button
+                    type="button"
+                    onClick={() => setOnboardingBanner('')}
+                    className="rounded-md p-1 text-emerald-700 hover:bg-emerald-100"
+                    aria-label={isEn ? 'Dismiss notification' : 'বিজ্ঞপ্তি বন্ধ করুন'}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
               {activeTab === 'dashboard' && canAccessNavTab(currentUser, 'dashboard') && (
                 <DashboardView
                   settings={data.settings}
@@ -670,6 +745,7 @@ export default function App() {
                   designations={data.designations || []}
                   salaryGrades={data.salaryGrades || []}
                   shifts={data.shifts || []}
+                  paymentMethods={data.paymentMethods || []}
                   employees={data.employees}
                   defaultYear={selectedYear}
                   defaultMonth={selectedMonth}
@@ -754,6 +830,9 @@ export default function App() {
                   salaryRows={salaryRows}
                   shifts={data.shifts || []}
                   rosterEntries={data.rosterEntries || []}
+                  paymentMethods={data.paymentMethods || []}
+                  companyPaymentAccounts={data.companyPaymentAccounts || []}
+                  disbursements={data.disbursements || []}
                   initialEmployeeId={payslipEmpId}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -766,8 +845,18 @@ export default function App() {
                   salaryRows={salaryRows}
                   salaryGrades={data.salaryGrades || []}
                   shifts={data.shifts || []}
+                  paymentMethods={data.paymentMethods || []}
+                  companyPaymentAccounts={data.companyPaymentAccounts || []}
+                  disbursements={data.disbursements || []}
                   userRole={currentUser.role}
                   currentUser={currentUser}
+                  onRefresh={fetchData}
+                  onNavigateToSettings={(subTab) => {
+                    if (canAccessSettingsTab(currentUser, subTab)) {
+                      setSettingsSubTab(subTab);
+                      setActiveTab('settings');
+                    }
+                  }}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
               )}
@@ -777,6 +866,8 @@ export default function App() {
                   departments={data.departments}
                   designations={data.designations || []}
                   salaryGrades={data.salaryGrades || []}
+                  paymentMethods={data.paymentMethods || []}
+                  companyPaymentAccounts={data.companyPaymentAccounts || []}
                   shifts={data.shifts || []}
                   employees={data.employees || []}
                   monthConfig={data.monthConfig}
@@ -817,6 +908,7 @@ export default function App() {
           designations={data.designations || []}
           salaryGrades={data.salaryGrades || []}
           shifts={data.shifts || []}
+          paymentMethods={data.paymentMethods || []}
           defaultYear={selectedYear}
           defaultMonth={selectedMonth}
           userRole={currentUser.role}
@@ -836,6 +928,16 @@ export default function App() {
         onClose={() => setChangePasswordOpen(false)}
         onPasswordChanged={(_newToken, updatedUser) => {
           setCurrentUser(updatedUser);
+        }}
+      />
+
+      <CleanInstallOnboardingModal
+        open={Boolean(data?.onboarding?.needsOnboardingChoice)}
+        language={lang}
+        demoDbAvailable={Boolean(data?.onboarding?.demoDbAvailable)}
+        onCompleted={async (_choice, msgText) => {
+          setOnboardingBanner(msgText);
+          await fetchData();
         }}
       />
     </div>

@@ -1120,18 +1120,27 @@ export default function DailyInOutSheet({
                       <td className="px-3 py-2 whitespace-nowrap">
                         {isAbsent ? (
                           <span className="text-slate-400">—</span>
-                        ) : isLate ? (
-                          <span className="inline-flex items-center gap-1 font-mono-num font-semibold text-amber-800">
-                            <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                            {isEn ? 'Late' : 'বিলম্ব'} · {formatLateMinutes(metrics.lateMinutes, settings.language)}
-                          </span>
-                        ) : draft.inTime && (draft.status === 'P' || draft.status === 'H') ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                            {isEn ? 'On Time' : 'সময়মতো'}
-                          </span>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <div className="flex flex-col gap-0.5">
+                            {isLate ? (
+                              <span className="inline-flex items-center gap-1 font-mono-num font-semibold text-amber-800">
+                                <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                {isEn ? 'Late' : 'বিলম্ব'} · {formatLateMinutes(metrics.lateMinutes, settings.language)}
+                              </span>
+                            ) : draft.inTime && (draft.status === 'P' || draft.status === 'H') ? (
+                              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                {isEn ? 'On Time' : 'সময়মতো'}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                            {metrics.earlyOutMinutes > 0 && (
+                              <span className="font-mono-num text-[11px] font-medium text-sky-700">
+                                {isEn ? 'Early Out' : 'আগে বের'} · {formatLateMinutes(metrics.earlyOutMinutes, settings.language)}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
 

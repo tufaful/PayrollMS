@@ -19,6 +19,7 @@ import {
   type OtFormulaMode,
   type PayableDaysMode,
 } from '../shared/payrollEngine';
+import HelpTooltip from './HelpTooltip';
 
 interface MonthlySalarySettingsViewProps {
   settings: AppSettings;
@@ -387,8 +388,16 @@ export default function MonthlySalarySettingsView({
             </h3>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'OT Calculation Method' : 'OT হিসাবের পদ্ধতি'}
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <span>{isEn ? 'OT Calculation Method' : 'OT হিসাবের পদ্ধতি'}</span>
+                <HelpTooltip
+                  text={
+                    isEn
+                      ? 'Fixed Hourly Rate pays one flat amount per OT hour. Labor Law Standard computes hourly rate as (Basic ÷ 208) × 2.'
+                      : 'নির্দিষ্ট হারে সব কর্মীর OT ঘণ্টায় একই রেট বসে। শ্রম আইন পদ্ধতিতে (মূল বেতন ÷ ২০৮) × ২ হারে OT হিসাব হয়।'
+                  }
+                  ariaLabel={isEn ? 'OT calculation method info' : 'OT হিসাবের পদ্ধতি তথ্য'}
+                />
               </label>
               <select
                 disabled={monthConfig.isLocked}
@@ -428,8 +437,16 @@ export default function MonthlySalarySettingsView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? 'Holiday OT Method' : 'Holiday OT পদ্ধতি'}
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <span>{isEn ? 'Holiday OT Method' : 'Holiday OT পদ্ধতি'}</span>
+                  <HelpTooltip
+                    text={
+                      isEn
+                        ? 'Multiplier scales the regular OT rate for work on weekly or public holidays (e.g. 2x). Fixed applies a flat holiday rate.'
+                        : 'গুণিতক পদ্ধতিতে সাপ্তাহিক বা সরকারি ছুটিতে কাজ করলে সাধারণ OT হারকে গুণ (যেমন 2x) করা হয়। নির্দিষ্ট হারে ফ্ল্যাট রেট বসে।'
+                    }
+                    ariaLabel={isEn ? 'Holiday OT method info' : 'Holiday OT পদ্ধতি তথ্য'}
+                  />
                 </label>
                 <select
                   disabled={monthConfig.isLocked}
@@ -493,8 +510,16 @@ export default function MonthlySalarySettingsView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? 'Payable Days Rule' : 'Payable Days নিয়ম'}
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <span>{isEn ? 'Payable Days Rule' : 'Payable Days নিয়ম'}</span>
+                  <HelpTooltip
+                    text={
+                      isEn
+                        ? 'Denominator used to calculate daily rate for absence deductions: fixed 30 days, calendar days in month, or working days only.'
+                        : 'অনুপস্থিতির দৈনিক কর্তন হার বের করতে কোন দিনসংখ্যা দিয়ে বেতন ভাগ হবে: ৩০ দিন, মাসের মোট দিন, নাকি শুধু কর্মদিবস।'
+                    }
+                    ariaLabel={isEn ? 'Payable days rule info' : 'Payable Days নিয়ম তথ্য'}
+                  />
                 </label>
                 <select
                   disabled={monthConfig.isLocked}

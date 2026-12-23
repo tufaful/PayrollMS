@@ -5,6 +5,7 @@ import {
   Info,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -29,11 +30,15 @@ interface ResetCategoriesState {
 }
 
 interface ResetSummaryResponse {
+  demoDbAvailable?: boolean;
+  onboardingStatus?: string;
   counts: {
     employees: number;
     attendance: number;
     rosterEntries: number;
     adjustments: number;
+    disbursements?: number;
+    companyAccounts?: number;
     departments: number;
     designations: number;
     shifts: number;
@@ -105,6 +110,8 @@ export default function BackupRestoreView({
   const [downloadingFormat, setDownloadingFormat] = useState<'db' | 'json' | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [demoConfirmOpen, setDemoConfirmOpen] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -180,21 +187,28 @@ export default function BackupRestoreView({
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
       });
-      const data = (await res.json()) as {error?: string; message?: string};
+      const data = (await res.json()) as {
+        error?: string;
+        message?: string;
+        summary?: ResetSummaryResponse;
+      };
       if (!res.ok) {
         setErrorMsg(
           data.error ||
-            (isEn ? 'Failed to restore sample factory defaults.' : 'স্যাম্পল ডাটা রিস্টোর করতে ব্যর্থ হয়েছে।')
+            (isEn ? 'Failed to restore clean factory defaults.' : 'ক্লিন ডিফল্ট রিস্টোর করতে ব্যর্থ হয়েছে।')
         );
         setResetConfirmOpen(false);
         return;
       }
       setResetConfirmOpen(false);
+      if (data.summary) {
+        setResetSummary(data.summary);
+      }
       setMessage(
         data.message ||
           (isEn
-            ? 'All application data has been restored to default sample state!'
-            : 'অ্যাপ্লিকেশনের সকল ডাটা সফলভাবে ডিফল্ট স্যাম্পল অবস্থায় আনা হয়েছে!')
+            ? 'All application data has been reset cleanly to zero operational records!'
+            : 'অ্যাপ্লিকেশনের সকল ডাটা সফলভাবে পরিষ্কার ডিফল্ট অবস্থায় আনা হয়েছে!')
       );
       await Promise.all([onRefresh(), loadResetSummary()]);
     } catch {
@@ -206,6 +220,52 @@ export default function BackupRestoreView({
       setResetConfirmOpen(false);
     } finally {
       setResetting(false);
+    }
+  };
+
+  const handleConfirmLoadDemo = async () => {
+    setLoadingDemo(true);
+    setErrorMsg('');
+    setMessage('');
+    try {
+      const res = await apiFetch('/api/system/onboarding/load-demo', {
+        method: 'POST',
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        message?: string;
+        summary?: ResetSummaryResponse;
+      };
+      if (!res.ok) {
+        setErrorMsg(
+          data.error ||
+            (isEn
+              ? 'Failed to load demo showcase from demo.db.'
+              : 'demo.db থেকে ডেমো ডাটা লোড করা যায়নি।')
+        );
+        setDemoConfirmOpen(false);
+        return;
+      }
+      setDemoConfirmOpen(false);
+      if (data.summary) {
+        setResetSummary(data.summary);
+      }
+      setMessage(
+        data.message ||
+          (isEn
+            ? 'Loaded 100-employee full demo showcase from demo.db (user accounts preserved)!'
+            : 'demo.db থেকে ১০০ এমপ্লয়ি ও সম্পূর্ণ ডেমো ডাটা সফলভাবে লোড হয়েছে (ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)!')
+      );
+      await Promise.all([onRefresh(), loadResetSummary()]);
+    } catch {
+      setErrorMsg(
+        isEn
+          ? 'Server error while loading demo.db showcase.'
+          : 'demo.db লোড করার সময় সার্ভার ত্রুটি হয়েছে।'
+      );
+      setDemoConfirmOpen(false);
+    } finally {
+      setLoadingDemo(false);
     }
   };
 
@@ -615,7 +675,7 @@ export default function BackupRestoreView({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           {/* Backup Export */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-3">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
@@ -685,16 +745,47 @@ export default function BackupRestoreView({
             </label>
           </div>
 
+          {/* Load Standalone demo.db Showcase */}
+          <div className="rounded-xl border border-teal-200 bg-teal-50/45 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <Sparkles className="h-5 w-5 text-teal-700" />
+                {isEn ? 'Load Demo Showcase (demo.db)' : 'ডেমো ডাটা লোড (demo.db)'}
+              </div>
+              <span className="font-mono-num text-xs font-semibold text-teal-800">100 EMP</span>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600">
+              {isEn
+                ? 'Import the full 100-employee multi-month demonstration dataset from standalone demo.db (branding, logo, signatories, 3 accounts, Nov Paid & Dec partial Paid).'
+                : 'আলাদা demo.db ফাইল থেকে ১০০ জন কর্মী, কোম্পানি লোগো, ব্যাংক অ্যাকাউন্ট, নভেম্বর পেইড (লকড) ও ডিসেম্বর আংশিক বেতনের সম্পূর্ণ ডেমো লোড করুন।'}
+            </p>
+            <button
+              type="button"
+              disabled={resetSummary?.demoDbAvailable === false || loadingDemo}
+              onClick={() => setDemoConfirmOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50 transition whitespace-nowrap"
+            >
+              <Database className="h-4 w-4" />
+              {loadingDemo
+                ? isEn
+                  ? 'Loading demo.db...'
+                  : 'demo.db লোড হচ্ছে...'
+                : isEn
+                  ? 'Load Demo Data (demo.db)'
+                  : 'ডেমো ডাটা লোড করুন (demo.db)'}
+            </button>
+          </div>
+
           {/* Factory Reset to Clean Defaults */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-3">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <RotateCcw className="h-5 w-5 text-slate-700" />
-              {isEn ? 'Reset to Factory Defaults' : 'ফ্যাক্টরি ডিফল্টে রিসেট'}
+              {isEn ? 'Reset to Clean Defaults' : 'ক্লিন ডিফল্টে রিসেট'}
             </div>
             <p className="text-xs leading-relaxed text-slate-600">
               {isEn
-                ? 'Clear all employees, attendance, and payroll records and restore clean default departments, salary grades, shifts, and settings.'
-                : 'সকল কর্মী, হাজিরা ও বেতন রেকর্ড মুছে পরিষ্কার ডিফল্ট ডিপার্টমেন্ট, বেতন গ্রেড, শিফট ও সেটিংস পুনরায় সেট করুন।'}
+                ? 'Clear all employees, attendance, bank accounts, and payroll records cleanly to zero—restoring default departments, salary grades, shifts, and settings.'
+                : 'সকল কর্মী, হাজিরা, ব্যাংক অ্যাকাউন্ট ও বেতন রেকর্ড শূন্যে নামিয়ে পরিষ্কার ডিফল্ট ডিপার্টমেন্ট, বেতন গ্রেড ও শিফট পুনরায় সেট করুন।'}
             </p>
             <button
               type="button"
@@ -1072,6 +1163,22 @@ export default function BackupRestoreView({
         loading={resetting}
         onConfirm={handleConfirmFactoryReset}
         onCancel={() => setResetConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={demoConfirmOpen}
+        language={settings.language}
+        title={isEn ? 'Load Demo Showcase from demo.db?' : 'demo.db থেকে ডেমো ডাটা লোড করবেন?'}
+        message={
+          isEn
+            ? 'This replaces current operational payroll, employee, attendance, and company settings with the 100-employee demo.db snapshot. Current login accounts, passwords, and active sessions remain untouched.'
+            : 'এটি বর্তমান কর্মী, হাজিরা, বেতন ও কোম্পানি সেটিংস প্রতিস্থাপন করে demo.db থেকে ১০০ এমপ্লয়ির সম্পূর্ণ ডেমো লোড করবে। আপনার বর্তমান ইউজার অ্যাকাউন্ট, পাসওয়ার্ড ও সেশন অপরিবর্তিত থাকবে।'
+        }
+        confirmLabel={isEn ? 'Load demo.db Showcase' : 'demo.db লোড করুন'}
+        danger={false}
+        loading={loadingDemo}
+        onConfirm={handleConfirmLoadDemo}
+        onCancel={() => setDemoConfirmOpen(false)}
       />
 
       <ConfirmDialog

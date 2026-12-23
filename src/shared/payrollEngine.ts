@@ -274,6 +274,17 @@ export const USER_ROLE_LABELS: Record<string, {en: string; bn: string}> = {
   accounts: {en: 'Accounts', bn: 'অ্যাকাউন্টস'},
 };
 
+export interface BankAdviceSettings {
+  preparedByName?: string;
+  preparedByTitle?: string;
+  checkedByName?: string;
+  checkedByTitle?: string;
+  authorizedByName?: string;
+  authorizedByTitle?: string;
+  defaultSubject?: string;
+  defaultFooterNote?: string;
+}
+
 export interface AppSettings {
   factoryName: string;
   factoryAddress: string;
@@ -292,6 +303,7 @@ export interface AppSettings {
   currency: string;
   currencySymbol?: string;
   language: AppLanguage;
+  bankAdvice?: BankAdviceSettings;
 }
 
 export interface SalaryGrade {
@@ -423,6 +435,12 @@ export interface Employee {
   transportAllowance: number;
   otherAllowance: number;
   bankInfo: string;
+  paymentMethodId?: number | null;
+  bankName?: string;
+  branchName?: string;
+  accountHolderName?: string;
+  accountNumber?: string;
+  routingNumber?: string;
   status: EmployeeStatus;
 
   // Extended Compliance & Bio Fields
@@ -677,6 +695,330 @@ export interface ParsedPaymentInfo {
   accountNumber: string;
   accountNumberEn?: string;
   isMfs: boolean;
+}
+
+export type PaymentMethodCategory = 'bank' | 'mfs' | 'cash' | 'other';
+
+export interface PaymentMethodDefinition {
+  id: number;
+  code: string;
+  nameEn: string;
+  nameBn: string;
+  category: PaymentMethodCategory;
+  requiresAccountNumber: boolean;
+  requiresBankDetails: boolean;
+  isActive: boolean;
+  isSystem: boolean;
+  sortOrder: number;
+  employeeCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CompanyPaymentAccount {
+  id: number;
+  label: string;
+  paymentMethodId: number;
+  bankOrProviderName: string;
+  branchName: string;
+  accountName: string;
+  accountNumber: string;
+  routingNumber: string;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type DisbursementStatus = 'paid' | 'unpaid';
+
+export interface SalaryDisbursement {
+  id?: number;
+  monthKey: string;
+  employeeId: string;
+  status: DisbursementStatus;
+  paidAmount: number;
+  paymentMethodId: number | null;
+  companyAccountId: number | null;
+  paymentDate: string;
+  referenceNo: string;
+  note: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface ParsedLegacyBankInfo {
+  methodCode: 'bank' | 'bkash' | 'nagad' | 'rocket' | 'cash';
+  bankName: string;
+  accountNumber: string;
+}
+
+export function parseLegacyBankInfo(rawBankInfo: string | undefined): ParsedLegacyBankInfo {
+  const raw = (rawBankInfo || '').trim();
+  if (!raw || /^(cash|নগদ|হাতে\s*নগদ|cash\s*in\s*hand)$/i.test(raw)) {
+    return {methodCode: 'cash', bankName: '', accountNumber: ''};
+  }
+  const stripLabel = (s: string) =>
+    s.replace(/^(bkash|বিকাশ|nagad|নগদ|rocket|রকেট)\s*[:\-–]?\s*/i, '').trim();
+
+  if (/bkash|বিকাশ/i.test(raw)) {
+    return {
+      methodCode: 'bkash',
+      bankName: 'bKash',
+      accountNumber: stripLabel(raw),
+    };
+  }
+  if (/nagad/i.test(raw) || /নগদ\s*[:\-]?\s*01\d/.test(raw)) {
+    return {
+      methodCode: 'nagad',
+      bankName: 'Nagad',
+      accountNumber: stripLabel(raw),
+    };
+  }
+  if (/rocket|রকেট/i.test(raw)) {
+    return {
+      methodCode: 'rocket',
+      bankName: 'Rocket',
+      accountNumber: stripLabel(raw),
+    };
+  }
+
+  const colonIdx = raw.indexOf(':');
+  if (colonIdx > 0 && colonIdx < 50) {
+    return {
+      methodCode: 'bank',
+      bankName: raw.slice(0, colonIdx).trim(),
+      accountNumber: raw.slice(colonIdx + 1).trim(),
+    };
+  }
+  return {
+    methodCode: 'bank',
+    bankName: '',
+    accountNumber: raw,
+  };
+}
+
+export function formatStructuredBankSummary(
+  emp: {
+    paymentMethodId?: number | null;
+    bankName?: string;
+    accountNumber?: string;
+    bankInfo?: string;
+  },
+  paymentMethods: PaymentMethodDefinition[]
+): string {
+  const method = emp.paymentMethodId
+    ? paymentMethods.find((m) => m.id === emp.paymentMethodId)
+    : undefined;
+  const acc = (emp.accountNumber || '').trim();
+  const bank = (emp.bankName || '').trim();
+
+  if (!method) {
+    if (acc && bank) return `${bank}: ${acc}`;
+    if (acc) return acc;
+    return (emp.bankInfo || '').trim();
+  }
+  if (method.category === 'cash') {
+    return 'Cash';
+  }
+  if (method.category === 'bank') {
+    if (bank && acc) return `${bank}: ${acc}`;
+    if (acc) return `${method.nameEn}: ${acc}`;
+    if (bank) return bank;
+    return method.nameEn;
+  }
+  if (acc) {
+    const providerLabel = bank || method.nameEn;
+    return `${providerLabel}: ${acc}`;
+  }
+  return bank || method.nameEn;
+}
+
+export function maskAccountValue(value: string | undefined | null, showFull = false): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '—';
+  if (showFull) return trimmed;
+  if (/^(cash|নগদ|হাতে\s*নগদ|cash\s*in\s*hand)$/i.test(trimmed)) return trimmed;
+  const compact = trimmed.replace(/\s+/g, '');
+  if (compact.length <= 4) return trimmed;
+  const tail = compact.slice(-4);
+  return `•••• ${tail}`;
+}
+
+export interface ResolvedEmployeePayment {
+  methodId: number | null;
+  methodCode: string;
+  category: PaymentMethodCategory;
+  labelEn: string;
+  labelBn: string;
+  bankOrProvider: string;
+  branchName: string;
+  accountHolderName: string;
+  accountNumber: string;
+  routingNumber: string;
+  isMfs: boolean;
+  isComplete: boolean;
+  summaryText: string;
+}
+
+export function resolveEmployeePaymentDisplay(
+  emp: Pick<
+    Employee,
+    | 'name'
+    | 'bankInfo'
+    | 'paymentMethodId'
+    | 'bankName'
+    | 'branchName'
+    | 'accountHolderName'
+    | 'accountNumber'
+    | 'routingNumber'
+  >,
+  paymentMethods: PaymentMethodDefinition[]
+): ResolvedEmployeePayment {
+  const method =
+    emp.paymentMethodId != null
+      ? paymentMethods.find((m) => m.id === emp.paymentMethodId)
+      : undefined;
+
+  if (method) {
+    const accountNumber = (emp.accountNumber || '').trim();
+    const bankOrProvider =
+      (emp.bankName || '').trim() ||
+      (method.category === 'mfs' ? method.nameEn : method.category === 'cash' ? 'Cash' : '');
+    const branchName = (emp.branchName || '').trim();
+    const routingNumber = (emp.routingNumber || '').trim();
+    const accountHolderName = (emp.accountHolderName || '').trim() || emp.name || '';
+    const isComplete = method.requiresAccountNumber ? Boolean(accountNumber) : true;
+    return {
+      methodId: method.id,
+      methodCode: method.code,
+      category: method.category,
+      labelEn: method.nameEn,
+      labelBn: method.nameBn,
+      bankOrProvider,
+      branchName,
+      accountHolderName,
+      accountNumber: method.category === 'cash' ? '' : accountNumber,
+      routingNumber,
+      isMfs: method.category === 'mfs',
+      isComplete,
+      summaryText: formatStructuredBankSummary(emp, paymentMethods),
+    };
+  }
+
+  const legacy = parsePaymentChannel(emp.bankInfo);
+  const parsedParts = parseLegacyBankInfo(emp.bankInfo);
+  const matchedLegacyMethod = paymentMethods.find((m) => m.code === parsedParts.methodCode);
+  const category: PaymentMethodCategory =
+    matchedLegacyMethod?.category ||
+    (legacy.channel === 'Cash' ? 'cash' : legacy.isMfs ? 'mfs' : 'bank');
+  const accountNumber =
+    (emp.accountNumber || '').trim() ||
+    (category === 'cash' ? '' : parsedParts.accountNumber);
+
+  return {
+    methodId: matchedLegacyMethod?.id ?? null,
+    methodCode: matchedLegacyMethod?.code || parsedParts.methodCode,
+    category,
+    labelEn: matchedLegacyMethod?.nameEn || legacy.labelEn,
+    labelBn: matchedLegacyMethod?.nameBn || legacy.labelBn,
+    bankOrProvider:
+      (emp.bankName || '').trim() ||
+      parsedParts.bankName ||
+      (category === 'cash' ? 'Cash' : legacy.labelEn),
+    branchName: (emp.branchName || '').trim(),
+    accountHolderName: (emp.accountHolderName || '').trim() || emp.name || '',
+    accountNumber,
+    routingNumber: (emp.routingNumber || '').trim(),
+    isMfs: category === 'mfs',
+    isComplete: category === 'cash' ? true : Boolean(accountNumber),
+    summaryText: (emp.bankInfo || '').trim() || (category === 'cash' ? 'Cash' : ''),
+  };
+}
+
+export function numberToWordsForAdvice(amount: number, currency = 'BDT'): string {
+  const num = Math.max(0, round2(Number.isFinite(amount) ? amount : 0));
+  const whole = Math.floor(num);
+  const frac = Math.round((num - whole) * 100);
+
+  const ones = [
+    '',
+    'One',
+    'Two',
+    'Three',
+    'Four',
+    'Five',
+    'Six',
+    'Seven',
+    'Eight',
+    'Nine',
+    'Ten',
+    'Eleven',
+    'Twelve',
+    'Thirteen',
+    'Fourteen',
+    'Fifteen',
+    'Sixteen',
+    'Seventeen',
+    'Eighteen',
+    'Nineteen',
+  ];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+  const twoDigits = (n: number): string => {
+    if (n === 0) return '';
+    if (n < 20) return ones[n];
+    const t = Math.floor(n / 10);
+    const r = n % 10;
+    return r ? `${tens[t]} ${ones[r]}` : tens[t];
+  };
+
+  const threeDigits = (n: number): string => {
+    const h = Math.floor(n / 100);
+    const r = n % 100;
+    const parts: string[] = [];
+    if (h) parts.push(`${ones[h]} Hundred`);
+    if (r) parts.push(twoDigits(r));
+    return parts.join(' ');
+  };
+
+  let words = '';
+  if (whole === 0) {
+    words = 'Zero';
+  } else if (currency.toUpperCase() === 'BDT') {
+    const parts: string[] = [];
+    const crore = Math.floor(whole / 10000000);
+    let rem = whole % 10000000;
+    const lakh = Math.floor(rem / 100000);
+    rem %= 100000;
+    const thousand = Math.floor(rem / 1000);
+    rem %= 1000;
+    if (crore) parts.push(`${threeDigits(crore)} Crore`);
+    if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+    if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+    if (rem) parts.push(threeDigits(rem));
+    words = parts.join(' ');
+  } else {
+    const parts: string[] = [];
+    const billion = Math.floor(whole / 1000000000);
+    let rem = whole % 1000000000;
+    const million = Math.floor(rem / 1000000);
+    rem %= 1000000;
+    const thousand = Math.floor(rem / 1000);
+    rem %= 1000;
+    if (billion) parts.push(`${threeDigits(billion)} Billion`);
+    if (million) parts.push(`${threeDigits(million)} Million`);
+    if (thousand) parts.push(`${threeDigits(thousand)} Thousand`);
+    if (rem) parts.push(threeDigits(rem));
+    words = parts.join(' ');
+  }
+
+  const unit = currency.toUpperCase() === 'BDT' ? 'Taka' : currency.toUpperCase();
+  const subUnit = currency.toUpperCase() === 'BDT' ? 'Paisa' : 'Cents';
+  if (frac > 0) {
+    return `${unit} ${words} and ${twoDigits(frac)} ${subUnit} Only`;
+  }
+  return `${unit} ${words} Only`;
 }
 
 export function parsePaymentChannel(rawBankInfo: string | undefined): ParsedPaymentInfo {
@@ -988,6 +1330,8 @@ export interface AttendanceTimeMetrics {
   outTime: string;
   lateMinutes: number;
   isLate: boolean;
+  earlyOutMinutes: number;
+  isEarlyOut: boolean;
   workedMinutes: number;
   workedHours: number;
   regularOtHours: number;
@@ -1029,6 +1373,8 @@ export function calculateAttendanceTimeMetrics(params: {
       outTime: '',
       lateMinutes: 0,
       isLate: false,
+      earlyOutMinutes: 0,
+      isEarlyOut: false,
       workedMinutes: 0,
       workedHours: 0,
       regularOtHours: 0,
@@ -1046,6 +1392,7 @@ export function calculateAttendanceTimeMetrics(params: {
   const breakMinutes = shift ? Math.max(0, Math.round(Number(shift.breakMinutes) || 0)) : 60;
 
   let lateMinutes = 0;
+  let earlyOutMinutes = 0;
   const isWorkingStatus = status === 'P' || status === 'H';
   if (isWorkingStatus && inM !== null) {
     let arrivalDiff = inM - schedStart;
@@ -1084,6 +1431,19 @@ export function calculateAttendanceTimeMetrics(params: {
       const extraMinutes = Math.max(0, alignedOut - schedEnd);
       regularOtHours = Math.min(24, round2(extraMinutes / 60));
       holidayOtHours = 0;
+      if (alignedOut < schedEnd) {
+        earlyOutMinutes = Math.min(720, Math.round(schedEnd - alignedOut));
+      }
+    }
+  } else if (isWorkingStatus && outM !== null) {
+    let alignedOut = outM;
+    if (schedEnd - alignedOut > 720) {
+      alignedOut += 1440;
+    } else if (alignedOut - schedEnd > 720) {
+      alignedOut -= 1440;
+    }
+    if (alignedOut < schedEnd) {
+      earlyOutMinutes = Math.min(720, Math.round(schedEnd - alignedOut));
     }
   }
 
@@ -1092,6 +1452,8 @@ export function calculateAttendanceTimeMetrics(params: {
     outTime,
     lateMinutes,
     isLate: lateMinutes > 0,
+    earlyOutMinutes,
+    isEarlyOut: earlyOutMinutes > 0,
     workedMinutes,
     workedHours: round2(workedMinutes / 60),
     regularOtHours,

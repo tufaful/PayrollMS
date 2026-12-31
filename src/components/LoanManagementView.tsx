@@ -37,6 +37,7 @@ import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
 import SearchableWorkerSelect from './SearchableWorkerSelect';
 import TablePagination from './TablePagination';
+import {useToast} from './ToastProvider';
 
 interface LoanManagementViewProps {
   settings: AppSettings;
@@ -88,6 +89,12 @@ export default function LoanManagementView({
     }
   }, [deepLink]);
   const [feedback, setFeedback] = useState<{type: 'success' | 'error'; text: string} | null>(null);
+  const toast = useToast();
+  useEffect(() => {
+    if (!feedback) return;
+    if (feedback.type === 'success') toast.success(feedback.text);
+    else toast.error(feedback.text);
+  }, [feedback, toast]);
   const [busy, setBusy] = useState(false);
 
   // Create / Edit Loan Modal
@@ -100,6 +107,9 @@ export default function LoanManagementView({
   const [formStartMonth, setFormStartMonth] = useState(monthKey);
   const [formReason, setFormReason] = useState('');
   const [formError, setFormError] = useState('');
+  useEffect(() => {
+    if (formError) toast.error(formError);
+  }, [formError, toast]);
 
   // Record Payment Modal
   const [payLoan, setPayLoan] = useState<EmployeeLoan | null>(null);
@@ -778,6 +788,7 @@ export default function LoanManagementView({
                               type="button"
                               onClick={() => setHistoryLoanId(loan.id)}
                               title={isEn ? 'Repayment History' : 'পরিশোধের ইতিহাস'}
+                              aria-label={isEn ? 'Repayment History' : 'পরিশোধের ইতিহাস'}
                               className="rounded p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                             >
                               <History className="h-4 w-4" />
@@ -788,6 +799,7 @@ export default function LoanManagementView({
                                   type="button"
                                   onClick={() => openPayModal(loan)}
                                   title={isEn ? 'Record Payment' : 'পরিশোধ এন্ট্রি'}
+                                  aria-label={isEn ? 'Record Payment' : 'পরিশোধ এন্ট্রি'}
                                   className="rounded p-1.5 text-emerald-700 hover:bg-emerald-100"
                                 >
                                   <Banknote className="h-4 w-4" />
@@ -796,6 +808,7 @@ export default function LoanManagementView({
                                   type="button"
                                   onClick={() => openEditModal(loan)}
                                   title={isEn ? 'Edit EMI / Reason' : 'কিস্তি সম্পাদনা'}
+                                  aria-label={isEn ? 'Edit EMI / Reason' : 'কিস্তি সম্পাদনা'}
                                   className="rounded p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                                 >
                                   <Pencil className="h-4 w-4" />
@@ -805,6 +818,15 @@ export default function LoanManagementView({
                                   disabled={busy}
                                   onClick={() => handleTogglePause(loan)}
                                   title={
+                                    loan.status === 'paused'
+                                      ? isEn
+                                        ? 'Resume Deductions'
+                                        : 'চালু করুন'
+                                      : isEn
+                                        ? 'Pause Deductions'
+                                        : 'স্থগিত করুন'
+                                  }
+                                  aria-label={
                                     loan.status === 'paused'
                                       ? isEn
                                         ? 'Resume Deductions'
@@ -825,6 +847,7 @@ export default function LoanManagementView({
                                   type="button"
                                   onClick={() => setConfirmCancelLoan(loan)}
                                   title={isEn ? 'Cancel Loan' : 'বাতিল করুন'}
+                                  aria-label={isEn ? 'Cancel Loan' : 'বাতিল করুন'}
                                   className="rounded p-1.5 text-rose-600 hover:bg-rose-100"
                                 >
                                   <Ban className="h-4 w-4" />
@@ -971,6 +994,7 @@ export default function LoanManagementView({
               <button
                 type="button"
                 onClick={() => setLoanModalOpen(false)}
+                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="h-4 w-4" />
@@ -1155,6 +1179,7 @@ export default function LoanManagementView({
               <button
                 type="button"
                 onClick={() => setPayLoan(null)}
+                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="h-4 w-4" />
@@ -1301,6 +1326,7 @@ export default function LoanManagementView({
               <button
                 type="button"
                 onClick={() => setHistoryLoanId(null)}
+                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="h-4 w-4" />
@@ -1349,6 +1375,7 @@ export default function LoanManagementView({
                               })
                             }
                             title={isEn ? 'Undo Repayment' : 'বাতিল করুন'}
+                            aria-label={isEn ? 'Undo Repayment' : 'পরিশোধ বাতিল করুন'}
                             className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                           >
                             {rep.source === 'payroll' ? (

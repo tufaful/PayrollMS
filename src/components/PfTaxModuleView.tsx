@@ -248,19 +248,25 @@ export default function PfTaxModuleView({
                 : `কর্মীদের PF জমা, লভ্যাংশ বণ্টন, উত্তোলন, পাসবুক এবং সরকারি TDS চালান ও বাৎসরিক কর সনদ পরিচালনা করুন — ${formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}`}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
+          <div
+            role="tablist"
+            aria-label={isEn ? 'PF and Tax Sections' : 'PF ও আয়কর বিভাগ'}
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1 self-start"
+          >
             {tabs.map(({id, en, bn, Icon}) => (
               <button
                 key={id}
                 type="button"
+                role="tab"
+                aria-selected={subTab === id}
                 onClick={() => setSubTab(id)}
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   subTab === id
-                    ? 'bg-teal-700 text-white'
-                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
                 <span>{isEn ? en : bn}</span>
               </button>
             ))}
@@ -307,90 +313,40 @@ export default function PfTaxModuleView({
         />
       ) : (
         <div className="space-y-4 no-print">
-          {/* YTD Controls & Range Presets */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <label className="font-semibold text-slate-600">{isEn ? 'From:' : 'শুরু:'}</label>
-                <input
-                  type="month"
-                  value={tdsFromMonth}
-                  onChange={(e) => setTdsFromMonth(e.target.value)}
-                  className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                />
-                <label className="font-semibold text-slate-600">{isEn ? 'To:' : 'শেষ:'}</label>
-                <input
-                  type="month"
-                  value={tdsToMonth}
-                  onChange={(e) => setTdsToMonth(e.target.value)}
-                  className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const fyStartYear =
-                      monthConfig.month >= 7 ? monthConfig.year : monthConfig.year - 1;
-                    setTdsFromMonth(`${fyStartYear}-07`);
-                    setTdsToMonth(`${fyStartYear + 1}-06`);
-                  }}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  {isEn ? 'FY (Jul–Jun)' : 'অর্থবছর (জুলাই–জুন)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTdsFromMonth(`${monthConfig.year}-01`);
-                    setTdsToMonth(`${monthConfig.year}-12`);
-                  }}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  {isEn ? `Calendar ${monthConfig.year}` : `বছর ${monthConfig.year}`}
-                </button>
+          {/* YTD Summary KPI Strip */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">{isEn ? 'YTD TDS Collected' : 'মোট কর্তিত TDS (YTD)'}</div>
+              <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-slate-900">
+                {formatBDT(ytdTotals.collected, settings.currency)}
               </div>
-              <button
-                type="button"
-                onClick={() => loadTdsYtd(tdsFromMonth, tdsToMonth)}
-                disabled={tdsYtdLoading}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${tdsYtdLoading ? 'animate-spin' : ''}`} />
-                {isEn ? 'Refresh' : 'রিফ্রেশ'}
-              </button>
+              <div className="mt-1 font-mono-num text-xs text-slate-500">
+                {isEn ? 'Payroll' : 'বেতন'}: {formatBDT(ytdTotals.payrollTds, settings.currency)} · F&F: {formatBDT(ytdTotals.settlementTds, settings.currency)}
+              </div>
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-              <div className="relative flex-1 min-w-[220px] max-w-sm">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={ytdSearch}
-                  onChange={(e) => setYtdSearch(e.target.value)}
-                  placeholder={isEn ? 'Search by ID, name, dept, or e-TIN...' : 'আইডি, নাম, ডিপার্টমেন্ট বা e-TIN খুঁজুন...'}
-                  className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
-                />
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">{isEn ? 'Deposited in Challans' : 'চালানে জমাকৃত TDS'}</div>
+              <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-emerald-700">
+                {formatBDT(ytdTotals.deposited, settings.currency)}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    {key: 'ALL', label: isEn ? 'All Staff' : 'সকল কর্মী'},
-                    {key: 'TAXABLE', label: isEn ? 'With TDS Deducted' : 'TDS কর্তনকৃত'},
-                    {key: 'MISSING_TIN', label: isEn ? 'Missing e-TIN' : 'e-TIN নেই'},
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => setYtdFilter(opt.key)}
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
-                      ytdFilter === opt.key
-                        ? 'border-teal-700 bg-teal-50 text-teal-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+              <div className="mt-1 text-xs text-slate-500">{isEn ? 'Treasury verified' : 'চালানে জমা'}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">{isEn ? 'Unremitted Treasury Due' : 'সরকারি কোষাগারে জমা বাকি'}</div>
+              <div className={`font-mono-num tabular-nums mt-1 text-xl font-bold ${ytdTotals.remainingDue > 0 ? 'text-amber-700' : 'text-teal-800'}`}>
+                {formatBDT(ytdTotals.remainingDue, settings.currency)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                {ytdTotals.remainingDue > 0 ? (isEn ? 'Balance payable' : 'জমা বাকি') : isEn ? 'Up to date' : 'হালনাগাদ'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">{isEn ? 'Coverage Period' : 'অন্তর্ভুক্ত মাস'}</div>
+              <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-slate-900">
+                {tdsYtdData?.monthsIncluded.length || 0} {isEn ? 'Months' : 'মাস'}
+              </div>
+              <div className="mt-1 font-mono-num text-xs text-slate-500">
+                {tdsYtdData?.fromMonth || tdsFromMonth} → {tdsYtdData?.toMonth || tdsToMonth}
               </div>
             </div>
           </div>
@@ -402,36 +358,90 @@ export default function PfTaxModuleView({
             </div>
           )}
 
-          {/* YTD Summary KPI Strip */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="text-xs text-slate-500">{isEn ? 'YTD TDS Collected' : 'মোট কর্তিত TDS (YTD)'}</div>
-              <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-slate-900">
-                {formatBDT(ytdTotals.collected, settings.currency)}
+          {/* YTD Controls & Range Presets */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="font-semibold text-slate-600 whitespace-nowrap">{isEn ? 'From:' : 'শুরু:'}</label>
+                <input
+                  type="month"
+                  value={tdsFromMonth}
+                  onChange={(e) => setTdsFromMonth(e.target.value)}
+                  className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs focus:border-teal-600 focus:outline-none"
+                />
+                <label className="font-semibold text-slate-600 whitespace-nowrap">{isEn ? 'To:' : 'শেষ:'}</label>
+                <input
+                  type="month"
+                  value={tdsToMonth}
+                  onChange={(e) => setTdsToMonth(e.target.value)}
+                  className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs focus:border-teal-600 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fyStartYear =
+                      monthConfig.month >= 7 ? monthConfig.year : monthConfig.year - 1;
+                    setTdsFromMonth(`${fyStartYear}-07`);
+                    setTdsToMonth(`${fyStartYear + 1}-06`);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  {isEn ? 'FY (Jul–Jun)' : 'অর্থবছর (জুলাই–জুন)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTdsFromMonth(`${monthConfig.year}-01`);
+                    setTdsToMonth(`${monthConfig.year}-12`);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  {isEn ? `Calendar ${monthConfig.year}` : `বছর ${monthConfig.year}`}
+                </button>
               </div>
-              <div className="mt-0.5 font-mono-num text-[11px] text-slate-500">
-                {isEn ? 'Payroll' : 'বেতন'}: {formatBDT(ytdTotals.payrollTds, settings.currency)} · F&F: {formatBDT(ytdTotals.settlementTds, settings.currency)}
-              </div>
+              <button
+                type="button"
+                onClick={() => loadTdsYtd(tdsFromMonth, tdsToMonth)}
+                disabled={tdsYtdLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${tdsYtdLoading ? 'animate-spin' : ''}`} />
+                {isEn ? 'Refresh' : 'রিফ্রেশ'}
+              </button>
             </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
-              <div className="text-xs text-emerald-800">{isEn ? 'Deposited in Challans' : 'চালানে জমাকৃত TDS'}</div>
-              <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-emerald-900">
-                {formatBDT(ytdTotals.deposited, settings.currency)}
+
+            <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 sm:max-w-sm">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={ytdSearch}
+                  onChange={(e) => setYtdSearch(e.target.value)}
+                  placeholder={isEn ? 'Search by ID, name, dept, or e-TIN...' : 'আইডি, নাম, ডিপার্টমেন্ট বা e-TIN খুঁজুন...'}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                />
               </div>
-            </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4">
-              <div className="text-xs text-amber-800">{isEn ? 'Unremitted Treasury Due' : 'সরকারি কোষাগারে জমা বাকি'}</div>
-              <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-amber-900">
-                {formatBDT(ytdTotals.remainingDue, settings.currency)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="text-xs text-slate-500">{isEn ? 'Coverage Period' : 'অন্তর্ভুক্ত মাস'}</div>
-              <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-slate-900">
-                {tdsYtdData?.monthsIncluded.length || 0} {isEn ? 'Months' : 'মাস'}
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-500">
-                {tdsYtdData?.fromMonth || tdsFromMonth} → {tdsYtdData?.toMonth || tdsToMonth}
+              <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1">
+                {(
+                  [
+                    {key: 'ALL', label: isEn ? 'All Staff' : 'সকল কর্মী'},
+                    {key: 'TAXABLE', label: isEn ? 'With TDS Deducted' : 'TDS কর্তনকৃত'},
+                    {key: 'MISSING_TIN', label: isEn ? 'Missing e-TIN' : 'e-TIN নেই'},
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setYtdFilter(opt.key)}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      ytdFilter === opt.key
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -471,6 +481,7 @@ export default function PfTaxModuleView({
                         <ClickableWorkerTrigger
                           employeeId={emp.employeeId}
                           label={emp.employeeName}
+                          language={settings.language}
                           onOpenProfile={onOpenEmployeeProfile}
                           className="font-semibold text-teal-800 hover:underline"
                         />

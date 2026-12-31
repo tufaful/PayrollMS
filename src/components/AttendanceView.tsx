@@ -6,12 +6,14 @@ import {
   CalendarRange,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
   ClipboardList,
   Clock,
   Download,
   FileSpreadsheet,
   Lock,
   Moon,
+  MoreVertical,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -24,6 +26,7 @@ import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
+import {useToast} from './ToastProvider';
 import {apiFetch} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
@@ -58,6 +61,8 @@ import {
   type CalculatedSalaryRow,
   type Employee,
   type EmployeeModuleDeepLink,
+  type LeaveRequest,
+  type LeaveTypeDefinition,
   type MonthConfig,
   type RosterEntry,
   type ShiftDefinition,
@@ -85,12 +90,15 @@ interface AttendanceViewProps {
   salaryRows: CalculatedSalaryRow[];
   shifts: ShiftDefinition[];
   rosterEntries: RosterEntry[];
+  leaveRequests?: LeaveRequest[];
+  leaveTypes?: LeaveTypeDefinition[];
   canManage?: boolean;
   deepLink?: EmployeeModuleDeepLink | null;
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (tab: 'shifts') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
   onOpenLeaves?: () => void;
+  onOpenRoster?: () => void;
 }
 
 type ClickMode = 'MODAL' | AttendanceStatus;
@@ -101,6 +109,7 @@ type AttendanceConditionFilter =
   | 'HAS_ABSENCE'
   | 'HAS_LATE'
   | 'HAS_OT'
+  | 'HAS_COMP_OFF'
   | 'MISSING_TIME';
 
 export default function AttendanceView({
@@ -111,16 +120,57 @@ export default function AttendanceView({
   salaryRows,
   shifts,
   rosterEntries,
+  leaveRequests = [],
+  leaveTypes = [],
   canManage = true,
   deepLink = null,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
   onOpenLeaves,
+  onOpenRoster,
 }: AttendanceViewProps) {
   const isEn = settings.language === 'en';
   const [activeSubTab, setActiveSubTab] = useState<AttendanceSubTab>('attendance');
   const [search, setSearch] = useState('');
+
+  const leaveTypeMetaMap = useMemo(() => {
+    const map = new Map<string, {en: string; bn: string; short: string}>([
+      ['annual', {en: 'Annual Leave', bn: 'বার্ষিক ছুটি', short: 'AL'}],
+      ['casual', {en: 'Casual Leave', bn: 'নৈমিত্তিক ছুটি', short: 'CL'}],
+      ['sick', {en: 'Sick Leave', bn: 'অসুস্থতার ছুটি', short: 'SL'}],
+      ['maternity', {en: 'Maternity Leave', bn: 'মাতৃত্বকালীন ছুটি', short: 'ML'}],
+      ['paternity', {en: 'Paternity Leave', bn: 'পিতৃত্বকালীন ছুটি', short: 'PL'}],
+      ['comp_off', {en: 'Compensatory Off', bn: 'বদলি ছুটি', short: 'CO'}],
+      ['unpaid', {en: 'Unpaid Leave', bn: 'বিনাবেতনে ছুটি', short: 'UL'}],
+    ]);
+    for (const lt of leaveTypes) {
+      map.set(lt.code, {
+        en: lt.nameEn || lt.code,
+        bn: lt.nameBn || lt.nameEn || lt.code,
+        short: lt.code === 'comp_off' ? 'CO' : lt.code.slice(0, 2).toUpperCase(),
+      });
+    }
+    return map;
+  }, [leaveTypes]);
+
+  const approvedLeaveByEmpDate = useMemo(() => {
+    const map = new Map<string, LeaveRequest>();
+    for (const req of leaveRequests) {
+      if (req.status !== 'approved' || !req.startDate || !req.endDate) continue;
+      const start = new Date(`${req.startDate}T00:00:00Z`);
+      const end = new Date(`${req.endDate}T00:00:00Z`);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+      // Guard against runaway ranges
+      const maxDays = 120;
+      let count = 0;
+      for (let d = new Date(start); d <= end && count < maxDays; d.setUTCDate(d.getUTCDate() + 1), count++) {
+        const ymd = d.toISOString().slice(0, 10);
+        map.set(`${req.employeeId}|${ymd}`, req);
+      }
+    }
+    return map;
+  }, [leaveRequests]);
 
   useEffect(() => {
     if (!deepLink || deepLink.tab !== 'attendance') return;
@@ -143,6 +193,7 @@ export default function AttendanceView({
   const [clickMode, setClickMode] = useState<ClickMode>('MODAL');
   const [bulkDay, setBulkDay] = useState(1);
   const [bulkStatus, setBulkStatus] = useState<AttendanceStatus>('P');
+  const [bulkCompOffDays, setBulkCompOffDays] = useState<number>(0);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [cellModalError, setCellModalError] = useState('');
@@ -151,6 +202,38 @@ export default function AttendanceView({
   const [attendanceImportOpen, setAttendanceImportOpen] = useState(false);
   const [clearFutureConfirmOpen, setClearFutureConfirmOpen] = useState(false);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+  const importMenuRef = useRef<HTMLDivElement>(null);
+  const moreActionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!importMenuOpen && !moreActionsOpen) return;
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node;
+      if (importMenuOpen && importMenuRef.current && !importMenuRef.current.contains(target)) {
+        setImportMenuOpen(false);
+      }
+      if (moreActionsOpen && moreActionsRef.current && !moreActionsRef.current.contains(target)) {
+        setMoreActionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [importMenuOpen, moreActionsOpen]);
+
+  const toast = useToast();
+  useEffect(() => {
+    if (syncMsg) toast.success(syncMsg);
+  }, [syncMsg, toast]);
+
+  useEffect(() => {
+    if (errorMsg) toast.error(errorMsg);
+  }, [errorMsg, toast]);
 
   const today = useMemo(() => new Date(), []);
   const isCurrentOrFutureMonth =
@@ -274,6 +357,7 @@ export default function AttendanceView({
     outTime: string;
     regularOtHours: string;
     holidayOtHours: string;
+    compOffDays: number;
     manualOt: boolean;
   }>({
     open: false,
@@ -287,6 +371,7 @@ export default function AttendanceView({
     outTime: '',
     regularOtHours: '0',
     holidayOtHours: '0',
+    compOffDays: 0,
     manualOt: false,
   });
 
@@ -494,6 +579,7 @@ export default function AttendanceView({
         lateMinutes: recLate,
         regularOtHours: existing ? round2(Number(existing.regularOtHours) || 0) : 0,
         holidayOtHours: existing ? round2(Number(existing.holidayOtHours) || 0) : 0,
+        compOffDays: existing ? Number(existing.compOffDays) || 0 : 0,
       };
     },
     [isEn, isRangeMode, rangeDailyMap, attendanceMap, resolveDayRosterForEmp]
@@ -587,10 +673,11 @@ export default function AttendanceView({
   }, [isRangeMode, activeEmployees, rangeSummaryMap, summaryMap, attendance]);
 
   const activeFlagsMap = useMemo(() => {
-    const map = new Map<string, {hasLate: boolean; hasMissingTime: boolean}>();
+    const map = new Map<string, {hasLate: boolean; hasMissingTime: boolean; hasCompOff: boolean}>();
     for (const emp of activeEmployees) {
       let hasLate = false;
       let hasMissingTime = false;
+      let hasCompOff = false;
       for (const col of activeColumns) {
         const cell = getUnifiedCell(emp, col);
         if (cell.isPendingFuture) continue;
@@ -600,9 +687,12 @@ export default function AttendanceView({
         if ((cell.status === 'P' || cell.status === 'H') && (!cell.inTime || !cell.outTime)) {
           hasMissingTime = true;
         }
-        if (hasLate && hasMissingTime) break;
+        if ((cell.status === 'W' || cell.status === 'G') && (Number(cell.compOffDays) || 0) > 0) {
+          hasCompOff = true;
+        }
+        if (hasLate && hasMissingTime && hasCompOff) break;
       }
-      map.set(emp.employeeId, {hasLate, hasMissingTime});
+      map.set(emp.employeeId, {hasLate, hasMissingTime, hasCompOff});
     }
     return map;
   }, [activeEmployees, activeColumns, getUnifiedCell]);
@@ -694,6 +784,8 @@ export default function AttendanceView({
           if ((sum?.totalOtHours ?? 0) <= 0) {
             return false;
           }
+        } else if (attendanceFilter === 'HAS_COMP_OFF') {
+          if (!flags?.hasCompOff) return false;
         } else if (attendanceFilter === 'MISSING_TIME') {
           if (!flags?.hasMissingTime) return false;
         }
@@ -997,6 +1089,10 @@ export default function AttendanceView({
         outTime: current.status === 'A' ? '' : current.outTime || '',
         regularOtHours: String(current.regularOtHours),
         holidayOtHours: String(current.holidayOtHours),
+        compOffDays:
+          (current.status === 'W' || current.status === 'G')
+            ? Number(current.compOffDays) || 0
+            : 0,
         manualOt: false,
       });
       return;
@@ -1011,6 +1107,8 @@ export default function AttendanceView({
           : current.regularOtHours;
       const nextHolOt =
         clickMode === 'W' || clickMode === 'L' || clickMode === 'G' ? current.holidayOtHours : 0;
+      const nextCompOff =
+        clickMode === 'W' || clickMode === 'G' ? Number(current.compOffDays) || 0 : 0;
       const res = await apiFetch('/api/attendance/cell', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
@@ -1021,8 +1119,9 @@ export default function AttendanceView({
           status: clickMode,
           inTime: clickMode === 'A' ? '' : current.inTime || '',
           outTime: clickMode === 'A' ? '' : current.outTime || '',
-          regularOtHours: nextRegOt,
-          holidayOtHours: nextHolOt,
+          regularOtHours: nextCompOff > 0 ? 0 : nextRegOt,
+          holidayOtHours: nextCompOff > 0 ? 0 : nextHolOt,
+          compOffDays: nextCompOff,
         }),
       });
       const data = (await res.json()) as {error?: string};
@@ -1063,6 +1162,8 @@ export default function AttendanceView({
     setSaving(true);
     setCellModalError('');
     try {
+      const effectiveCompOff =
+        cellModal.status === 'W' || cellModal.status === 'G' ? cellModal.compOffDays : 0;
       const res = await apiFetch('/api/attendance/cell', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
@@ -1073,8 +1174,9 @@ export default function AttendanceView({
           status: cellModal.status,
           inTime: cellModal.status === 'A' ? '' : cellModal.inTime,
           outTime: cellModal.status === 'A' ? '' : cellModal.outTime,
-          regularOtHours: cellModal.status === 'A' ? 0 : regOt,
-          holidayOtHours: cellModal.status === 'A' ? 0 : holOt,
+          regularOtHours: cellModal.status === 'A' || effectiveCompOff > 0 ? 0 : regOt,
+          holidayOtHours: cellModal.status === 'A' || effectiveCompOff > 0 ? 0 : holOt,
+          compOffDays: effectiveCompOff,
         }),
       });
       const data = (await res.json()) as {error?: string};
@@ -1109,6 +1211,7 @@ export default function AttendanceView({
           monthKey: monthConfig.monthKey,
           day: bulkDay,
           status: bulkStatus,
+          compOffDays: bulkStatus === 'W' || bulkStatus === 'G' ? bulkCompOffDays : 0,
           employeeIds: visibleEmployees.map((e) => e.employeeId),
         }),
       });
@@ -1293,7 +1396,7 @@ export default function AttendanceView({
     setCellModal((prev) => {
       const nextIn = field === 'inTime' ? value : prev.inTime;
       const nextOut = field === 'outTime' ? value : prev.outTime;
-      if (!prev.manualOt && nextIn && nextOut) {
+      if (!prev.manualOt && prev.compOffDays === 0 && nextIn && nextOut) {
         const metrics = calculateAttendanceTimeMetrics({
           status: prev.status,
           inTime: nextIn,
@@ -1321,7 +1424,7 @@ export default function AttendanceView({
       const effectiveShift =
         cellModalRoster?.shift ||
         (prev.status === 'P' || prev.status === 'H' ? cellModalDefaultShift : null);
-      if (!prev.manualOt && nextIn && nextOut) {
+      if (!prev.manualOt && prev.compOffDays === 0 && nextIn && nextOut) {
         const metrics = calculateAttendanceTimeMetrics({
           status: prev.status,
           inTime: nextIn,
@@ -1350,9 +1453,11 @@ export default function AttendanceView({
           outTime: '',
           regularOtHours: '0',
           holidayOtHours: '0',
+          compOffDays: 0,
           manualOt: false,
         };
       }
+      const nextCompOff = st === 'W' || st === 'G' ? prev.compOffDays : 0;
       const nextEffectiveShift =
         cellModalRoster?.shift || (st === 'P' || st === 'H' ? cellModalDefaultShift : null);
       let nextIn = prev.inTime;
@@ -1362,7 +1467,7 @@ export default function AttendanceView({
         if (!nextIn) nextIn = defaults.inTime;
         if (!nextOut) nextOut = defaults.outTime;
       }
-      if (!prev.manualOt && nextIn && nextOut) {
+      if (!prev.manualOt && nextCompOff === 0 && nextIn && nextOut) {
         const metrics = calculateAttendanceTimeMetrics({
           status: st,
           inTime: nextIn,
@@ -1376,9 +1481,10 @@ export default function AttendanceView({
           outTime: nextOut,
           regularOtHours: String(metrics.regularOtHours),
           holidayOtHours: String(metrics.holidayOtHours),
+          compOffDays: nextCompOff,
         };
       }
-      return {...prev, status: st, inTime: nextIn, outTime: nextOut};
+      return {...prev, status: st, inTime: nextIn, outTime: nextOut, compOffDays: nextCompOff};
     });
   };
 
@@ -1386,71 +1492,96 @@ export default function AttendanceView({
     <div className="space-y-5">
       {/* Attendance / Time Sheet / Roster Sub-tab Bar + Top Print & Export Actions */}
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between no-print">
-        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:items-center sm:gap-2 w-full lg:w-auto">
+        <div
+          role="tablist"
+          aria-label={isEn ? 'Attendance Views' : 'হাজিরা ভিউ'}
+          className="grid grid-cols-2 gap-1.5 sm:flex sm:items-center sm:gap-2 w-full lg:w-auto"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'attendance'}
             onClick={() => setActiveSubTab('attendance')}
-            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+            className={`inline-flex min-w-0 min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               activeSubTab === 'attendance'
                 ? 'bg-teal-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
-            <CalendarCheck className="h-4 w-4 shrink-0" />
+            <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="truncate sm:hidden">{isEn ? 'Attendance' : 'হাজিরা'}</span>
             <span className="hidden sm:inline">{isEn ? 'Daily Attendance' : 'দৈনিক হাজিরা'}</span>
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'time-sheet'}
             onClick={() => setActiveSubTab('time-sheet')}
-            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+            className={`inline-flex min-w-0 min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               activeSubTab === 'time-sheet'
                 ? 'bg-teal-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
-            <Clock className="h-4 w-4 shrink-0" />
+            <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="truncate sm:hidden">{isEn ? 'In-Out' : 'ইন-আউট'}</span>
             <span className="hidden sm:inline">{isEn ? 'In-Out Sheet' : 'ইন-আউট শীট'}</span>
           </button>
+          {!onOpenRoster && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'roster'}
+              onClick={() => setActiveSubTab('roster')}
+              className={`inline-flex min-w-0 min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                activeSubTab === 'roster'
+                  ? 'bg-teal-700 text-white'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <CalendarRange className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate sm:hidden">{isEn ? 'Roster' : 'রোস্টার'}</span>
+              <span className="hidden sm:inline">{isEn ? 'Roster Chart' : 'রোস্টার চার্ট'}</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setActiveSubTab('roster')}
-            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-              activeSubTab === 'roster'
-                ? 'bg-teal-700 text-white'
-                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <CalendarRange className="h-4 w-4 shrink-0" />
-            <span className="truncate sm:hidden">{isEn ? 'Roster' : 'রোস্টার'}</span>
-            <span className="hidden sm:inline">{isEn ? 'Roster Chart' : 'রোস্টার চার্ট'}</span>
-          </button>
-          <button
-            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'list'}
             onClick={() => setActiveSubTab('list')}
-            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+            className={`inline-flex min-w-0 min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               activeSubTab === 'list'
                 ? 'bg-teal-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
-            <ClipboardList className="h-4 w-4 shrink-0" />
+            <ClipboardList className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="truncate sm:hidden">{isEn ? 'Staff List' : 'হাজিরা লিস্ট'}</span>
             <span className="hidden sm:inline">{isEn ? 'Staff Attendance List' : 'কর্মী হাজিরা লিস্ট'}</span>
           </button>
         </div>
 
         <div className="w-full lg:w-auto flex flex-wrap items-center justify-between lg:justify-end gap-2">
+          {onOpenRoster && (
+            <button
+              type="button"
+              onClick={onOpenRoster}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+              title={isEn ? 'Open Shifts & Duty Roster module' : 'শিফট ও ডিউটি রোস্টার মডিউলে যান'}
+            >
+              <CalendarRange className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              <span>{isEn ? 'Roster' : 'রোস্টার'}</span>
+            </button>
+          )}
           {onOpenLeaves && (
             <button
               type="button"
               onClick={onOpenLeaves}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
               title={isEn ? 'Open Leave Management & Approvals' : 'ছুটির আবেদন ও ব্যালেন্স মডিউলে যান'}
             >
-              <CalendarDays className="h-3.5 w-3.5 text-teal-700" />
-              <span>{isEn ? 'Leave Requests' : 'ছুটির আবেদন'}</span>
+              <CalendarDays className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              <span>{isEn ? 'Leaves' : 'ছুটির আবেদন'}</span>
             </button>
           )}
           {activeSubTab === 'attendance' ? (
@@ -1487,32 +1618,16 @@ export default function AttendanceView({
                 type="button"
                 onClick={handleExportCsv}
                 disabled={rangeLoading || visibleEmployees.length === 0}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                 title={
                   isEn
                     ? 'Download CSV file with detailed IN-OUT time & OT'
                     : 'বিস্তারিত ইন-আউট টাইম ও OT সহ CSV ফাইল ডাউনলোড করুন'
                 }
               >
-                <Download className="h-3.5 w-3.5 text-slate-600" />
+                <Download className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
                 <span>CSV</span>
               </button>
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={() => setAttendanceImportOpen(true)}
-                  disabled={monthConfig.isLocked && !isRangeMode}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                  title={
-                    isEn
-                      ? 'Download sample template and import status, IN-OUT & OT from Excel/CSV'
-                      : 'নমুনা টেমপ্লেট ডাউনলোড করে Excel/CSV থেকে স্ট্যাটাস, ইন-আউট ও OT ইমপোর্ট করুন'
-                  }
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>{isEn ? 'Import Excel' : 'Excel ইমপোর্ট'}</span>
-                </button>
-              )}
             </div>
           ) : (
             <div className="text-xs text-slate-500">
@@ -1590,22 +1705,59 @@ export default function AttendanceView({
               <div className="flex flex-wrap items-center gap-2">
                 {canManage && (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => setPunchImportOpen(true)}
-                      disabled={monthConfig.isLocked || isRangeMode}
-                      title={
-                        isRangeMode
-                          ? isEn
-                            ? 'Use Punch Import in single-month mode'
-                            : 'পাঞ্চ ইমপোর্ট একক মাস মোডে ব্যবহার করুন'
-                          : undefined
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      <FileSpreadsheet className="h-4 w-4" />
-                      {isEn ? 'Import Punch Machine File' : 'পাঞ্চ মেশিন ফাইল ইমপোর্ট'}
-                    </button>
+                    {/* Unified Import Menu (Excel/CSV + Punch Machine File) */}
+                    <div ref={importMenuRef} className="relative">
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={importMenuOpen}
+                        disabled={monthConfig.isLocked && !isRangeMode}
+                        onClick={() => setImportMenuOpen((v) => !v)}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+                      >
+                        <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{isEn ? 'Import' : 'ইমপোর্ট'}</span>
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-85" aria-hidden="true" />
+                      </button>
+                      {importMenuOpen && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg text-xs"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={monthConfig.isLocked || isRangeMode}
+                            onClick={() => {
+                              setImportMenuOpen(false);
+                              setPunchImportOpen(true);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-900 disabled:opacity-45"
+                          >
+                            <FileSpreadsheet className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                            <span>
+                              {isEn ? 'Punch Machine File (.dat/.csv)' : 'পাঞ্চ মেশিন ফাইল (.dat/.csv)'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={monthConfig.isLocked && !isRangeMode}
+                            onClick={() => {
+                              setImportMenuOpen(false);
+                              setAttendanceImportOpen(true);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-900 disabled:opacity-45"
+                          >
+                            <Upload className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                            <span>
+                              {isEn ? 'Excel / CSV Attendance Sheet' : 'Excel / CSV হাজিরা শিট'}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
                     <button
                       type="button"
                       disabled={saving || monthConfig.isLocked || isRangeMode}
@@ -1617,26 +1769,47 @@ export default function AttendanceView({
                             : 'রোস্টার সিঙ্ক একক মাস মোডে ব্যবহার করুন'
                           : undefined
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                     >
-                      <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />
-                      {isEn ? 'Sync Off-days & Night from Roster' : 'রোস্টার থেকে ছুটি ও নাইট সিঙ্ক'}
+                      <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      {isEn ? 'Sync from Roster' : 'রোস্টার থেকে সিঙ্ক'}
                     </button>
+
                     {isCurrentOrFutureMonth && !isRangeMode && (
-                      <button
-                        type="button"
-                        disabled={saving || monthConfig.isLocked}
-                        onClick={() => setClearFutureConfirmOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap shrink-0"
-                        title={
-                          isEn
-                            ? 'Clear advance attendance records saved after today back to empty/pending'
-                            : 'আজকের পরবর্তী দিনগুলোর অগ্রিম হাজিরা রেকর্ড মুছে ফেলে খালি/অপেক্ষমান করুন'
-                        }
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        {isEn ? 'Clear Future Attendance' : 'ভবিষ্যতের হাজিরা মুছুন'}
-                      </button>
+                      <div ref={moreActionsRef} className="relative">
+                        <button
+                          type="button"
+                          aria-haspopup="menu"
+                          aria-expanded={moreActionsOpen}
+                          aria-label={isEn ? 'More attendance actions' : 'আরও হাজিরা অ্যাকশন'}
+                          onClick={() => setMoreActionsOpen((v) => !v)}
+                          className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+                        >
+                          <MoreVertical className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        {moreActionsOpen && (
+                          <div
+                            role="menu"
+                            className="absolute right-0 top-full z-40 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg text-xs"
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={saving || monthConfig.isLocked}
+                              onClick={() => {
+                                setMoreActionsOpen(false);
+                                setClearFutureConfirmOpen(true);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-45"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                {isEn ? 'Clear Future Attendance' : 'ভবিষ্যতের হাজিরা মুছুন'}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </>
                 )}
@@ -1701,7 +1874,7 @@ export default function AttendanceView({
                   </button>
                 ))}
                 <span
-                  className="inline-flex min-w-0 items-center justify-center rounded border border-dashed border-slate-300 bg-slate-50 px-1.5 py-1.5 sm:py-0.5 text-[10px] text-slate-500 font-mono truncate"
+                  className="inline-flex min-w-0 items-center justify-center rounded border border-dashed border-slate-300 bg-slate-50 px-1.5 py-1.5 sm:py-0.5 text-[11px] text-slate-500 font-mono truncate"
                   title={
                     isEn
                       ? 'Upcoming days in the current month after today'
@@ -1709,6 +1882,36 @@ export default function AttendanceView({
                   }
                 >
                   {isEn ? '-- Future' : '-- অপেক্ষমান'}
+                </span>
+                <span
+                  className="inline-flex min-w-0 items-center justify-center rounded border border-fuchsia-400 bg-violet-100 px-1.5 py-1.5 sm:py-0.5 text-[11px] font-semibold text-violet-950 truncate"
+                  title={
+                    isEn
+                      ? 'Duty worked on a Public Holiday (with OT or punch time)'
+                      : 'সরকারি ছুটির দিনে ডিউটি (OT বা পাঞ্চ সময়সহ)'
+                  }
+                >
+                  {isEn ? 'G·Duty ★' : 'G·ডিউটি ★'}
+                </span>
+                <span
+                  className="inline-flex min-w-0 items-center justify-center rounded border border-teal-400 bg-sky-100 px-1.5 py-1.5 sm:py-0.5 text-[11px] font-semibold text-sky-950 truncate"
+                  title={
+                    isEn
+                      ? 'Duty worked on a Weekly Off (with OT or punch time)'
+                      : 'সাপ্তাহিক ছুটির দিনে ডিউটি (OT বা পাঞ্চ সময়সহ)'
+                  }
+                >
+                  {isEn ? 'W·Duty ★' : 'W·ডিউটি ★'}
+                </span>
+                <span
+                  className="inline-flex min-w-0 items-center justify-center rounded border border-cyan-500 bg-cyan-50 px-1.5 py-1.5 sm:py-0.5 text-[11px] font-semibold text-cyan-950 truncate"
+                  title={
+                    isEn
+                      ? 'Approved Compensatory Off (full day CO or half day CO½)'
+                      : 'অনুমোদিত বদলি ছুটি (পূর্ণ দিন CO / অর্ধদিবস CO½)'
+                  }
+                >
+                  {isEn ? 'CO · Comp-Off' : 'CO · বদলি ছুটি'}
                 </span>
               </div>
 
@@ -1731,7 +1934,11 @@ export default function AttendanceView({
                   </select>
                   <select
                     value={bulkStatus}
-                    onChange={(e) => setBulkStatus(e.target.value as AttendanceStatus)}
+                    onChange={(e) => {
+                      const next = e.target.value as AttendanceStatus;
+                      setBulkStatus(next);
+                      if (next !== 'W' && next !== 'G') setBulkCompOffDays(0);
+                    }}
                     className="w-full sm:w-auto rounded-md border border-slate-200 bg-white px-2 py-1.5 sm:py-1 text-[11px]"
                   >
                     {(['P', 'A', 'G', 'W', 'L'] as AttendanceStatus[]).map((code) => (
@@ -1740,14 +1947,36 @@ export default function AttendanceView({
                       </option>
                     ))}
                   </select>
+                  {(bulkStatus === 'W' || bulkStatus === 'G') && (
+                    <select
+                      value={bulkCompOffDays}
+                      onChange={(e) => setBulkCompOffDays(Number(e.target.value) || 0)}
+                      className="w-full sm:w-auto rounded-md border border-cyan-300 bg-cyan-50 px-2 py-1.5 sm:py-1 text-[11px] font-medium text-cyan-950"
+                      title={
+                        isEn
+                          ? 'Default is OT; optionally grant Comp-Off to all filtered workers'
+                          : 'ডিফল্ট OT থাকে; চাইলে ফিল্টারকৃত সবাইকে একসাথে বদলি ছুটি দিতে পারেন'
+                      }
+                    >
+                      <option value={0}>{isEn ? 'As OT (Default)' : 'OT হিসেবে (ডিফল্ট)'}</option>
+                      <option value={1}>{isEn ? 'Comp-Off +1d' : 'বদলি +১ দিন'}</option>
+                      <option value={0.5}>{isEn ? 'Comp-Off +0.5d' : 'বদলি +০.৫ দিন'}</option>
+                    </select>
+                  )}
                   <button
                     type="button"
-                    disabled={saving || monthConfig.isLocked}
+                    disabled={saving || monthConfig.isLocked || visibleEmployees.length === 0}
                     onClick={handleBulkDayApply}
                     className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                   >
                     <CheckSquare className="h-3 w-3" />
-                    {isEn ? 'Apply All' : 'সবাইকে দিন'}
+                    {hasActiveFilters
+                      ? isEn
+                        ? `Apply (${visibleEmployees.length})`
+                        : `ফিল্টারকৃত ${visibleEmployees.length} জনে দিন`
+                      : isEn
+                        ? 'Apply All'
+                        : 'সবাইকে দিন'}
                   </button>
                 </div>
               ) : (
@@ -1948,6 +2177,9 @@ export default function AttendanceView({
                       </option>
                       <option value="HAS_LATE">{isEn ? 'Has Late Arrival' : 'বিলম্ব (Late) আছে'}</option>
                       <option value="HAS_OT">{isEn ? 'Has Overtime (OT)' : 'ওভারটাইম (OT) আছে'}</option>
+                      <option value="HAS_COMP_OFF">
+                        {isEn ? 'Has Comp-Off Earned (CO+)' : 'বদলি ছুটি জমা আছে (CO+)'}
+                      </option>
                       <option value="MISSING_TIME">
                         {isEn ? 'Missing IN/OUT Time' : 'ইন/আউট টাইম অসম্পূর্ণ'}
                       </option>
@@ -2075,7 +2307,7 @@ export default function AttendanceView({
                 <table className="w-full border-separate border-spacing-0 text-xs print-wide-table">
                   <thead>
                     <tr className="bg-slate-50 text-slate-600">
-                      <th className="sticky left-0 lg:top-0 z-30 min-w-[200px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
+                      <th className="sm:sticky sm:left-0 lg:top-0 z-30 min-w-[130px] sm:min-w-[200px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
                         {isEn ? 'Employee (ID & Name)' : 'শ্রমিক (ID ও নাম)'}
                       </th>
                       {activeColumns.map((col) => {
@@ -2153,7 +2385,7 @@ export default function AttendanceView({
                       const sum = activeSummaryMap.get(emp.employeeId);
                       return (
                         <tr key={emp.id} className="group hover:bg-slate-50">
-                          <td className="sticky left-0 z-10 border-r border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2">
+                          <td className="sm:sticky sm:left-0 z-10 border-r border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2">
                             <div>
                               <ClickableWorkerTrigger
                                 employeeId={emp.employeeId}
@@ -2204,7 +2436,7 @@ export default function AttendanceView({
                                       {compactMatrix ? '·' : '--'}
                                     </span>
                                     {!compactMatrix && cell.shiftCode && (
-                                      <span className="font-mono text-[9px] font-semibold text-slate-400 opacity-85">
+                                      <span className="font-mono text-[10px] font-semibold text-slate-400 opacity-85">
                                         [{cell.shiftCode}]
                                       </span>
                                     )}
@@ -2217,12 +2449,69 @@ export default function AttendanceView({
                             const totalOtHours = cell.regularOtHours + cell.holidayOtHours;
                             const hasOt = totalOtHours > 0;
                             const hasTime = Boolean(cell.inTime || cell.outTime);
+                            const approvedLeave = approvedLeaveByEmpDate.get(`${emp.employeeId}|${col.date}`);
+                            const leaveMeta = approvedLeave
+                              ? leaveTypeMetaMap.get(approvedLeave.leaveType) || {
+                                  en: approvedLeave.leaveType,
+                                  bn: approvedLeave.leaveType,
+                                  short: approvedLeave.leaveType.slice(0, 2).toUpperCase(),
+                                }
+                              : null;
+                            const isCompOffFull =
+                              cell.status === 'L' && approvedLeave?.leaveType === 'comp_off';
+                            const isCompOffHalf =
+                              cell.status === 'P' &&
+                              Boolean(approvedLeave?.isHalfDay) &&
+                              approvedLeave?.leaveType === 'comp_off';
+                            const isOtherPaidLeaveHalf =
+                              cell.status === 'P' &&
+                              Boolean(approvedLeave?.isHalfDay) &&
+                              approvedLeave?.leaveType !== 'comp_off';
+                            const compOffDays = Number(cell.compOffDays) || 0;
+                            const hasCompOff =
+                              (cell.status === 'W' || cell.status === 'G') && compOffDays > 0;
+                            const isHolidayDuty = cell.status === 'G' && (hasOt || hasTime || hasCompOff);
+                            const isWeeklyDuty = cell.status === 'W' && (hasOt || hasTime || hasCompOff);
                             const isLateCell =
                               (cell.status === 'P' || cell.status === 'H') &&
                               (cell.lateMinutes || 0) > 0;
-                            const cellSurfaceClass = isLateCell
-                              ? 'bg-orange-50 border-orange-300 text-orange-900'
-                              : info.badgeBg;
+                            const cellSurfaceClass = isCompOffFull
+                              ? 'bg-cyan-50 border-cyan-500 text-cyan-950 ring-1 ring-inset ring-cyan-200'
+                              : isHolidayDuty
+                                ? 'bg-violet-100 border-fuchsia-500 text-violet-950 ring-1 ring-inset ring-fuchsia-300'
+                                : isWeeklyDuty
+                                  ? 'bg-sky-100 border-teal-500 text-sky-950 ring-1 ring-inset ring-teal-300'
+                                  : isLateCell
+                                    ? 'bg-orange-50 border-orange-300 text-orange-900'
+                                    : info.badgeBg;
+                            const statusTooltipLabel = isCompOffFull
+                              ? isEn
+                                ? 'Compensatory Off (CO)'
+                                : 'বদলি ছুটি (CO)'
+                              : isHolidayDuty
+                                ? isEn
+                                  ? 'Public Holiday Duty (G)'
+                                  : 'সরকারি ছুটির দিনে ডিউটি (G)'
+                                : isWeeklyDuty
+                                  ? isEn
+                                    ? 'Weekly Off Duty (W)'
+                                    : 'সাপ্তাহিক ছুটির দিনে ডিউটি (W)'
+                                  : cell.status === 'L' && leaveMeta
+                                    ? isEn
+                                      ? `${leaveMeta.en} (L)`
+                                      : `${leaveMeta.bn} (L)`
+                                    : isEn
+                                      ? info.en
+                                      : info.bn;
+                            const leaveTooltipExtra =
+                              approvedLeave && (isCompOffHalf || isOtherPaidLeaveHalf) && leaveMeta
+                                ? isEn
+                                  ? ` + Half-Day ${leaveMeta.en}`
+                                  : ` + অর্ধদিবস ${leaveMeta.bn}`
+                                : '';
+                            const leaveReasonTooltip = approvedLeave?.reason
+                              ? ` | ${isEn ? 'Reason' : 'কারণ'}: ${approvedLeave.reason}`
+                              : '';
                             const timeTooltip = hasTime
                               ? isEn
                                 ? ` | IN: ${formatTimeDisplay12h(cell.inTime)} · OUT: ${formatTimeDisplay12h(
@@ -2243,26 +2532,85 @@ export default function AttendanceView({
                                 <button
                                   type="button"
                                   onClick={() => handleCellClick(emp, col)}
-                                  title={`${col.date} (${getColWeekday(col)}): ${isEn ? info.en : info.bn} | ${shiftDesc}${timeTooltip}${lateTooltip}${
+                                  title={`${col.date} (${getColWeekday(col)}): ${statusTooltipLabel}${leaveTooltipExtra} | ${shiftDesc}${timeTooltip}${lateTooltip}${
+                                    hasCompOff
+                                      ? ` | ${isEn ? 'Comp-Off Earned' : 'বদলি ছুটি জমা'}: +${compOffDays}${isEn ? 'd' : ' দিন'}`
+                                      : ''
+                                  }${
                                     hasOt ? ` | OT: ${formatHours(totalOtHours)} ${isEn ? 'hrs' : 'ঘ.'}` : ''
-                                  }`}
+                                  }${leaveReasonTooltip}`}
                                   className={`relative flex ${compactMatrix ? 'min-h-[30px]' : 'min-h-[48px]'} w-full flex-col items-center justify-center rounded border px-0.5 py-1 transition-colors ${cellSurfaceClass} hover:opacity-85`}
                                 >
                                   {compactMatrix ? (
                                     <>
                                       <span className="text-[11px] font-bold leading-none">
-                                        {cell.status}
+                                        {isCompOffFull ? 'CO' : cell.status}
                                       </span>
-                                      {(hasOt || isLateCell) && (
+                                      {isHolidayDuty || isWeeklyDuty ? (
                                         <span
-                                          className={`mt-0.5 text-[9px] font-bold leading-none ${
+                                          className={`mt-0.5 text-[10px] font-bold leading-none ${
+                                            isHolidayDuty ? 'text-fuchsia-700' : 'text-teal-700'
+                                          }`}
+                                          aria-hidden="true"
+                                        >
+                                          ★
+                                        </span>
+                                      ) : isCompOffHalf || isOtherPaidLeaveHalf ? (
+                                        <span
+                                          className="mt-0.5 text-[10px] font-bold leading-none text-cyan-700"
+                                          aria-hidden="true"
+                                        >
+                                          ½
+                                        </span>
+                                      ) : (hasOt || isLateCell) ? (
+                                        <span
+                                          className={`mt-0.5 text-[10px] font-bold leading-none ${
                                             isLateCell ? 'text-orange-700' : 'text-teal-700'
                                           }`}
                                           aria-hidden="true"
                                         >
                                           {isLateCell && hasOt ? '•+' : isLateCell ? '•' : '+'}
                                         </span>
+                                      ) : null}
+                                    </>
+                                  ) : isCompOffFull ? (
+                                    <>
+                                      <span className="text-[11px] font-extrabold leading-tight tracking-tight text-cyan-950">
+                                        CO
+                                      </span>
+                                      <span className="text-[10px] font-semibold leading-tight text-cyan-800">
+                                        {isEn ? 'Comp' : 'বদলি'}
+                                      </span>
+                                    </>
+                                  ) : isHolidayDuty || isWeeklyDuty ? (
+                                    <>
+                                      <span className="text-[10px] font-extrabold leading-tight">
+                                        {isHolidayDuty
+                                          ? isEn
+                                            ? 'G·Duty'
+                                            : 'G·ডিউটি'
+                                          : isEn
+                                            ? 'W·Duty'
+                                            : 'W·ডিউটি'}
+                                      </span>
+                                      {hasTime && (
+                                        <span className="font-mono-num text-[9.5px] leading-tight opacity-85">
+                                          {cell.inTime || '--:--'}
+                                        </span>
                                       )}
+                                      {hasCompOff ? (
+                                        <span className="rounded bg-cyan-100 px-0.5 font-mono-num text-[9.5px] font-bold leading-tight text-cyan-900">
+                                          {compOffDays === 0.5 ? 'CO+½' : 'CO+1'}
+                                        </span>
+                                      ) : hasOt ? (
+                                        <span
+                                          className={`font-mono-num text-[10px] font-bold leading-tight ${
+                                            isHolidayDuty ? 'text-fuchsia-800' : 'text-teal-800'
+                                          }`}
+                                        >
+                                          +{formatHours(totalOtHours)}h
+                                        </span>
+                                      ) : null}
                                     </>
                                   ) : showTimesInsteadOfP ? (
                                     <>
@@ -2272,16 +2620,20 @@ export default function AttendanceView({
                                       <span className="font-mono-num text-[10px] font-medium leading-tight opacity-85">
                                         {cell.outTime || '--:--'}
                                       </span>
-                                      {hasOt && isLateCell ? (
-                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
+                                      {isCompOffHalf || isOtherPaidLeaveHalf ? (
+                                        <span className="rounded bg-cyan-100 px-0.5 text-[9.5px] font-bold leading-tight text-cyan-900">
+                                          {isCompOffHalf ? 'CO½' : `${leaveMeta?.short || 'L'}½`}
+                                        </span>
+                                      ) : hasOt && isLateCell ? (
+                                        <span className="font-mono-num text-[10px] font-bold leading-tight text-orange-800">
                                           +{formatHours(totalOtHours)}·L{cell.lateMinutes}
                                         </span>
                                       ) : hasOt ? (
-                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-teal-800">
+                                        <span className="font-mono-num text-[10px] font-bold leading-tight text-teal-800">
                                           +{formatHours(totalOtHours)}
                                         </span>
                                       ) : isLateCell ? (
-                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
+                                        <span className="font-mono-num text-[10px] font-bold leading-tight text-orange-800">
                                           L{cell.lateMinutes}
                                         </span>
                                       ) : null}
@@ -2291,30 +2643,38 @@ export default function AttendanceView({
                                       <span className="text-[11px] font-bold leading-tight">
                                         {cell.status}
                                       </span>
-                                      {hasOt && isLateCell ? (
-                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
+                                      {isCompOffHalf || isOtherPaidLeaveHalf ? (
+                                        <span className="rounded bg-cyan-100 px-0.5 text-[9.5px] font-bold leading-tight text-cyan-900">
+                                          {isCompOffHalf ? 'CO½' : `${leaveMeta?.short || 'L'}½`}
+                                        </span>
+                                      ) : cell.status === 'L' && leaveMeta ? (
+                                        <span className="font-mono-num text-[10px] font-semibold leading-tight text-indigo-700">
+                                          {leaveMeta.short}
+                                        </span>
+                                      ) : hasOt && isLateCell ? (
+                                        <span className="font-mono-num text-[10px] font-bold leading-tight text-orange-800">
                                           +{formatHours(totalOtHours)}·L{cell.lateMinutes}
                                         </span>
                                       ) : hasOt ? (
-                                        <span className="font-mono-num text-[9px] font-semibold leading-tight text-slate-700">
+                                        <span className="font-mono-num text-[10px] font-semibold leading-tight text-slate-700">
                                           +{formatHours(totalOtHours)}
                                         </span>
                                       ) : isLateCell ? (
-                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
+                                        <span className="font-mono-num text-[10px] font-bold leading-tight text-orange-800">
                                           L{cell.lateMinutes}
                                         </span>
                                       ) : hasTime ? (
                                         <>
-                                          <span className="font-mono-num text-[9px] font-semibold leading-tight">
+                                          <span className="font-mono-num text-[10px] font-semibold leading-tight">
                                             {cell.inTime || '--:--'}
                                           </span>
-                                          <span className="font-mono-num text-[9px] leading-tight opacity-85">
+                                          <span className="font-mono-num text-[10px] leading-tight opacity-85">
                                             {cell.outTime || '--:--'}
                                           </span>
                                         </>
                                       ) : cell.shiftCode ? (
                                         <span
-                                          className={`font-mono-num text-[9px] font-semibold leading-tight ${
+                                          className={`font-mono-num text-[10px] font-semibold leading-tight ${
                                             cell.isNightShift
                                               ? 'text-indigo-700'
                                               : cell.isWeeklyOff
@@ -2541,6 +2901,65 @@ export default function AttendanceView({
                   </div>
                 </div>
 
+                {/* Comp-Off vs OT Selector for Weekly Off / Roster Off / Public Holiday */}
+                {(cellModal.status === 'W' || cellModal.status === 'G') && (
+                  <div className="rounded-lg border border-cyan-200 bg-cyan-50/70 p-3 space-y-2.5">
+                    <div>
+                      <div className="text-xs font-semibold text-cyan-950">
+                        {isEn
+                          ? 'Duty Compensation: OT or Compensatory Off?'
+                          : 'ছুটির দিনের ডিউটির বিনিময়: OT নাকি বদলি ছুটি (Comp-Off)?'}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-cyan-900/80">
+                        {cellModal.status === 'G'
+                          ? isEn
+                            ? 'Public Holiday duty — credit directly to Comp-Off instead of paying OT.'
+                            : 'সরকারি ছুটির দিনের ডিউটি — OT-এর বদলে সরাসরি বদলি ছুটি হিসেবে জমা রাখুন।'
+                          : cellModalRoster?.isOverride && cellModalRoster.isWeeklyOff
+                            ? isEn
+                              ? 'Roster-assigned weekly off duty — works for any designated off day, not just Friday.'
+                              : 'রোস্টার নির্ধারিত সাপ্তাহিক ছুটির ডিউটি — শুধু শুক্রবার নয়, কর্মীর যেকোনো নির্ধারিত ছুটির দিনের জন্য প্রযোজ্য।'
+                            : isEn
+                              ? 'Weekly off duty — credit to Comp-Off balance (automatically adjusts any advance due leave).'
+                              : 'সাপ্তাহিক ছুটির দিনের ডিউটি — বদলি ছুটি হিসেবে জমা হবে (আগে নেওয়া পাওনা ছুটির সাথেও অটো সমন্বয় হবে)।'}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        {val: 0, en: 'Keep as OT', bn: 'OT হিসেবে'},
+                        {val: 0.5, en: 'Comp-Off +0.5d', bn: 'বদলি +০.৫ দিন'},
+                        {val: 1, en: 'Comp-Off +1d', bn: 'বদলি +১ দিন'},
+                      ].map((opt) => {
+                        const active = cellModal.compOffDays === opt.val;
+                        return (
+                          <button
+                            key={opt.val}
+                            type="button"
+                            onClick={() =>
+                              setCellModal((prev) => ({
+                                ...prev,
+                                compOffDays: opt.val,
+                                ...(opt.val > 0
+                                  ? {regularOtHours: '0', holidayOtHours: '0', manualOt: false}
+                                  : {}),
+                              }))
+                            }
+                            className={`rounded-lg border px-2 py-2 text-center text-[11px] font-semibold transition-colors ${
+                              active
+                                ? opt.val > 0
+                                  ? 'border-cyan-700 bg-cyan-700 text-white'
+                                  : 'border-slate-700 bg-slate-800 text-white'
+                                : 'border-cyan-200 bg-white text-cyan-950 hover:bg-cyan-100/60'
+                            }`}
+                          >
+                            {isEn ? opt.en : opt.bn}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* IN & OUT Time Inputs */}
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -2667,13 +3086,16 @@ export default function AttendanceView({
                       step="0.25"
                       disabled={cellModal.status === 'A'}
                       value={cellModal.status === 'A' ? '0' : cellModal.regularOtHours}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        const num = Number(v) || 0;
                         setCellModal((prev) => ({
                           ...prev,
-                          regularOtHours: e.target.value,
+                          regularOtHours: v,
                           manualOt: true,
-                        }))
-                      }
+                          ...(num > 0 ? {compOffDays: 0} : {}),
+                        }));
+                      }}
                       className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100"
                     />
                   </div>
@@ -2688,13 +3110,16 @@ export default function AttendanceView({
                       step="0.25"
                       disabled={cellModal.status === 'A'}
                       value={cellModal.status === 'A' ? '0' : cellModal.holidayOtHours}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        const num = Number(v) || 0;
                         setCellModal((prev) => ({
                           ...prev,
-                          holidayOtHours: e.target.value,
+                          holidayOtHours: v,
                           manualOt: true,
-                        }))
-                      }
+                          ...(num > 0 ? {compOffDays: 0} : {}),
+                        }));
+                      }}
                       className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100"
                     />
                   </div>

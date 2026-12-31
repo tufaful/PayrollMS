@@ -81,6 +81,7 @@ interface SalarySheetViewProps {
   onRefresh?: () => Promise<void>;
   onOpenPayslip: (employeeId: string) => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
+  onNavigateModule?: (link: Omit<EmployeeModuleDeepLink, 'nonce'>) => void;
 }
 
 export default function SalarySheetView({
@@ -102,6 +103,7 @@ export default function SalarySheetView({
   onRefresh,
   onOpenPayslip,
   onOpenEmployeeProfile,
+  onNavigateModule,
 }: SalarySheetViewProps) {
   const isEn = settings.language === 'en';
   const currSym = getCurrencySymbol(settings.currency);
@@ -408,33 +410,77 @@ export default function SalarySheetView({
 
   return (
     <div className="space-y-5">
-      {/* Sub-navigation for Universal Payroll Items */}
-      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 no-print">
-        {(
-          [
-            {id: 'sheet', en: 'Salary Sheet', bn: 'বেতন শিট'},
-            {id: 'recurring', en: `Recurring Items (${recurringItems.length})`, bn: `স্থায়ী ভাতা/কর্তন (${recurringItems.length})`},
-            {id: 'arrears', en: `Arrears (${salaryArrears.length})`, bn: `এরিয়া (${salaryArrears.length})`},
-            {id: 'pf-ledger', en: `PF Ledger (${pfLedger.length})`, bn: `PF লেজার (${pfLedger.length})`},
-            {id: 'tds-challans', en: `TDS Challans (${tdsChallans.length})`, bn: `TDS চালান (${tdsChallans.length})`},
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setSheetSubTab(tab.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-              sheetSubTab === tab.id
-                ? 'bg-teal-700 text-white'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            {isEn ? tab.en : tab.bn}
-          </button>
-        ))}
-      </div>
+      {/* Sub-navigation / Shortcut Strip to Canonical Modules */}
+      {onNavigateModule ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs no-print">
+          <span className="font-medium text-slate-500">
+            {isEn ? 'Quick Shortcuts:' : 'দ্রুত শর্টকাট:'}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onNavigateModule({tab: 'adjustments', subTab: 'recurring', employeeId: ''})}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+            >
+              {isEn ? `Recurring Items (${recurringItems.length})` : `স্থায়ী ভাতা/কর্তন (${recurringItems.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateModule({tab: 'adjustments', subTab: 'arrears', employeeId: ''})}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+            >
+              {isEn ? `Arrears (${salaryArrears.length})` : `বকেয়া (${salaryArrears.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateModule({tab: 'pf-tax', subTab: 'pf-ledger', employeeId: ''})}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+            >
+              {isEn ? `PF Ledger (${pfLedger.length})` : `PF লেজার (${pfLedger.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateModule({tab: 'pf-tax', subTab: 'tds-challans', employeeId: ''})}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+            >
+              {isEn ? `TDS Challans (${tdsChallans.length})` : `TDS চালান (${tdsChallans.length})`}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          role="tablist"
+          aria-label={isEn ? 'Salary Sheet Views' : 'বেতন শিট বিভাগ'}
+          className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 no-print"
+        >
+          {(
+            [
+              {id: 'sheet', en: 'Salary Sheet', bn: 'বেতন শিট'},
+              {id: 'recurring', en: `Recurring Items (${recurringItems.length})`, bn: `স্থায়ী ভাতা/কর্তন (${recurringItems.length})`},
+              {id: 'arrears', en: `Arrears (${salaryArrears.length})`, bn: `বকেয়া (${salaryArrears.length})`},
+              {id: 'pf-ledger', en: `PF Ledger (${pfLedger.length})`, bn: `PF লেজার (${pfLedger.length})`},
+              {id: 'tds-challans', en: `TDS Challans (${tdsChallans.length})`, bn: `TDS চালান (${tdsChallans.length})`},
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={sheetSubTab === tab.id}
+              onClick={() => setSheetSubTab(tab.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                sheetSubTab === tab.id
+                  ? 'bg-teal-700 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              {isEn ? tab.en : tab.bn}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {sheetSubTab !== 'sheet' ? (
+      {sheetSubTab !== 'sheet' && !onNavigateModule ? (
         <PayrollCompliancePanel
           activeTab={sheetSubTab}
           settings={settings}
@@ -523,11 +569,11 @@ export default function SalarySheetView({
         {/* Summary totals strip */}
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 border-t border-slate-100 pt-4 text-xs">
           <div>
-            <span className="text-slate-500">{isEn ? 'Total Basic' : 'মোট Basic'}</span>
+            <span className="text-slate-500">{isEn ? 'Total Basic' : 'মোট মূল বেতন'}</span>
             <div className="font-mono-num font-bold text-slate-900">{formatBDT(totals.basic, settings.currency)}</div>
           </div>
           <div>
-            <span className="text-slate-500">{isEn ? 'Total Gross' : 'মোট Gross'}</span>
+            <span className="text-slate-500">{isEn ? 'Total Gross' : 'মোট গ্রস বেতন'}</span>
             <div className="font-mono-num font-bold text-slate-900">{formatBDT(totals.gross, settings.currency)}</div>
           </div>
           <div>
@@ -537,19 +583,19 @@ export default function SalarySheetView({
             </div>
           </div>
           <div>
-            <span className="text-slate-500">{isEn ? 'Total Bonus / Extra' : 'মোট বোনাস / এরিয়া'}</span>
+            <span className="text-slate-500">{isEn ? 'Total Bonus / Extra' : 'মোট বোনাস / বকেয়া'}</span>
             <div className="font-mono-num font-bold text-slate-900">
               {formatBDT(round2(totals.totalBonus + totals.recAllow + totals.arrearAmt), settings.currency)}
             </div>
           </div>
           <div>
-            <span className="text-slate-500">{isEn ? 'Total Deduction' : 'মোট Deduction'}</span>
+            <span className="text-slate-500">{isEn ? 'Total Deduction' : 'মোট কর্তন'}</span>
             <div className="font-mono-num font-bold text-rose-700">
               {formatBDT(totals.totalDed, settings.currency)}
             </div>
           </div>
           <div>
-            <span className="text-slate-500">{isEn ? 'Total Net Salary' : 'মোট Net Salary'}</span>
+            <span className="text-slate-500">{isEn ? 'Total Net Salary' : 'মোট নিট বেতন'}</span>
             <div className="font-mono-num font-bold text-teal-700">{formatBDT(totals.net, settings.currency)}</div>
           </div>
         </div>
@@ -564,19 +610,8 @@ export default function SalarySheetView({
         </h2>
       </div>
 
-      {/* View Mode Toggle and worker count */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between no-print px-1">
-        <div className="text-xs text-slate-500 font-medium">
-          {isEn ? (
-            <>
-              Showing: <strong className="text-slate-800 font-mono-num">{filtered.length}</strong> employees
-            </>
-          ) : (
-            <>
-              প্রদর্শিত হচ্ছে: <strong className="text-slate-800 font-mono-num">{filtered.length}</strong> জন কর্মী
-            </>
-          )}
-        </div>
+      {/* View Mode Toggle & density controls */}
+      <div className="flex flex-wrap items-center justify-end gap-2 no-print px-1">
         <div className="flex flex-wrap items-center gap-2">
           {(viewMode !== 'card' && viewMode !== 'cards') && (
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-medium">
@@ -652,7 +687,7 @@ export default function SalarySheetView({
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-[10px] text-slate-400 font-medium">{isEn ? 'Net Salary' : 'নিট বেতন'}</div>
+                          <div className="text-[11px] text-slate-500 font-medium">{isEn ? 'Net Salary' : 'নিট বেতন'}</div>
                           <div className="text-base font-bold text-teal-700 font-mono-num">
                             {formatBDT(r.netSalary, settings.currency)}
                           </div>
@@ -733,11 +768,11 @@ export default function SalarySheetView({
           <table className="w-full border-separate border-spacing-0 text-left text-[11px] print-wide-table">
             <thead className="bg-slate-50 text-slate-700 font-semibold">
               <tr>
-                <th className="sticky left-0 lg:top-0 z-30 w-[38px] min-w-[38px] max-w-[38px] border-b border-r border-slate-200 bg-slate-50 px-2 py-2.5 text-center print:static">#</th>
-                <th className="sticky left-[38px] lg:top-0 z-30 w-[92px] min-w-[92px] max-w-[92px] border-b border-r border-slate-200 bg-slate-50 px-2.5 py-2.5 print:static">
-                  ID
+                <th className="md:sticky md:left-0 lg:top-0 z-30 w-[34px] min-w-[34px] max-w-[34px] border-b border-r border-slate-200 bg-slate-50 px-1.5 py-2.5 text-center print:static">#</th>
+                <th className="md:sticky md:left-[34px] lg:top-0 z-30 w-[82px] min-w-[82px] max-w-[82px] border-b border-r border-slate-200 bg-slate-50 px-2 py-2.5 print:static">
+                  {isEn ? 'ID' : 'আইডি'}
                 </th>
-                <th className="sticky left-[130px] lg:top-0 z-30 min-w-[155px] border-b border-r border-slate-200 bg-slate-50 px-2.5 py-2.5 whitespace-nowrap print:static">
+                <th className="md:sticky md:left-[116px] lg:top-0 z-30 min-w-[135px] border-b border-r border-slate-200 bg-slate-50 px-2 py-2.5 whitespace-nowrap md:shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] print:static print:shadow-none">
                   {isEn ? 'Employee Name' : 'কর্মীর নাম'}
                 </th>
                 {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 min-w-[90px] whitespace-nowrap">{isEn ? 'Category' : 'বিভাগ'}</th>}
@@ -755,10 +790,10 @@ export default function SalarySheetView({
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">W</th>
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">L</th>
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">G</th>
-                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Reg. OT Hr' : 'Reg. OT ঘ.'}</th>}
-                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Reg. OT Amt' : 'Reg. OT টাকা'}</th>
-                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Hol. OT Hr' : 'Hol. OT ঘ.'}</th>}
-                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Hol. OT Amt' : 'Hol. OT টাকা'}</th>
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Reg. OT Hr' : 'নিয়মিত OT ঘ.'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Reg. OT Amt' : 'নিয়মিত OT টাকা'}</th>
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Hol. OT Hr' : 'ছুটির OT ঘ.'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Hol. OT Amt' : 'ছুটির OT টাকা'}</th>
                 {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Att. Bonus' : 'হাজিরা বোনাস'}</th>}
                 {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Fest. Bonus' : 'উৎসব বোনাস'}</th>}
                 {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Prod. Bonus' : 'উৎপাদন বোনাস'}</th>}
@@ -766,27 +801,27 @@ export default function SalarySheetView({
                 {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Other Bonus' : 'অন্যান্য বোনাস'}</th>}
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Total Bonus' : 'মোট বোনাস'}</th>
                 {showRecAllowCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-emerald-50 px-2.5 py-2.5 text-right text-emerald-800 whitespace-nowrap">{isEn ? 'Rec. Allow.' : 'স্থায়ী ভাতা'}</th>}
-                {showArrearCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-emerald-50 px-2.5 py-2.5 text-right text-emerald-800 whitespace-nowrap">{isEn ? 'Arrears' : 'এরিয়া'}</th>}
+                {showArrearCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-emerald-50 px-2.5 py-2.5 text-right text-emerald-800 whitespace-nowrap">{isEn ? 'Arrears' : 'বকেয়া'}</th>}
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Att. Ded.' : 'অনুপস্থিতি কর্তন'}</th>
-                {showLateCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Late Pen.' : 'লেইট কর্তন'}</th>}
+                {showLateCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Late Pen.' : 'বিলম্ব কর্তন'}</th>}
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Other Ded.' : 'অন্যান্য কর্তন'}</th>
                 {showRecDedCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Rec. Ded.' : 'স্থায়ী কর্তন'}</th>}
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Loan EMI' : 'অগ্রিম/লোন'}</th>
-                {showTaxCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Tax/TDS' : 'আয়কর'}</th>}
+                {showTaxCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Tax/TDS' : 'আয়কর (TDS)'}</th>}
                 {showPfCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'PF (Emp)' : 'PF'}</th>}
-                <th className="sticky right-[72px] lg:top-0 z-30 min-w-[112px] border-b border-l border-b-teal-200 border-l-teal-200 bg-teal-50 px-2.5 py-2.5 text-right font-bold text-teal-900 whitespace-nowrap print:static">
+                <th className="md:sticky md:right-[64px] lg:top-0 z-30 min-w-[104px] border-b border-l border-b-teal-200 border-l-teal-200 bg-teal-50 px-2.5 py-2.5 text-right font-bold text-teal-900 whitespace-nowrap md:shadow-[-3px_0_6px_-3px_rgba(15,23,42,0.14)] print:static print:shadow-none">
                   {isEn ? 'Net Salary' : 'নিট বেতন'}
                 </th>
-                <th className="sticky right-0 lg:top-0 z-30 w-[72px] min-w-[72px] max-w-[72px] border-b border-l border-slate-200 bg-slate-50 px-2.5 py-2.5 text-center whitespace-nowrap no-print">
-                  {isEn ? 'Actions' : 'বিস্তারিত'}
+                <th className="md:sticky md:right-0 lg:top-0 z-30 w-[64px] min-w-[64px] max-w-[64px] border-b border-l border-slate-200 bg-slate-50 px-2 py-2.5 text-center whitespace-nowrap no-print">
+                  {isEn ? 'Actions' : 'অ্যাকশন'}
                 </th>
               </tr>
             </thead>
             <tbody>
               {salaryPagination.pagedItems.map((r, idx) => (
                 <tr key={r.employee.id} className="group bg-white hover:bg-slate-50">
-                  <td className="sticky left-0 z-10 w-[38px] min-w-[38px] max-w-[38px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 font-mono-num px-2 py-2 text-center text-slate-500 print:static">{salaryPagination.startIndex + idx + 1}</td>
-                  <td className="sticky left-[38px] z-10 w-[92px] min-w-[92px] max-w-[92px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 px-2.5 py-2 whitespace-nowrap print:static">
+                  <td className="md:sticky md:left-0 z-10 w-[34px] min-w-[34px] max-w-[34px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 font-mono-num px-1.5 py-2 text-center text-slate-500 print:static">{salaryPagination.startIndex + idx + 1}</td>
+                  <td className="md:sticky md:left-[34px] z-10 w-[82px] min-w-[82px] max-w-[82px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 px-2 py-2 whitespace-nowrap print:static">
                     <ClickableWorkerTrigger
                       employeeId={r.employee.employeeId}
                       label={r.employee.employeeId}
@@ -795,7 +830,7 @@ export default function SalarySheetView({
                       language={settings.language}
                     />
                   </td>
-                  <td className="sticky left-[130px] z-10 min-w-[155px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 px-2.5 py-2 whitespace-nowrap print:static">
+                  <td className="md:sticky md:left-[116px] z-10 min-w-[135px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 px-2 py-2 whitespace-nowrap md:shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] print:static print:shadow-none">
                     <ClickableWorkerTrigger
                       employeeId={r.employee.employeeId}
                       label={r.employee.name}
@@ -868,26 +903,36 @@ export default function SalarySheetView({
                   <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.loanDeduction || 0)}</td>
                   {showTaxCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.taxDeduction || 0)}</td>}
                   {showPfCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.pfEmployeeDeduction || 0)}</td>}
-                  <td className="sticky right-[72px] z-10 min-w-[112px] border-b border-l border-b-teal-100 border-l-teal-200 font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50 group-hover:bg-teal-100 whitespace-nowrap print:static">
+                  <td className="md:sticky md:right-[64px] z-10 min-w-[104px] border-b border-l border-b-teal-100 border-l-teal-200 font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50 group-hover:bg-teal-100 whitespace-nowrap md:shadow-[-3px_0_6px_-3px_rgba(15,23,42,0.14)] print:static print:shadow-none">
                     {formatBDT(r.netSalary, settings.currency)}
                   </td>
-                  <td className="sticky right-0 z-10 w-[72px] min-w-[72px] max-w-[72px] border-b border-l border-b-slate-100 border-l-slate-200 bg-white group-hover:bg-slate-50 px-2.5 py-2 text-center no-print whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1">
+                  <td className="md:sticky md:right-0 z-10 w-[64px] min-w-[64px] max-w-[64px] border-b border-l border-b-slate-100 border-l-slate-200 bg-white group-hover:bg-slate-50 px-2 py-2 text-center no-print whitespace-nowrap">
+                    <div className="inline-flex items-center gap-0.5">
                       <button
                         type="button"
                         onClick={() => setDetailRow(r)}
                         title={isEn ? 'View Breakdown' : 'বিস্তারিত হিসাব'}
-                        className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                        aria-label={
+                          isEn
+                            ? `View salary breakdown for ${r.employee.name}`
+                            : `${r.employee.name}-এর বেতনের বিস্তারিত হিসাব দেখুন`
+                        }
+                        className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                       >
-                        <Eye className="h-3.5 w-3.5" />
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
                         onClick={() => onOpenPayslip(r.employee.employeeId)}
-                        title={isEn ? 'View Payslip' : 'স্যালারি স্লিপ'}
-                        className="rounded p-1 text-teal-700 hover:bg-teal-100"
+                        title={isEn ? 'View Payslip' : 'বেতন স্লিপ'}
+                        aria-label={
+                          isEn
+                            ? `Open payslip for ${r.employee.name}`
+                            : `${r.employee.name}-এর বেতন স্লিপ খুলুন`
+                        }
+                        className="rounded p-1 text-teal-700 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                       >
-                        <Receipt className="h-3.5 w-3.5" />
+                        <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </td>
@@ -897,7 +942,7 @@ export default function SalarySheetView({
             <tfoot className="bg-slate-100 font-bold text-slate-900">
               <tr>
                 <td colSpan={compactMode ? 4 : 6} className="border-t-2 border-slate-300 bg-slate-100 px-3 py-3 text-right">
-                  {isEn ? 'Total:' : 'সর্বমোট (Total):'}
+                  {isEn ? 'Total:' : 'সর্বমোট:'}
                 </td>
                 <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.basic)}</td>
                 {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.houseRent)}</td>}
@@ -927,10 +972,10 @@ export default function SalarySheetView({
                 <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.loanDed)}</td>
                 {showTaxCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.taxDed)}</td>}
                 {showPfCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.pfDed)}</td>}
-                <td className="sticky right-[72px] z-10 min-w-[112px] border-t-2 border-l border-t-slate-300 border-l-teal-200 font-mono-num px-2.5 py-3 text-right text-teal-900 bg-teal-50 whitespace-nowrap print:static">
+                <td className="md:sticky md:right-[64px] z-10 min-w-[104px] border-t-2 border-l border-t-slate-300 border-l-teal-200 font-mono-num px-2.5 py-3 text-right text-teal-900 bg-teal-50 whitespace-nowrap md:shadow-[-3px_0_6px_-3px_rgba(15,23,42,0.14)] print:static print:shadow-none">
                   {formatBDT(totals.net, settings.currency)}
                 </td>
-                <td className="sticky right-0 z-10 w-[72px] min-w-[72px] max-w-[72px] border-t-2 border-l border-t-slate-300 border-l-slate-200 bg-slate-100 no-print" />
+                <td className="md:sticky md:right-0 z-10 w-[64px] min-w-[64px] max-w-[64px] border-t-2 border-l border-t-slate-300 border-l-slate-200 bg-slate-100 no-print" />
               </tr>
             </tfoot>
           </table>

@@ -99,7 +99,7 @@ export default function CleanInstallOnboardingModal({
       aria-modal="true"
       aria-labelledby="clean-onboarding-title"
     >
-      <div className="my-auto w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-5 sm:p-7 shadow-2xl space-y-5">
+      <div className="my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 sm:p-7 shadow-2xl space-y-5">
         {/* Header */}
         <div className="flex items-start gap-3.5 border-b border-slate-100 pb-4">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 border border-teal-200">

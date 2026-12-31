@@ -294,4 +294,48 @@ describe('payrollEngine core calculations', () => {
     assert.equal(maskAccountValue('123456789012', true), '123456789012');
     assert.match(numberToWordsForAdvice(1500, 'BDT'), /One Thousand Five Hundred/i);
   });
+
+  it('does not pay Holiday OT on a Comp-Off duty day when holidayOtHours are cleared', () => {
+    const emp = makeEmployee();
+    const config = makeMonthConfig({
+      otFormulaMode: 'fixed_rate',
+      regularOtRate: 65,
+      holidayOtMode: 'fixed',
+      holidayOtRate: 130,
+      holidayOtMultiplier: 2,
+    });
+    const compOffAttendance: AttendanceRecord[] = [
+      {
+        employeeId: 'EMP-001',
+        monthKey: '2025-04',
+        day: 4, // Friday weekly off converted to Comp-Off duty
+        status: 'W',
+        regularOtHours: 0,
+        holidayOtHours: 0,
+        compOffDays: 1,
+      },
+    ] as AttendanceRecord[];
+
+    const holidayOtAttendance: AttendanceRecord[] = [
+      {
+        employeeId: 'EMP-001',
+        monthKey: '2025-04',
+        day: 4,
+        status: 'W',
+        regularOtHours: 0,
+        holidayOtHours: 8,
+        compOffDays: 0,
+      },
+    ] as AttendanceRecord[];
+
+    const compOffRow = calculateEmployeeSalary(1, emp, config, compOffAttendance, undefined);
+    const holidayOtRow = calculateEmployeeSalary(1, emp, config, holidayOtAttendance, undefined);
+
+    assert.equal(compOffRow.totalHolidayOtHours, 0);
+    assert.equal(compOffRow.totalOtAmount, 0);
+    assert.equal(holidayOtRow.totalHolidayOtHours, 8);
+    assert.equal(holidayOtRow.totalOtAmount, 1040);
+    assert.equal(round2(compOffRow.netSalary + holidayOtRow.totalOtAmount), holidayOtRow.netSalary);
+  });
 });
+

@@ -29,6 +29,7 @@ import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
 import SearchableWorkerSelect from './SearchableWorkerSelect';
 import TablePagination from './TablePagination';
+import {useToast} from './ToastProvider';
 
 interface SettlementManagementViewProps {
   settings: AppSettings;
@@ -60,6 +61,12 @@ export default function SettlementManagementView({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'finalized'>('all');
   const [feedback, setFeedback] = useState<{type: 'success' | 'error'; text: string} | null>(null);
+  const toast = useToast();
+  useEffect(() => {
+    if (!feedback) return;
+    if (feedback.type === 'success') toast.success(feedback.text);
+    else toast.error(feedback.text);
+  }, [feedback, toast]);
   const [busy, setBusy] = useState(false);
 
   // Builder Modal
@@ -413,7 +420,12 @@ export default function SettlementManagementView({
             )}
             <span>{feedback.text}</span>
           </div>
-          <button type="button" onClick={() => setFeedback(null)} className="rounded p-0.5 hover:bg-black/5">
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label={isEn ? 'Dismiss message' : 'বার্তা বন্ধ করুন'}
+            className="rounded p-0.5 hover:bg-black/5"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -494,7 +506,7 @@ export default function SettlementManagementView({
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full border-collapse text-left text-sm">
                 <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
                   <tr>
@@ -560,6 +572,7 @@ export default function SettlementManagementView({
                             type="button"
                             onClick={() => setVoucher(s)}
                             title={isEn ? 'View / Print Voucher' : 'ভাউচার দেখুন / প্রিন্ট'}
+                            aria-label={isEn ? 'View / Print Voucher' : 'ভাউচার দেখুন / প্রিন্ট'}
                             className="rounded p-1.5 text-teal-700 hover:bg-teal-100"
                           >
                             <Eye className="h-4 w-4" />
@@ -570,6 +583,7 @@ export default function SettlementManagementView({
                                 type="button"
                                 onClick={() => openEditDraft(s)}
                                 title={isEn ? 'Edit / Finalize' : 'সম্পাদনা / চূড়ান্ত করুন'}
+                                aria-label={isEn ? 'Edit / Finalize' : 'সম্পাদনা / চূড়ান্ত করুন'}
                                 className="rounded p-1.5 text-slate-600 hover:bg-slate-200"
                               >
                                 <Calculator className="h-4 w-4" />
@@ -578,6 +592,7 @@ export default function SettlementManagementView({
                                 type="button"
                                 onClick={() => setConfirmDeleteId(s.id)}
                                 title={isEn ? 'Delete Draft' : 'খসড়া মুছুন'}
+                                aria-label={isEn ? 'Delete Draft' : 'খসড়া মুছুন'}
                                 className="rounded p-1.5 text-rose-600 hover:bg-rose-100"
                               >
                                 <Trash2 className="h-4 w-4" />
@@ -590,6 +605,96 @@ export default function SettlementManagementView({
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            {/* Mobile card list */}
+            <div className="divide-y divide-slate-200 md:hidden">
+              {pagination.pagedItems.map((s) => (
+                <div key={`ms-${s.id}`} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <ClickableWorkerTrigger
+                        employeeId={s.employeeId}
+                        label={s.employeeName}
+                        variant="name"
+                        onOpenProfile={onOpenEmployeeProfile}
+                        language={settings.language}
+                      />
+                      <div className="font-mono-num text-[11px] text-slate-500 truncate">
+                        {s.employeeId} · {s.department}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 text-xs font-medium ${
+                        s.status === 'finalized' ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {s.status === 'finalized'
+                        ? isEn ? 'Finalized' : 'সম্পন্ন'
+                        : isEn ? 'Draft' : 'খসড়া'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-slate-600">
+                    <span>
+                      {isEn ? SEP_LABELS[s.separationType].en : SEP_LABELS[s.separationType].bn}
+                    </span>
+                    <span className="font-mono-num">{s.lastWorkingDay}</span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2 text-center text-xs">
+                    <div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Gross' : 'প্রাপ্য'}</div>
+                      <div className="font-mono-num font-semibold text-slate-800">
+                        {formatBDT(s.grossSettlement, settings.currency)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Deduction' : 'কর্তন'}</div>
+                      <div className="font-mono-num font-semibold text-rose-700">
+                        -{formatBDT(s.totalDeduction, settings.currency)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Net' : 'নিট'}</div>
+                      <div className="font-mono-num font-bold text-teal-800">
+                        {formatBDT(s.netPayable, settings.currency)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setVoucher(s)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-medium text-teal-800"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {isEn ? 'Voucher' : 'ভাউচার'}
+                    </button>
+                    {canManage && s.status === 'draft' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditDraft(s)}
+                          aria-label={isEn ? 'Edit / Finalize' : 'সম্পাদনা / চূড়ান্ত করুন'}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700"
+                        >
+                          <Calculator className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(s.id)}
+                          aria-label={isEn ? 'Delete Draft' : 'খসড়া মুছুন'}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
             <div className="border-t border-slate-200 px-3 py-2 sm:px-4">
               <TablePagination
@@ -629,6 +734,7 @@ export default function SettlementManagementView({
               <button
                 type="button"
                 onClick={() => setBuilderOpen(false)}
+                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="h-4 w-4" />
@@ -743,13 +849,13 @@ export default function SettlementManagementView({
               ) : (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {/* Earnings */}
-                  <div className="space-y-3 rounded-lg border border-slate-200 p-3.5">
+                  <div className="space-y-3 rounded-lg border border-slate-200 p-4">
                     <h4 className="text-xs font-bold uppercase tracking-wide text-emerald-700">
                       {isEn ? 'Earnings & Benefits' : 'প্রাপ্য ও সুবিধাদি'}
                     </h4>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Worked Days' : 'কর্মদিবস'}
                         </label>
                         <input
@@ -758,11 +864,11 @@ export default function SettlementManagementView({
                           min="0"
                           value={workedDays}
                           onChange={(e) => setWorkedDays(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Payable Days Base' : 'মাসের ভিত্তি দিন'}
                         </label>
                         <input
@@ -770,12 +876,12 @@ export default function SettlementManagementView({
                           min="1"
                           value={payableDays}
                           onChange={(e) => setPayableDays(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-600">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
                         {isEn ? 'Pro-Rata Month Salary' : 'চলতি মাসের আনুপাতিক বেতন'}
                       </label>
                       <input
@@ -784,12 +890,12 @@ export default function SettlementManagementView({
                         min="0"
                         value={proRataSalary}
                         onChange={(e) => setProRataSalary(e.target.value)}
-                        className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Overtime (OT)' : 'ওভারটাইম'}
                         </label>
                         <input
@@ -798,11 +904,11 @@ export default function SettlementManagementView({
                           min="0"
                           value={otAmount}
                           onChange={(e) => setOtAmount(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Bonus / Allowance' : 'বোনাস ও ভাতা'}
                         </label>
                         <input
@@ -811,13 +917,13 @@ export default function SettlementManagementView({
                           min="0"
                           value={bonusAmount}
                           onChange={(e) => setBonusAmount(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-3 items-end">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Encashed Leave Days' : 'অর্জিত ছুটির দিন'}
                         </label>
                         <input
@@ -837,15 +943,15 @@ export default function SettlementManagementView({
                               );
                             }
                           }}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                       <div>
                         <div className="mb-1 flex items-center justify-between gap-1">
-                          <label className="block text-[11px] text-slate-600">
+                          <label className="block text-[11px] font-medium text-slate-600">
                             {isEn ? 'Leave Encashment' : 'ছুটির টাকা'}
                           </label>
-                          <div className="inline-flex rounded border border-slate-200 bg-slate-100 p-0.5 text-[10px]">
+                          <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
                             <button
                               type="button"
                               onClick={() => handleDivisorChange(30)}
@@ -872,13 +978,13 @@ export default function SettlementManagementView({
                           min="0"
                           value={leaveEncashment}
                           onChange={(e) => setLeaveEncashment(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Service Benefit' : 'সার্ভিস বেনিফিট'}
                         </label>
                         <input
@@ -887,11 +993,11 @@ export default function SettlementManagementView({
                           min="0"
                           value={serviceBenefit}
                           onChange={(e) => setServiceBenefit(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'PF Balance Payout' : 'প্রভিডেন্ট ফান্ড (PF)'}
                         </label>
                         <input
@@ -900,17 +1006,17 @@ export default function SettlementManagementView({
                           min="0"
                           value={pfPayoutAmount}
                           onChange={(e) => setPfPayoutAmount(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                         {preview && (preview.pfTotalBalance || 0) > 0 && (
-                          <div className="mt-0.5 text-[10px] font-mono-num text-teal-700">
+                          <div className="mt-1 text-[11px] font-mono-num text-teal-700">
                             {isEn ? 'Emp' : 'কর্মী'}: {formatBDT(preview.pfEmployeeBalance || 0, settings.currency)} ·{' '}
                             {isEn ? 'Er' : 'কোম্পানি'}: {formatBDT(preview.pfEmployerBalance || 0, settings.currency)}
                           </div>
                         )}
                       </div>
                       <div className="col-span-2">
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Other Addition' : 'অন্যান্য যোগ'}
                         </label>
                         <input
@@ -919,20 +1025,20 @@ export default function SettlementManagementView({
                           min="0"
                           value={otherAddition}
                           onChange={(e) => setOtherAddition(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                     </div>
                   </div>
 
                   {/* Deductions & Options */}
-                  <div className="space-y-3 rounded-lg border border-slate-200 p-3.5 flex flex-col justify-between">
-                    <div className="space-y-3">
-                      <h4 className="text-xs font-bold uppercase tracking-wide text-rose-700">
-                        {isEn ? 'Deductions & Loan Recovery' : 'কর্তন ও লোন সমন্বয়'}
-                      </h4>
+                  <div className="space-y-3 rounded-lg border border-slate-200 p-4">
+                    <h4 className="text-xs font-bold uppercase tracking-wide text-rose-700">
+                      {isEn ? 'Deductions & Loan Recovery' : 'কর্তন ও লোন সমন্বয়'}
+                    </h4>
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Loan / Advance Recovery' : 'অগ্রিম / লোন বকেয়া কর্তন'}
                         </label>
                         <input
@@ -941,12 +1047,12 @@ export default function SettlementManagementView({
                           min="0"
                           value={loanRecovery}
                           onChange={(e) => setLoanRecovery(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm text-rose-700 font-semibold"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm text-rose-700 font-semibold"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
-                          {isEn ? 'Attendance / Notice Deduction' : 'অনুপস্থিতি / নোটিশ কর্তন'}
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          {isEn ? 'Attendance / Notice Ded.' : 'অনুপস্থিতি / নোটিশ কর্তন'}
                         </label>
                         <input
                           type="number"
@@ -954,12 +1060,14 @@ export default function SettlementManagementView({
                           min="0"
                           value={attendanceDed}
                           onChange={(e) => setAttendanceDed(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
-                          {isEn ? 'Income Tax / TDS Deduction' : 'আয়কর / TDS কর্তন'}
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          {isEn ? 'Income Tax / TDS Ded.' : 'আয়কর / TDS কর্তন'}
                         </label>
                         <input
                           type="number"
@@ -967,11 +1075,11 @@ export default function SettlementManagementView({
                           min="0"
                           value={taxDed}
                           onChange={(e) => setTaxDed(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
                           {isEn ? 'Other Deduction' : 'অন্যান্য কর্তন'}
                         </label>
                         <input
@@ -980,68 +1088,68 @@ export default function SettlementManagementView({
                           min="0"
                           value={otherDed}
                           onChange={(e) => setOtherDed(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono-num text-sm"
                         />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] text-slate-600">
-                          {isEn ? 'Settlement Note' : 'মন্তব্য'}
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={400}
-                          value={note}
-                          onChange={(e) => setNote(e.target.value)}
-                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 text-sm"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5 pt-1 text-xs text-slate-700">
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={settleLoans}
-                            onChange={(e) => setSettleLoans(e.target.checked)}
-                            className="h-4 w-4 rounded border-slate-300 text-teal-700"
-                          />
-                          <span>
-                            {isEn
-                              ? 'Mark recovered loans as paid on finalize'
-                              : 'চূড়ান্ত করলে লোন বকেয়া পরিশোধিত হিসেবে সমন্বয় হবে'}
-                          </span>
-                        </label>
-                        {(Number(pfPayoutAmount) || 0) > 0 && (
-                          <label className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={settlePf}
-                              onChange={(e) => setSettlePf(e.target.checked)}
-                              className="h-4 w-4 rounded border-slate-300 text-teal-700"
-                            />
-                            <span>
-                              {isEn
-                                ? 'Clear PF Ledger balance on finalize'
-                                : 'চূড়ান্ত করলে PF লেজার ব্যালেন্স শূন্য হিসেবে সমন্বয় হবে'}
-                            </span>
-                          </label>
-                        )}
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={deactivateEmp}
-                            onChange={(e) => setDeactivateEmp(e.target.checked)}
-                            className="h-4 w-4 rounded border-slate-300 text-teal-700"
-                          />
-                          <span>
-                            {isEn
-                              ? 'Mark employee Inactive on finalize'
-                              : 'চূড়ান্ত করলে কর্মীর অবস্থা Inactive হবে'}
-                          </span>
-                        </label>
                       </div>
                     </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        {isEn ? 'Settlement Note' : 'মন্তব্য'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={400}
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm"
+                      />
+                    </div>
 
-                    <div className="rounded-lg border border-teal-200 bg-teal-50 p-3 space-y-1 text-xs">
+                    <div className="space-y-1.5 pt-1 text-xs text-slate-700">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settleLoans}
+                          onChange={(e) => setSettleLoans(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                        />
+                        <span>
+                          {isEn
+                            ? 'Mark recovered loans as paid on finalize'
+                            : 'চূড়ান্ত করলে লোন বকেয়া পরিশোধিত হিসেবে সমন্বয় হবে'}
+                        </span>
+                      </label>
+                      {(Number(pfPayoutAmount) || 0) > 0 && (
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={settlePf}
+                            onChange={(e) => setSettlePf(e.target.checked)}
+                            className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                          />
+                          <span>
+                            {isEn
+                              ? 'Clear PF Ledger balance on finalize'
+                              : 'চূড়ান্ত করলে PF লেজার ব্যালেন্স শূন্য হিসেবে সমন্বয় হবে'}
+                          </span>
+                        </label>
+                      )}
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={deactivateEmp}
+                          onChange={(e) => setDeactivateEmp(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                        />
+                        <span>
+                          {isEn
+                            ? 'Mark employee Inactive on finalize'
+                            : 'চূড়ান্ত করলে কর্মীর অবস্থা Inactive হবে'}
+                        </span>
+                      </label>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1 text-xs">
                       <div className="flex justify-between text-slate-700">
                         <span>{isEn ? 'Gross Settlement:' : 'মোট প্রাপ্য:'}</span>
                         <span className="font-mono-num font-semibold">
@@ -1051,10 +1159,10 @@ export default function SettlementManagementView({
                       <div className="flex justify-between text-rose-700">
                         <span>{isEn ? 'Total Deductions:' : 'মোট কর্তন:'}</span>
                         <span className="font-mono-num font-semibold">
-                          -{formatBDT(deductionTotal, settings.currency)}
+                          −{formatBDT(deductionTotal, settings.currency)}
                         </span>
                       </div>
-                      <div className="flex justify-between border-t border-teal-200 pt-1.5 text-sm font-bold text-teal-900">
+                      <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-bold text-teal-800">
                         <span>{isEn ? 'Net Payable:' : 'নিট প্রদেয়:'}</span>
                         <span className="font-mono-num">{formatBDT(netPayableTotal, settings.currency)}</span>
                       </div>
@@ -1124,6 +1232,7 @@ export default function SettlementManagementView({
                 <button
                   type="button"
                   onClick={() => setVoucher(null)}
+                  aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                 >
                   <X className="h-4 w-4" />

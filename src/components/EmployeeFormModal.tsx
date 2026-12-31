@@ -713,7 +713,7 @@ export default function EmployeeFormModal({
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            className="inline-flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="h-5 w-5" />
@@ -757,7 +757,7 @@ export default function EmployeeFormModal({
                           className="h-28 w-28 rounded-xl object-cover border-2 border-teal-600 shadow-sm"
                         />
                         {photoCompressionNote && (
-                          <div className="mt-1 text-center text-[10px] font-medium text-teal-700">
+                          <div className="mt-1 text-center text-[11px] font-medium text-teal-700">
                             {photoCompressionNote}
                           </div>
                         )}
@@ -785,7 +785,7 @@ export default function EmployeeFormModal({
                               ? 'Upload Photo'
                               : 'ছবি আপলোড'}
                         </span>
-                        <span className="text-[10px] text-slate-400 mt-0.5">
+                        <span className="text-[11px] text-slate-400 mt-0.5">
                           {isEn ? 'Auto-compressed' : 'অটো-কম্প্রেসড'}
                         </span>
                         <input

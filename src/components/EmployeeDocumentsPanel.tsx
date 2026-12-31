@@ -529,7 +529,7 @@ export default function EmployeeDocumentsPanel({
                 <button
                   type="button"
                   onClick={closePreview}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                  className="inline-flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                   aria-label={isEn ? 'Close preview' : 'প্রিভিউ বন্ধ করুন'}
                 >
                   <X className="h-5 w-5" />

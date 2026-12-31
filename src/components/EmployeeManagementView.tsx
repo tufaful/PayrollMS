@@ -537,7 +537,7 @@ export default function EmployeeManagementView({
               {isEn ? STAFF_CATEGORY_LABELS.staff.enFull : 'কর্মচারী বিভাগ (তফসিল ‘খ’)'}
             </option>
             <option value="officer">
-              {isEn ? STAFF_CATEGORY_LABELS.officer.enFull : 'কর্মকর্তা বিভাগ (Officer)'}
+              {isEn ? STAFF_CATEGORY_LABELS.officer.enFull : 'কর্মকর্তা বিভাগ'}
             </option>
           </select>
 
@@ -574,8 +574,8 @@ export default function EmployeeManagementView({
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Status' : 'সকল অবস্থা'}</option>
-            <option value="Active">{isEn ? 'Active Only' : 'শুধু Active শ্রমিক'}</option>
-            <option value="Inactive">{isEn ? 'Inactive Only' : 'শুধু Inactive শ্রমিক'}</option>
+            <option value="Active">{isEn ? 'Active Only' : 'শুধু সক্রিয় কর্মী'}</option>
+            <option value="Inactive">{isEn ? 'Inactive Only' : 'শুধু নিষ্ক্রিয় কর্মী'}</option>
           </select>
         </div>
       </div>
@@ -651,7 +651,7 @@ export default function EmployeeManagementView({
                             onOpenProfile={() => handleOpenProfile(emp)}
                           />
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
                               emp.status === 'Active'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                 : 'bg-slate-100 text-slate-500'
@@ -707,25 +707,25 @@ export default function EmployeeManagementView({
 
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <div className="rounded border border-slate-100 bg-white p-2">
-                      <div className="text-[10px] text-slate-400">{isEn ? 'Basic Salary' : 'মূল বেতন'}</div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Basic Salary' : 'মূল বেতন'}</div>
                       <div className="font-mono-num font-semibold text-slate-800">
                         {formatBDT(emp.basicSalary, settings.currency)}
                       </div>
                     </div>
                     <div className="rounded border border-slate-100 bg-teal-50/40 p-2">
-                      <div className="text-[10px] text-teal-600">{isEn ? 'Gross Salary' : 'মোট বেতন (Gross)'}</div>
+                      <div className="text-[11px] text-teal-700">{isEn ? 'Gross Salary' : 'মোট বেতন'}</div>
                       <div className="font-mono-num font-bold text-teal-800">
                         {formatBDT(gross, settings.currency)}
                       </div>
                     </div>
                     <div className="rounded border border-slate-100 bg-white p-2">
-                      <div className="text-[10px] text-slate-400">{isEn ? 'Mobile' : 'মোবাইল'}</div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Mobile' : 'মোবাইল'}</div>
                       <div className="font-mono-num truncate font-medium text-slate-800">
                         {maskSensitiveValue(emp.mobile)}
                       </div>
                     </div>
                     <div className="rounded border border-slate-100 bg-white p-2">
-                      <div className="text-[10px] text-slate-400">{isEn ? 'Payment Method' : 'পেমেন্ট মাধ্যম'}</div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Payment Method' : 'পেমেন্ট মাধ্যম'}</div>
                       <div className="truncate font-medium text-slate-700">
                         {(() => {
                           const p = resolveEmployeePaymentDisplay(emp, paymentMethods);
@@ -796,11 +796,11 @@ export default function EmployeeManagementView({
             <table className="w-full border-separate border-spacing-0 text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
                 <tr>
-                  <th className="w-[152px] min-w-[152px] max-w-[152px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky md:left-0 lg:sticky lg:top-0 z-30">
+                  <th className="w-[138px] min-w-[138px] max-w-[138px] border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 whitespace-nowrap md:sticky md:left-0 lg:sticky lg:top-0 z-30">
                     {isEn ? 'ID & Photo' : 'আইডি ও ছবি'}
                   </th>
-                  <th className="min-w-[175px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky md:left-[152px] md:border-r md:border-slate-200 lg:sticky lg:top-0 z-30">
-                    {isEn ? 'Employee' : 'শ্রমিকের নাম'}
+                  <th className="min-w-[158px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky md:left-[138px] md:border-r md:border-slate-200 md:shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] lg:sticky lg:top-0 z-30">
+                    {isEn ? 'Employee' : 'কর্মীর নাম'}
                   </th>
                   <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap lg:sticky lg:top-0 z-20">
                     {isEn ? 'Dept & Role' : 'ডিপার্টমেন্ট ও পদবি'}
@@ -820,7 +820,7 @@ export default function EmployeeManagementView({
                   <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap lg:sticky lg:top-0 z-20">
                     {isEn ? 'Status' : 'অবস্থা'}
                   </th>
-                  <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap">
+                  <th className="md:sticky md:right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap md:shadow-[-3px_0_6px_-3px_rgba(15,23,42,0.12)]">
                     {isEn ? 'Actions' : 'কার্যক্রম'}
                   </th>
                 </tr>
@@ -830,7 +830,7 @@ export default function EmployeeManagementView({
                   const gross = calculateGrossSalary(emp);
                   return (
                     <tr key={emp.id} className="group bg-white hover:bg-slate-50">
-                      <td className="w-[152px] min-w-[152px] max-w-[152px] border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky md:left-0 z-10">
+                      <td className="w-[138px] min-w-[138px] max-w-[138px] border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-2.5 py-2.5 whitespace-nowrap md:sticky md:left-0 z-10">
                         <div className="flex items-center gap-2 min-w-0">
                           {emp.photo ? (
                             <img
@@ -853,14 +853,14 @@ export default function EmployeeManagementView({
                               className="truncate max-w-full"
                             />
                             {emp.punchCardId && (
-                              <div className="font-mono-num text-[10px] font-semibold text-teal-700 truncate">
+                              <div className="font-mono-num text-[11px] font-medium text-teal-700 truncate">
                                 {isEn ? 'Punch:' : 'পাঞ্চ:'} {emp.punchCardId}
                               </div>
                             )}
                           </div>
                         </div>
                       </td>
-                      <td className="min-w-[175px] border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 md:sticky md:left-[152px] md:border-r md:border-slate-200 z-10">
+                      <td className="min-w-[158px] border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 md:sticky md:left-[138px] md:border-r md:border-slate-200 md:shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] z-10">
                         <div className="flex items-center gap-1.5">
                           <ClickableWorkerTrigger
                             employeeId={emp.employeeId}
@@ -871,8 +871,8 @@ export default function EmployeeManagementView({
                             className="whitespace-nowrap"
                           />
                           {emp.bloodGroup && (
-                            <span className="rounded bg-rose-50 px-1 py-0.2 text-[10px] font-bold text-rose-700 border border-rose-200 shrink-0">
-                              {emp.bloodGroup}
+                            <span className="text-[11px] font-semibold text-rose-700 shrink-0">
+                              · {emp.bloodGroup}
                             </span>
                           )}
                         </div>
@@ -948,31 +948,46 @@ export default function EmployeeManagementView({
                               : 'নিষ্ক্রিয়'}
                         </span>
                       </td>
-                      <td className="sticky right-0 z-10 border-b border-slate-100 group-last:border-b-0 border-l border-l-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap">
+                      <td className="md:sticky md:right-0 z-10 border-b border-slate-100 group-last:border-b-0 border-l border-l-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap md:shadow-[-3px_0_6px_-3px_rgba(15,23,42,0.12)]">
                         <div className="inline-flex items-center gap-0.5">
                           <button
                             type="button"
                             onClick={() => handleOpenProfile(emp)}
                             title={isEn ? 'View full service profile & documents' : 'সম্পূর্ণ সার্ভিস প্রোফাইল ও নথি দেখুন'}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-teal-50 hover:text-teal-700"
+                            aria-label={
+                              isEn
+                                ? `View profile for ${emp.name}`
+                                : `${emp.name}-এর প্রোফাইল ও নথি দেখুন`
+                            }
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-teal-50 hover:text-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                           >
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           </button>
                           <button
                             type="button"
                             onClick={() => setAttendanceModalEmployee(emp)}
-                            title={isEn ? 'Monthly & custom attendance list' : 'শ্রমিকের মাসিক ও কাস্টম অ্যাটেন্ডেন্স লিস্ট'}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-teal-50 hover:text-teal-700"
+                            title={isEn ? 'Monthly & custom attendance list' : 'কর্মীর মাসিক ও কাস্টম হাজিরা তালিকা'}
+                            aria-label={
+                              isEn
+                                ? `View attendance for ${emp.name}`
+                                : `${emp.name}-এর হাজিরা তালিকা দেখুন`
+                            }
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-teal-50 hover:text-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                           >
-                            <ClipboardList className="h-4 w-4" />
+                            <ClipboardList className="h-4 w-4" aria-hidden="true" />
                           </button>
                           <button
                             type="button"
                             onClick={() => openHistoryModal(emp)}
                             title={isEn ? 'Monthly salary history' : 'মাসিক বেতনের ইতিহাস'}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-teal-700"
+                            aria-label={
+                              isEn
+                                ? `View salary history for ${emp.name}`
+                                : `${emp.name}-এর বেতনের ইতিহাস দেখুন`
+                            }
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                           >
-                            <History className="h-4 w-4" />
+                            <History className="h-4 w-4" aria-hidden="true" />
                           </button>
                           {canManage && (
                             <>
@@ -980,17 +995,27 @@ export default function EmployeeManagementView({
                                 type="button"
                                 onClick={() => openEditModal(emp)}
                                 title={isEn ? 'Edit' : 'সম্পাদনা করুন'}
-                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                                aria-label={
+                                  isEn
+                                    ? `Edit ${emp.name}`
+                                    : `${emp.name}-এর তথ্য সম্পাদনা করুন`
+                                }
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                               >
-                                <Edit2 className="h-4 w-4" />
+                                <Edit2 className="h-4 w-4" aria-hidden="true" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setDeleteTarget(emp)}
                                 title={isEn ? 'Delete' : 'মুছে ফেলুন'}
-                                className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                                aria-label={
+                                  isEn
+                                    ? `Delete ${emp.name}`
+                                    : `${emp.name}-কে মুছে ফেলুন`
+                                }
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
                               >
-                                <Trash2 className="h-4 w-4" />
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
                               </button>
                             </>
                           )}

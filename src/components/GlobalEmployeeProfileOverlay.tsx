@@ -397,7 +397,7 @@ export default function GlobalEmployeeProfileOverlay({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
             >
               <X className="h-5 w-5" />
@@ -459,6 +459,12 @@ export default function GlobalEmployeeProfileOverlay({
         item={selectedHistorySlip}
         settings={settings}
         paymentMethods={paymentMethods}
+        monthConfig={monthConfig}
+        leaveBalance={employeeLeaveBalance}
+        loans={employeeLoans}
+        recurringItems={recurringItems}
+        salaryArrears={salaryArrears}
+        pfLedger={pfLedger}
         onBack={() => setSelectedHistorySlip(null)}
         onClose={onClose}
         onOpenPayslip={onOpenPayslip}
@@ -612,7 +618,7 @@ export default function GlobalEmployeeProfileOverlay({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-teal-200 hover:bg-teal-700/60 hover:text-white"
+              className="inline-flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-teal-200 hover:bg-teal-700/60 hover:text-white"
               aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
             >
               <X className="h-5 w-5" />

@@ -1,5 +1,17 @@
-import {Check, Lock, Plus, RotateCcw, Save, Shield, Trash2, X} from 'lucide-react';
-import {useEffect, useMemo, useState, type FormEvent} from 'react';
+import {
+  Check,
+  Copy,
+  Lock,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Shield,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import {Fragment, useEffect, useMemo, useState, type FormEvent} from 'react';
 import {
   EMPTY_PERMISSIONS,
   FULL_ADMIN_PERMISSIONS,
@@ -11,15 +23,44 @@ import {
   type RolePermissions,
 } from '../shared/payrollEngine';
 import {createRole, deleteRole, updateRole} from '../utils/authClient';
-import ConfirmDialog from './ConfirmDialog';
 import {useEscapeKey} from '../hooks/useEscapeKey';
+import ConfirmDialog from './ConfirmDialog';
 
 interface RolesMatrixSubTabProps {
   language: AppLanguage;
   roles: RoleDefinition[];
   loading?: boolean;
   onRolesUpdated: (roles: RoleDefinition[]) => void;
+  onViewUsersForRole?: (roleSlug: string) => void;
 }
+
+type ModuleGroupKey = 'workforce' | 'finance' | 'governance';
+
+const MODULE_GROUPS: Array<{
+  key: ModuleGroupKey;
+  labelEn: string;
+  labelBn: string;
+  modules: PermissionModule[];
+}> = [
+  {
+    key: 'workforce',
+    labelEn: 'Workforce & Operations',
+    labelBn: 'কর্মী ও দৈনিক কার্যক্রম',
+    modules: ['dashboard', 'employees', 'attendance', 'leaves', 'overtime', 'organization'],
+  },
+  {
+    key: 'finance',
+    labelEn: 'Payroll & Finance',
+    labelBn: 'বেতন ও আর্থিক হিসাব',
+    modules: ['payroll', 'bonus', 'loans', 'increments', 'settlements', 'reports'],
+  },
+  {
+    key: 'governance',
+    labelEn: 'System & Governance',
+    labelBn: 'সিস্টেম ও নিরাপত্তা',
+    modules: ['system', 'users_security', 'backup'],
+  },
+];
 
 function suggestSlug(nameEn: string): string {
   return nameEn
@@ -30,14 +71,29 @@ function suggestSlug(nameEn: string): string {
     .slice(0, 40);
 }
 
+function summarizeRolePermissions(perms: RolePermissions): {manage: number; view: number} {
+  let manage = 0;
+  let view = 0;
+  for (const mod of PERMISSION_MODULES) {
+    const lvl = perms[mod.key] || 'none';
+    if (lvl === 'manage') manage += 1;
+    else if (lvl === 'view') view += 1;
+  }
+  return {manage, view};
+}
+
 export default function RolesMatrixSubTab({
   language,
   roles,
   loading = false,
   onRolesUpdated,
+  onViewUsersForRole,
 }: RolesMatrixSubTabProps) {
   const isEn = language === 'en';
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
+  const [roleSearch, setRoleSearch] = useState('');
+  const [moduleSearch, setModuleSearch] = useState('');
+
   const [draftNameEn, setDraftNameEn] = useState('');
   const [draftNameBn, setDraftNameBn] = useState('');
   const [draftDescEn, setDraftDescEn] = useState('');
@@ -68,6 +124,17 @@ export default function RolesMatrixSubTab({
     [roles, selectedRoleId]
   );
 
+  const filteredRoles = useMemo(() => {
+    const q = roleSearch.trim().toLowerCase();
+    if (!q) return roles;
+    return roles.filter(
+      (r) =>
+        r.nameEn.toLowerCase().includes(q) ||
+        r.nameBn.toLowerCase().includes(q) ||
+        r.slug.toLowerCase().includes(q)
+    );
+  }, [roles, roleSearch]);
+
   useEffect(() => {
     if (!selectedRole) return;
     if (selectedRoleId !== selectedRole.id) {
@@ -83,6 +150,37 @@ export default function RolesMatrixSubTab({
 
   const isLockedAdmin = selectedRole?.slug === 'admin';
 
+  const moduleMap = useMemo(() => {
+    const map = new Map(PERMISSION_MODULES.map((m) => [m.key, m]));
+    return map;
+  }, []);
+
+  const filteredGroups = useMemo(() => {
+    const q = moduleSearch.trim().toLowerCase();
+    return MODULE_GROUPS.map((group) => {
+      const items = group.modules
+        .map((key) => moduleMap.get(key))
+        .filter((mod): mod is (typeof PERMISSION_MODULES)[number] => Boolean(mod))
+        .filter((mod) => {
+          if (!q) return true;
+          return (
+            mod.labelEn.toLowerCase().includes(q) ||
+            mod.labelBn.toLowerCase().includes(q) ||
+            mod.descEn.toLowerCase().includes(q) ||
+            mod.descBn.toLowerCase().includes(q) ||
+            mod.key.toLowerCase().includes(q)
+          );
+        });
+      return {...group, items};
+    }).filter((g) => g.items.length > 0);
+  }, [moduleMap, moduleSearch]);
+
+  const changedModuleCount = useMemo(() => {
+    if (!selectedRole || isLockedAdmin) return 0;
+    return PERMISSION_MODULES.filter((m) => draftPerms[m.key] !== selectedRole.permissions[m.key])
+      .length;
+  }, [selectedRole, isLockedAdmin, draftPerms]);
+
   const hasUnsavedChanges = useMemo(() => {
     if (!selectedRole) return false;
     if (
@@ -93,8 +191,8 @@ export default function RolesMatrixSubTab({
     ) {
       return true;
     }
-    return PERMISSION_MODULES.some((m) => draftPerms[m.key] !== selectedRole.permissions[m.key]);
-  }, [selectedRole, draftNameEn, draftNameBn, draftDescEn, draftDescBn, draftPerms]);
+    return changedModuleCount > 0;
+  }, [selectedRole, draftNameEn, draftNameBn, draftDescEn, draftDescBn, changedModuleCount]);
 
   const handleSetLevel = (modKey: PermissionModule, level: PermissionLevel) => {
     if (isLockedAdmin) return;
@@ -103,6 +201,16 @@ export default function RolesMatrixSubTab({
       ...prev,
       [modKey]: modKey === 'dashboard' && level === 'manage' ? 'view' : level,
     }));
+  };
+
+  const handlePresetAllManage = () => {
+    if (isLockedAdmin) return;
+    setSuccessMsg('');
+    const next: RolePermissions = {...EMPTY_PERMISSIONS};
+    for (const m of PERMISSION_MODULES) {
+      next[m.key] = m.supportsManage ? 'manage' : 'view';
+    }
+    setDraftPerms(next);
   };
 
   const handlePresetAllView = () => {
@@ -158,14 +266,16 @@ export default function RolesMatrixSubTab({
     }
   };
 
-  const openCreateModal = () => {
-    setCreateNameEn('');
-    setCreateNameBn('');
-    setCreateSlug('');
+  const openCreateModal = (seedSlug?: string) => {
+    const sourceRole = seedSlug ? roles.find((r) => r.slug === seedSlug) : undefined;
+    setCreateNameEn(sourceRole ? `${sourceRole.nameEn} Copy` : '');
+    setCreateNameBn(sourceRole ? `${sourceRole.nameBn} কপি` : '');
+    const suggested = sourceRole ? suggestSlug(`${sourceRole.slug}_copy`) : '';
+    setCreateSlug(suggested);
     setSlugEditedManually(false);
-    setCreateDescEn('');
-    setCreateDescBn('');
-    setCloneFromSlug('hr');
+    setCreateDescEn(sourceRole?.descriptionEn || '');
+    setCreateDescBn(sourceRole?.descriptionBn || '');
+    setCloneFromSlug(seedSlug || 'hr');
     setErrorMsg('');
     setSuccessMsg('');
     setCreateOpen(true);
@@ -272,17 +382,19 @@ export default function RolesMatrixSubTab({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h4 className="text-sm font-bold text-slate-900">
-            {isEn ? 'Custom Roles & Module Permission Matrix' : 'কাস্টম রোল ও মডিউল পারমিশন ম্যাট্রিক্স'}
+            {isEn
+              ? `Custom Roles & ${PERMISSION_MODULES.length}-Module Permission Matrix`
+              : `কাস্টম রোল ও ${PERMISSION_MODULES.length}-মডিউল পারমিশন ম্যাট্রিক্স`}
           </h4>
           <p className="mt-0.5 text-xs text-slate-500">
             {isEn
-              ? 'Define exact View or Manage access per payroll module for built-in or custom roles.'
-              : 'প্রতিটি বিল্ট-ইন বা কাস্টম রোলের জন্য প্রতিটি মডিউলে দেখা (View) অথবা পরিবর্তন (Manage) অ্যাক্সেস নির্ধারণ করুন।'}
+              ? 'Define exact View or Manage access across every payroll, HR, and governance module.'
+              : 'প্রতিটি বিল্ট-ইন বা কাস্টম রোলের জন্য প্রতিটি মডিউলে দেখা (View) অথবা সম্পূর্ণ (Manage) অ্যাক্সেস নির্ধারণ করুন।'}
           </p>
         </div>
         <button
           type="button"
-          onClick={openCreateModal}
+          onClick={() => openCreateModal()}
           className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
         >
           <Plus className="h-4 w-4" />
@@ -303,50 +415,78 @@ export default function RolesMatrixSubTab({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {/* Left Role Selector List */}
-        <div className="lg:col-span-4 border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white">
-          {roles.map((r) => {
-            const active = selectedRole?.id === r.id;
-            const userCount = r.userCount ?? 0;
-            return (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => {
-                  setSelectedRoleId(r.id);
-                  setSuccessMsg('');
-                }}
-                className={`w-full text-left px-4 py-3 transition-colors ${
-                  active ? 'bg-teal-50/80' : 'hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-sm font-semibold truncate ${
-                      active ? 'text-teal-900' : 'text-slate-900'
+        <div className="lg:col-span-4 border border-slate-200 rounded-lg bg-white overflow-hidden">
+          {roles.length > 4 && (
+            <div className="border-b border-slate-100 p-2.5 bg-slate-50/70">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={roleSearch}
+                  onChange={(e) => setRoleSearch(e.target.value)}
+                  placeholder={isEn ? 'Filter roles...' : 'রোল খুঁজুন...'}
+                  className="w-full rounded-md border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="divide-y divide-slate-100">
+            {filteredRoles.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-slate-500">
+                {isEn ? 'No matching roles found.' : 'কোনো রোল পাওয়া যায়নি।'}
+              </div>
+            ) : (
+              filteredRoles.map((r) => {
+                const active = selectedRole?.id === r.id;
+                const userCount = r.userCount ?? 0;
+                const counts = summarizeRolePermissions(r.permissions);
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedRoleId(r.id);
+                      setSuccessMsg('');
+                    }}
+                    className={`w-full text-left px-4 py-3 transition-colors ${
+                      active ? 'bg-teal-50/80' : 'hover:bg-slate-50'
                     }`}
                   >
-                    {isEn ? r.nameEn : r.nameBn}
-                  </span>
-                  <span className="font-mono-num text-xs font-medium text-slate-600 whitespace-nowrap shrink-0">
-                    {userCount} {isEn ? (userCount === 1 ? 'user' : 'users') : 'জন'}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
-                  <span className="font-mono-num">{r.slug}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {r.isSystem
-                      ? isEn
-                        ? 'System Role'
-                        : 'সিস্টেম রোল'
-                      : isEn
-                        ? 'Custom Role'
-                        : 'কাস্টম রোল'}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-sm font-semibold truncate ${
+                          active ? 'text-teal-900' : 'text-slate-900'
+                        }`}
+                      >
+                        {isEn ? r.nameEn : r.nameBn}
+                      </span>
+                      <span className="font-mono-num text-xs font-medium text-slate-600 whitespace-nowrap shrink-0">
+                        {userCount} {isEn ? (userCount === 1 ? 'user' : 'users') : 'জন'}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                      <span className="font-mono-num">{r.slug}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {r.isSystem
+                          ? isEn
+                            ? 'System'
+                            : 'সিস্টেম'
+                          : isEn
+                            ? 'Custom'
+                            : 'কাস্টম'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num text-teal-700 font-medium">
+                        {counts.manage}M / {counts.view}V
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
 
         {/* Right Permission Matrix Editor */}
@@ -379,25 +519,52 @@ export default function RolesMatrixSubTab({
                 </div>
               </div>
 
-              {!isLockedAdmin && (
-                <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onViewUsersForRole && (
                   <button
                     type="button"
-                    onClick={handlePresetAllView}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    onClick={() => onViewUsersForRole(selectedRole.slug)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-teal-600 hover:text-teal-700 whitespace-nowrap"
                   >
-                    {isEn ? 'Grant All View' : 'সব View দিন'}
+                    <Users className="h-3.5 w-3.5" />
+                    {isEn ? 'View Users' : 'ইউজার দেখুন'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handlePresetClear}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    {isEn ? 'Clear' : 'রিসেট'}
-                  </button>
-                </div>
-              )}
+                )}
+                <button
+                  type="button"
+                  onClick={() => openCreateModal(selectedRole.slug)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {isEn ? 'Clone Role' : 'ক্লোন করুন'}
+                </button>
+                {!isLockedAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handlePresetAllManage}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 whitespace-nowrap"
+                    >
+                      {isEn ? 'All Manage' : 'সব Manage'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePresetAllView}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      {isEn ? 'All View' : 'সব View'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePresetClear}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      {isEn ? 'Clear' : 'রিসেট'}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {isLockedAdmin && (
@@ -436,18 +603,30 @@ export default function RolesMatrixSubTab({
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {isEn ? 'Role Description' : 'রোলের বিবরণ'}
+                    {isEn ? 'Description (English)' : 'রোলের বিবরণ (ইংরেজি)'}
                   </label>
                   <input
                     type="text"
-                    value={isEn ? draftDescEn : draftDescBn}
-                    onChange={(e) =>
-                      isEn ? setDraftDescEn(e.target.value) : setDraftDescBn(e.target.value)
-                    }
+                    value={draftDescEn}
+                    onChange={(e) => setDraftDescEn(e.target.value)}
                     placeholder={
-                      isEn ? 'Summary of responsibilities for this role' : 'এই রোলের দায়িত্বের সংক্ষিপ্ত বিবরণ'
+                      isEn ? 'Summary of responsibilities' : 'ইংরেজিতে দায়িত্বের সংক্ষিপ্ত বিবরণ'
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {isEn ? 'Description (Bengali)' : 'রোলের বিবরণ (বাংলা)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={draftDescBn}
+                    onChange={(e) => setDraftDescBn(e.target.value)}
+                    placeholder={
+                      isEn ? 'Bengali summary of responsibilities' : 'বাংলায় দায়িত্বের সংক্ষিপ্ত বিবরণ'
                     }
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
                   />
@@ -455,7 +634,31 @@ export default function RolesMatrixSubTab({
               </div>
             )}
 
-            {/* 9-Module Permission Matrix */}
+            {/* Module Search Filter */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={moduleSearch}
+                  onChange={(e) => setModuleSearch(e.target.value)}
+                  placeholder={isEn ? 'Filter modules...' : 'মডিউল খুঁজুন...'}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div className="font-mono-num text-[11px] text-slate-500">
+                {(() => {
+                  const counts = summarizeRolePermissions(
+                    isLockedAdmin ? FULL_ADMIN_PERMISSIONS : draftPerms
+                  );
+                  return isEn
+                    ? `${counts.manage} Manage · ${counts.view} View · ${PERMISSION_MODULES.length - counts.manage - counts.view} None`
+                    : `${counts.manage} সম্পূর্ণ · ${counts.view} দেখা · ${PERMISSION_MODULES.length - counts.manage - counts.view} বন্ধ`;
+                })()}
+              </div>
+            </div>
+
+            {/* Grouped 15-Module Permission Matrix */}
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -465,72 +668,104 @@ export default function RolesMatrixSubTab({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {PERMISSION_MODULES.map((mod) => {
-                    const currentLevel = isLockedAdmin
-                      ? FULL_ADMIN_PERMISSIONS[mod.key]
-                      : draftPerms[mod.key] || 'none';
-                    const options: PermissionLevel[] = mod.supportsManage
-                      ? ['none', 'view', 'manage']
-                      : ['none', 'view'];
+                  {filteredGroups.length === 0 ? (
+                    <tr>
+                      <td colSpan={2} className="px-4 py-8 text-center text-xs text-slate-500">
+                        {isEn ? 'No modules match your search.' : 'কোনো মডিউল পাওয়া যায়নি।'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredGroups.map((group) => (
+                      <Fragment key={group.key}>
+                        <tr className="bg-slate-50/90 border-y border-slate-200/80">
+                          <td
+                            colSpan={2}
+                            className="px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                          >
+                            {isEn ? group.labelEn : group.labelBn}
+                          </td>
+                        </tr>
+                        {group.items.map((mod) => {
+                          const currentLevel = isLockedAdmin
+                            ? FULL_ADMIN_PERMISSIONS[mod.key]
+                            : draftPerms[mod.key] || 'none';
+                          const savedLevel = selectedRole.permissions[mod.key] || 'none';
+                          const isChanged = !isLockedAdmin && currentLevel !== savedLevel;
+                          const options: PermissionLevel[] = mod.supportsManage
+                            ? ['none', 'view', 'manage']
+                            : ['none', 'view'];
 
-                    return (
-                      <tr key={mod.key} className="hover:bg-slate-50/60">
-                        <td className="px-4 py-3">
-                          <div className="text-sm font-semibold text-slate-900">
-                            {isEn ? mod.labelEn : mod.labelBn}
-                          </div>
-                          <div className="text-xs text-slate-500">
-                            {isEn ? mod.descEn : mod.descBn}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                            {options.map((lvl) => {
-                              const active = currentLevel === lvl;
-                              const label =
-                                lvl === 'none'
-                                  ? isEn
-                                    ? 'None'
-                                    : 'বন্ধ'
-                                  : lvl === 'view'
-                                    ? isEn
-                                      ? 'View'
-                                      : 'দেখা'
-                                    : isEn
-                                      ? 'Manage'
-                                      : 'সম্পূর্ণ';
-                              return (
-                                <button
-                                  key={lvl}
-                                  type="button"
-                                  disabled={isLockedAdmin}
-                                  onClick={() => handleSetLevel(mod.key, lvl)}
-                                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                                    active
-                                      ? lvl === 'manage'
-                                        ? 'bg-teal-700 text-white shadow-xs'
+                          return (
+                            <tr
+                              key={mod.key}
+                              className={
+                                isChanged ? 'bg-amber-50/40 hover:bg-amber-50/60' : 'hover:bg-slate-50/60'
+                              }
+                            >
+                              <td className="px-4 py-3">
+                                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                                  <span>{isEn ? mod.labelEn : mod.labelBn}</span>
+                                  {isChanged && (
+                                    <span className="text-[11px] font-semibold text-amber-700">
+                                      · {isEn ? 'Modified' : 'পরিবর্তিত'}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-slate-500">
+                                  {isEn ? mod.descEn : mod.descBn}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                                  {options.map((lvl) => {
+                                    const active = currentLevel === lvl;
+                                    const label =
+                                      lvl === 'none'
+                                        ? isEn
+                                          ? 'None'
+                                          : 'বন্ধ'
                                         : lvl === 'view'
-                                          ? 'bg-white text-slate-900 shadow-xs'
-                                          : 'bg-white text-slate-700 shadow-xs'
-                                      : 'text-slate-600 hover:text-slate-900'
-                                  } disabled:cursor-not-allowed`}
-                                >
-                                  {label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                                          ? isEn
+                                            ? 'View'
+                                            : 'দেখা'
+                                          : isEn
+                                            ? 'Manage'
+                                            : 'সম্পূর্ণ';
+                                    return (
+                                      <button
+                                        key={lvl}
+                                        type="button"
+                                        disabled={isLockedAdmin}
+                                        onClick={() => handleSetLevel(mod.key, lvl)}
+                                        className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                                          active
+                                            ? lvl === 'manage'
+                                              ? 'bg-teal-700 text-white shadow-xs'
+                                              : lvl === 'view'
+                                                ? 'bg-white text-slate-900 shadow-xs'
+                                                : 'bg-white text-slate-700 shadow-xs'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                        } disabled:cursor-not-allowed`}
+                                      >
+                                        {label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </Fragment>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
 
             {!isLockedAdmin && (
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-slate-100 pt-4">
-                <div>
+                <div className="flex flex-wrap items-center gap-3">
                   {!selectedRole.isSystem && (
                     <button
                       type="button"
@@ -548,6 +783,17 @@ export default function RolesMatrixSubTab({
                       <Trash2 className="h-3.5 w-3.5" />
                       {isEn ? 'Delete Role' : 'রোল মুছুন'}
                     </button>
+                  )}
+                  {hasUnsavedChanges && (
+                    <span className="text-xs font-medium text-amber-700">
+                      {changedModuleCount > 0
+                        ? isEn
+                          ? `${changedModuleCount} module change(s) pending save`
+                          : `${changedModuleCount}টি মডিউল পরিবর্তন সংরক্ষণ বাকি`
+                        : isEn
+                          ? 'Role details modified (unsaved)'
+                          : 'রোলের তথ্য পরিবর্তিত (সংরক্ষণ বাকি)'}
+                    </span>
                   )}
                 </div>
 

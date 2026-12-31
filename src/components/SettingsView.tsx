@@ -29,6 +29,7 @@ import {
   getFirstAllowedSettingsTab,
 } from '../utils/authClient';
 import {compressImageToDataUrl} from '../utils/imageCompression';
+import {useToast} from './ToastProvider';
 import {
   BENGALI_WEEKDAYS,
   CURRENCY_OPTIONS,
@@ -228,12 +229,23 @@ export default function SettingsView({
   const [resetGazetteOpen, setResetGazetteOpen] = useState(false);
   const [resettingGazette, setResettingGazette] = useState(false);
 
+  const toast = useToast();
   useEffect(() => {
     setForm(settings);
     setIsCustomCurrency(
       !CURRENCY_OPTIONS.some((c) => c.code === (settings.currency || 'BDT').toUpperCase())
     );
   }, [settings]);
+
+  useEffect(() => {
+    const ok = message || defaultsMsg || deptMsg || desigMsg || gradeMsg;
+    if (ok) toast.success(ok);
+  }, [message, defaultsMsg, deptMsg, desigMsg, gradeMsg, toast]);
+
+  useEffect(() => {
+    const err = errorMsg || defaultsError || deptError || desigError || gradeError;
+    if (err) toast.error(err);
+  }, [errorMsg, defaultsError, deptError, desigError, gradeError, toast]);
 
   const workerGradesCount = useMemo(
     () => salaryGrades.filter((g) => g.category === 'worker').length,
@@ -945,41 +957,56 @@ export default function SettingsView({
   ];
   const settingsTabs = allSettingsTabs.filter((tab) => canAccessSettingsTab(effectiveUser, tab.id));
 
+  const settingsGroups: Array<{
+    id: string;
+    label: string;
+    tabs: typeof settingsTabs;
+  }> = [
+    {
+      id: 'policies',
+      label: isEn ? 'General & Rules' : 'সাধারণ ও নিয়মাবলী',
+      tabs: settingsTabs.filter((t) =>
+        ['general', 'payroll-defaults', 'monthly'].includes(t.id)
+      ),
+    },
+    {
+      id: 'org',
+      label: isEn ? 'Workforce Structure' : 'প্রতিষ্ঠানের কাঠামো',
+      tabs: settingsTabs.filter((t) =>
+        ['departments', 'designations', 'grades', 'shifts'].includes(t.id)
+      ),
+    },
+    {
+      id: 'security',
+      label: isEn ? 'Banking & Security' : 'ব্যাংকিং ও নিরাপত্তা',
+      tabs: settingsTabs.filter((t) => ['banking', 'users'].includes(t.id)),
+    },
+  ].filter((g) => g.tabs.length > 0);
+
   return (
-    <div className="space-y-6">
-      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-4 sm:space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-              {isEn ? 'System & Company Settings' : 'সিস্টেম ও প্রতিষ্ঠান সেটিংস'}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              {isEn
-                ? 'Manage company profile, default payroll policies, monthly overrides, shifts, departments, designations, and salary grades.'
-                : 'প্রতিষ্ঠানের তথ্য, ডিফল্ট পেরোল নিয়ম, মাসিক বেতন ও ছুটি, শিফট, ডিপার্টমেন্ট, পদবি এবং বেতন কাঠামো পরিচালনা করুন।'}
-            </p>
-          </div>
-          {canAccessNavTab(effectiveUser, 'backup') && (
-            <button
-              type="button"
-              onClick={onGoToBackup}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Database className="h-4 w-4 text-teal-700" />
-              {isEn ? 'Data Backup & Restore' : 'ডাটা ব্যাকআপ ও রিস্টোর'}
-            </button>
-          )}
+    <div className="lg:grid lg:grid-cols-[248px_minmax(0,1fr)] lg:gap-6 lg:items-start space-y-5 lg:space-y-0">
+      {/* Grouped Settings Sub-Navigation */}
+      <aside className="rounded-xl border border-slate-200 bg-white p-4 space-y-4 lg:sticky lg:top-[73px]">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">
+            {isEn ? 'System Settings' : 'সিস্টেম সেটিংস'}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {isEn
+              ? 'Company rules, structure, banking & security.'
+              : 'নিয়মাবলী, কাঠামো, ব্যাংকিং ও নিরাপত্তা।'}
+          </p>
         </div>
 
+        {/* Mobile compact 2-column grid */}
         <div
           role="tablist"
           aria-label={isEn ? 'Settings Sections' : 'সেটিংস বিভাগ'}
-          className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2 sm:pt-4"
+          className="grid grid-cols-2 gap-1.5 lg:hidden"
         >
-          {settingsTabs.map((tab, idx) => {
+          {settingsTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
-            const spanFullOnMobile = settingsTabs.length % 2 === 1 && idx === 0;
             return (
               <button
                 key={tab.id}
@@ -988,22 +1015,77 @@ export default function SettingsView({
                 aria-selected={isActive}
                 title={tab.label}
                 onClick={() => handleSelectSettingsTab(tab.id)}
-                className={`inline-flex min-h-[38px] min-w-0 items-center justify-start gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors sm:w-auto sm:justify-center sm:px-3.5 sm:text-sm sm:whitespace-nowrap sm:shrink-0 ${
-                  spanFullOnMobile ? 'col-span-2 sm:col-span-1' : ''
-                } ${
+                className={`inline-flex min-h-[38px] min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                   isActive
                     ? 'border-teal-700 bg-teal-700 text-white'
-                    : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100 sm:bg-white sm:hover:bg-slate-50'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span className="truncate sm:hidden">{tab.shortLabel}</span>
-                <span className="hidden sm:inline">{tab.label}</span>
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{tab.shortLabel}</span>
               </button>
             );
           })}
         </div>
-      </div>
+
+        {/* Desktop vertical grouped tablist */}
+        <div
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={isEn ? 'Settings Sections' : 'সেটিংস বিভাগ'}
+          className="hidden lg:block space-y-4 border-t border-slate-100 pt-3"
+        >
+          {settingsGroups.map((group) => (
+            <div key={group.id} className="space-y-1">
+              <div className="px-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                {group.label}
+              </div>
+              {group.tabs.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleSelectSettingsTab(tab.id)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                      isActive
+                        ? 'bg-teal-700 text-white'
+                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+
+        {canAccessNavTab(effectiveUser, 'backup') && (
+          <div className="border-t border-slate-100 pt-3">
+            <button
+              type="button"
+              onClick={onGoToBackup}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-teal-800 hover:bg-teal-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+            >
+              <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {isEn ? 'Shortcut: Backup & Restore' : 'শর্টকাট: ব্যাকআপ ও রিস্টোর'}
+              </span>
+            </button>
+          </div>
+        )}
+      </aside>
+
+      {/* Main Settings Content Column */}
+      <div className="min-w-0 space-y-6">
 
       {/* Department Management Panel */}
       {activeTab === 'departments' && (
@@ -2460,6 +2542,7 @@ export default function SettingsView({
           onCurrentUserUpdated={onCurrentUserUpdated}
         />
       )}
+      </div>
     </div>
   );
 }

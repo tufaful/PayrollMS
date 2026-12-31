@@ -493,7 +493,7 @@ export default function WorkerAttendanceListView({
                   >
                     {Array.from(
                       new Set([
-                        ...Array.from({length: 11}, (_, i) => new Date().getFullYear() - 5 + i),
+                        ...Array.from({length: 101}, (_, i) => 2000 + i),
                         year,
                       ])
                     )
@@ -824,7 +824,7 @@ export default function WorkerAttendanceListView({
                 {logData.summary.weeklyHolidayDays +
                   logData.summary.paidLeaveDays +
                   logData.summary.publicHolidayDays}{' '}
-                <span className="text-[10px] font-normal text-slate-500">
+                <span className="text-[11px] font-normal text-slate-500">
                   (W:{logData.summary.weeklyHolidayDays} L:{logData.summary.paidLeaveDays} G:{logData.summary.publicHolidayDays})
                 </span>
               </div>
@@ -891,8 +891,9 @@ export default function WorkerAttendanceListView({
                 : 'নির্বাচিত ফিল্টার অনুযায়ী কোনো দিনের তথ্য পাওয়া যায়নি।'}
             </div>
           ) : (
-            <div ref={tableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[360px] print:max-h-none print:overflow-visible rounded-lg border border-slate-200">
-              <table className="w-full border-separate border-spacing-0 text-left text-xs">
+            <>
+              <div ref={tableScrollRef} className="hidden md:block print:block overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[360px] print:max-h-none print:overflow-visible rounded-lg border border-slate-200">
+                <table className="w-full border-separate border-spacing-0 text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600">
                     <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold whitespace-nowrap md:sticky md:left-0 md:border-r md:border-r-slate-200 lg:sticky lg:top-0 z-30">
@@ -951,7 +952,7 @@ export default function WorkerAttendanceListView({
                       >
                         <td className={`font-mono-num px-3 py-2 font-medium text-slate-900 whitespace-nowrap md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10 ${rowBg} group-hover:bg-slate-50`}>
                           {formatReadableDate(row.date, settings.language)}
-                          <span className="ml-1.5 text-[10px] text-slate-400">({row.date})</span>
+                          <span className="ml-1.5 text-[11px] text-slate-400">({row.date})</span>
                         </td>
                         <td className="px-3 py-2 text-slate-700 whitespace-nowrap">
                           {isEn ? row.weekdayEn : row.weekdayBn}
@@ -992,7 +993,7 @@ export default function WorkerAttendanceListView({
                               </span>
                             )}
                             {row.isRosterOverride && (
-                              <span className="text-[10px] font-medium text-teal-700">
+                              <span className="text-[11px] font-medium text-teal-700">
                                 · {isEn ? 'Roster' : 'রোস্টার'}
                                 {row.rosterNote ? `: ${row.rosterNote}` : ''}
                               </span>
@@ -1063,8 +1064,74 @@ export default function WorkerAttendanceListView({
                     </td>
                   </tr>
                 </tfoot>
-              </table>
-            </div>
+                </table>
+              </div>
+
+              {/* Mobile daily attendance cards */}
+              <div className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white md:hidden print:hidden">
+                {listPagination.pagedItems.map((row) => {
+                  const stInfo = ATTENDANCE_STATUS_INFO[row.status];
+                  return (
+                    <div
+                      key={`ma-${row.date}`}
+                      className={`p-3 space-y-1.5 ${
+                        row.status === 'A'
+                          ? 'bg-rose-50/50'
+                          : row.status === 'W' || row.status === 'G' || row.status === 'L'
+                            ? 'bg-slate-50/70'
+                            : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono-num text-xs font-semibold text-slate-900">
+                            {formatReadableDate(row.date, settings.language)}
+                          </span>
+                          <span className="ml-1.5 text-[11px] text-slate-500">
+                            {isEn ? row.weekdayEn : row.weekdayBn}
+                          </span>
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${stInfo.badgeBg}`}
+                        >
+                          <span className="font-mono-num font-bold">{row.status}</span>
+                          <span>·</span>
+                          <span>{isEn ? stInfo.shortEn : stInfo.shortBn}</span>
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                        <span className="font-mono-num">
+                          {isEn ? 'IN:' : 'ইন:'} <strong>{formatTimeDisplay12h(row.inTime)}</strong>
+                          {' · '}
+                          {isEn ? 'OUT:' : 'আউট:'} <strong>{formatTimeDisplay12h(row.outTime)}</strong>
+                        </span>
+                        {row.lateMinutes > 0 && (
+                          <span className="font-mono-num font-semibold text-amber-800">
+                            {formatLateMinutes(row.lateMinutes, settings.language)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <span>
+                          {row.isWeeklyOff
+                            ? isEn ? 'Weekly Holiday' : 'সাপ্তাহিক ছুটি'
+                            : row.shiftCode
+                              ? `[${row.shiftCode}] ${row.shiftName}`
+                              : isEn ? 'Unassigned Shift' : 'শিফট অনির্ধারিত'}
+                        </span>
+                        {row.totalOtHours > 0 && (
+                          <span className="font-mono-num font-semibold text-teal-800">
+                            OT: {formatHours(row.totalOtHours)} {isEn ? 'h' : 'ঘ.'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
           {filteredRows.length > 0 && (
             <TablePagination

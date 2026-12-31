@@ -985,7 +985,7 @@ export default function SettingsShiftsTab({
                                 {offDays.map((d) => (
                                   <span
                                     key={d}
-                                    className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800"
+                                    className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800"
                                   >
                                     {(isEn ? ENGLISH_WEEKDAYS_SHORT : BENGALI_WEEKDAYS_SHORT)[d]}
                                   </span>
@@ -1229,13 +1229,13 @@ export default function SettingsShiftsTab({
                                 <span className="text-slate-400"> ({emp.department})</span>
                               </div>
                             </div>
-                            <div className="text-right">
+                            <div className="text-right shrink-0">
                               {curShift ? (
-                                <span className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                                <span className="font-mono-num text-[11px] font-semibold text-slate-700">
                                   {isEn ? `Current: ${curShift.code}` : `বর্তমান: ${curShift.code}`}
                                 </span>
                               ) : (
-                                <span className="text-[10px] text-slate-400">
+                                <span className="text-[11px] text-slate-400">
                                   {isEn ? 'Current: None' : 'বর্তমান: নেই'}
                                 </span>
                               )}

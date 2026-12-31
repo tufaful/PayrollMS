@@ -1340,8 +1340,8 @@ export default function ReportsView({
             columns: [
               {label: isEn ? 'Category' : 'বিভাগ (Category)', format: 'text'},
               {label: isEn ? 'Headcount' : 'জনবল', format: 'count'},
-              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
-              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total Basic' : 'মোট মূল বেতন', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট গ্রস বেতন', format: 'money'},
               {label: isEn ? 'Regular OT' : 'নিয়মিত OT', format: 'money'},
               {label: isEn ? 'Holiday OT' : 'ছুটির OT', format: 'money'},
               {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
@@ -1510,8 +1510,8 @@ export default function ReportsView({
             columns: [
               {label: isEn ? 'Category' : 'বিভাগ (Category)', format: 'text'},
               {label: isEn ? 'Headcount' : 'কর্মী সংখ্যা', format: 'count'},
-              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
-              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total Basic' : 'মোট মূল বেতন', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট গ্রস বেতন', format: 'money'},
               {label: 'Regular OT', format: 'money'},
               {label: 'Holiday OT', format: 'money'},
               {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
@@ -1568,8 +1568,8 @@ export default function ReportsView({
             columns: [
               {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
               {label: isEn ? 'Headcount' : 'কর্মী সংখ্যা', format: 'count'},
-              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
-              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total Basic' : 'মোট মূল বেতন', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট গ্রস বেতন', format: 'money'},
               {label: 'Regular OT', format: 'money'},
               {label: 'Holiday OT', format: 'money'},
               {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
@@ -1661,8 +1661,8 @@ export default function ReportsView({
             columns: [
               {label: firstColLabel, format: 'text'},
               {label: isEn ? 'Headcount' : 'জনবল', format: 'count'},
-              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
-              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total Basic' : 'মোট মূল বেতন', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট গ্রস বেতন', format: 'money'},
               {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
               {label: isEn ? 'OT Amount' : 'OT টাকা', format: 'money'},
               {label: isEn ? 'Night Shifts' : 'নাইট শিফট', format: 'hours'},
@@ -1944,12 +1944,12 @@ export default function ReportsView({
               {label: isEn ? 'ID' : 'আইডি', format: 'text'},
               {label: isEn ? 'Employee Name' : 'শ্রমিকের নাম', format: 'text'},
               {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
-              {label: isEn ? 'Reg. OT (hrs)' : 'Reg. OT (ঘ.)', format: 'hours'},
-              {label: isEn ? 'Reg. Rate' : 'Reg. হার', format: 'money'},
-              {label: isEn ? 'Reg. OT Amount' : 'Reg. OT টাকা', format: 'money'},
-              {label: isEn ? 'Hol. OT (hrs)' : 'Hol. OT (ঘ.)', format: 'hours'},
-              {label: isEn ? 'Hol. Rate' : 'Hol. হার', format: 'money'},
-              {label: isEn ? 'Hol. OT Amount' : 'Hol. OT টাকা', format: 'money'},
+              {label: isEn ? 'Reg. OT (hrs)' : 'নিয়মিত OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'Reg. Rate' : 'নিয়মিত OT হার', format: 'money'},
+              {label: isEn ? 'Reg. OT Amount' : 'নিয়মিত OT টাকা', format: 'money'},
+              {label: isEn ? 'Hol. OT (hrs)' : 'ছুটির OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'Hol. Rate' : 'ছুটির OT হার', format: 'money'},
+              {label: isEn ? 'Hol. OT Amount' : 'ছুটির OT টাকা', format: 'money'},
               {label: isEn ? 'Total OT Amount' : 'মোট OT টাকা', format: 'money'},
             ],
             rows: filteredSalaryRows.map((r) => [
@@ -2191,7 +2191,7 @@ export default function ReportsView({
               {label: isEn ? 'Month & Year' : 'মাস ও বছর', format: 'text'},
               {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
               {label: isEn ? 'Active Staff' : 'সক্রিয় কর্মী', format: 'count'},
-              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট গ্রস বেতন', format: 'money'},
               {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
               {label: isEn ? 'Total OT Amount' : 'মোট OT টাকা', format: 'money'},
               {label: isEn ? 'Total Bonus' : 'মোট বোনাস', format: 'money'},
@@ -2754,7 +2754,7 @@ export default function ReportsView({
                 {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
                 {label: isEn ? 'e-TIN Number' : 'e-TIN নম্বর', format: 'text'},
                 {label: isEn ? 'Tax Zone / Circle' : 'ট্যাক্স জোন / সার্কেল', format: 'text'},
-                {label: isEn ? 'YTD Gross' : 'মোট Gross আয়', format: 'money'},
+                {label: isEn ? 'YTD Gross' : 'মোট গ্রস আয়', format: 'money'},
                 {label: isEn ? 'Payroll YTD TDS' : 'মাসিক বেতন TDS', format: 'money'},
                 {label: isEn ? 'F&F Settlement TDS' : 'F&F নিষ্পত্তি TDS', format: 'money'},
                 {label: isEn ? 'Total YTD TDS' : 'মোট বাৎসরিক TDS', format: 'money'},
@@ -3329,8 +3329,8 @@ export default function ReportsView({
               },
               {label: isEn ? 'Headcount' : 'মোট কর্মী', format: 'count'},
               {label: isEn ? 'W / S / O Split' : 'শ্রমিক/স্টাফ/অফিসার', format: 'text'},
-              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
-              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'Total Basic' : 'মোট মূল বেতন', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট গ্রস বেতন', format: 'money'},
               {label: isEn ? 'OT + Bonus' : 'OT ও বোনাস', format: 'money'},
               {label: isEn ? 'Employer PF' : 'প্রতিষ্ঠান PF', format: 'money'},
               {label: isEn ? 'Net Payable' : 'নিট প্রদেয়', format: 'money'},
@@ -4039,8 +4039,8 @@ export default function ReportsView({
           headers: [
             firstCol,
             isEn ? 'Headcount' : 'জনবল',
-            isEn ? 'Total Basic' : 'মোট Basic',
-            isEn ? 'Total Gross' : 'মোট Gross',
+            isEn ? 'Total Basic' : 'মোট মূল বেতন',
+            isEn ? 'Total Gross' : 'মোট গ্রস বেতন',
             isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)',
             isEn ? 'OT Amount' : 'OT টাকা',
             isEn ? 'Night Shifts' : 'নাইট শিফট',
@@ -5626,7 +5626,7 @@ export default function ReportsView({
                 </div>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                <div className="text-[11px] text-slate-500">{isEn ? 'Total Gross Salary' : 'মোট Gross বেতন'}</div>
+                <div className="text-[11px] text-slate-500">{isEn ? 'Total Gross Salary' : 'মোট গ্রস বেতন'}</div>
                 <div className="font-mono-num text-base font-bold text-slate-900 mt-0.5">
                   {formatBDT(topSheetTotals.gross, settings.currency)}
                 </div>
@@ -5918,7 +5918,7 @@ export default function ReportsView({
                         col.format !== 'text' ? 'text-right' : ''
                       } ${
                         cIdx === 0
-                          ? 'sticky left-0 z-30 border-r border-slate-200 print:static'
+                          ? 'md:sticky md:left-0 z-30 border-r border-slate-200 print:static'
                           : 'z-20'
                       }`}
                     >
@@ -5926,7 +5926,7 @@ export default function ReportsView({
                     </th>
                   ))}
                   {(activeTab === 'pf-statement' || activeTab === 'tds-tax') && (
-                    <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
+                    <th className="md:sticky md:right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
                       {isEn ? 'Action' : 'অ্যাকশন'}
                     </th>
                   )}
@@ -5976,7 +5976,7 @@ export default function ReportsView({
                             key={cIdx}
                             className={`px-3.5 py-2.5 whitespace-nowrap ${
                               cIdx === 0
-                                ? `sticky left-0 z-10 border-r border-slate-200 print:static ${
+                                ? `md:sticky md:left-0 z-10 border-r border-slate-200 print:static ${
                                     isComplianceFlagRow
                                       ? 'bg-amber-50 group-hover:bg-amber-100'
                                       : 'bg-white group-hover:bg-slate-50'
@@ -6035,7 +6035,7 @@ export default function ReportsView({
                         );
                       })}
                       {(activeTab === 'pf-statement' || activeTab === 'tds-tax') && (
-                        <td className="sticky right-0 z-10 border-l border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2 text-right whitespace-nowrap no-print">
+                        <td className="md:sticky md:right-0 z-10 border-l border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2 text-right whitespace-nowrap no-print">
                           {rowEmpId && activeTab === 'pf-statement' && (
                             <button
                               type="button"
@@ -6072,7 +6072,7 @@ export default function ReportsView({
                           key={cIdx}
                           className={`border-t-2 border-slate-200 bg-slate-50 px-3.5 py-2.5 whitespace-nowrap ${
                             cIdx === 0
-                              ? 'sticky left-0 z-10 border-r border-r-slate-200 print:static'
+                              ? 'md:sticky md:left-0 z-10 border-r border-r-slate-200 print:static'
                               : ''
                           } ${
                             fmt !== 'text' ? 'font-mono-num text-right' : ''
@@ -6083,7 +6083,7 @@ export default function ReportsView({
                       );
                     })}
                     {(activeTab === 'pf-statement' || activeTab === 'tds-tax') && (
-                      <td className="sticky right-0 z-10 border-t-2 border-l border-slate-200 bg-slate-50 no-print" />
+                      <td className="md:sticky md:right-0 z-10 border-t-2 border-l border-slate-200 bg-slate-50 no-print" />
                     )}
                   </tr>
                 </tfoot>

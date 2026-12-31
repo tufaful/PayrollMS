@@ -1002,7 +1002,7 @@ export default function DailyInOutSheet({
             <table className="w-full border-separate border-spacing-0 text-left text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-600 font-semibold">
-                  <th className="sticky left-0 lg:top-0 z-30 min-w-[190px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5">
+                  <th className="sm:sticky sm:left-0 lg:top-0 z-30 min-w-[130px] sm:min-w-[190px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5">
                     {isEn ? 'Employee (ID & Name)' : 'শ্রমিক (ID ও নাম)'}
                   </th>
                   <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">
@@ -1043,7 +1043,7 @@ export default function DailyInOutSheet({
                       key={emp.employeeId}
                       className={`group ${rowBg} hover:bg-slate-50`}
                     >
-                      <td className={`sticky left-0 z-10 border-r border-slate-200 ${rowBg} group-hover:bg-slate-50 px-3 py-2`}>
+                      <td className={`sm:sticky sm:left-0 z-10 border-r border-slate-200 ${rowBg} group-hover:bg-slate-50 px-3 py-2`}>
                         <div className="flex items-center gap-1.5">
                           <ClickableWorkerTrigger
                             employeeId={emp.employeeId}
@@ -1053,7 +1053,7 @@ export default function DailyInOutSheet({
                             language={settings.language}
                           />
                           {emp.punchCardId && (
-                            <span className="font-mono-num text-[10px] text-slate-400">
+                            <span className="font-mono-num text-[11px] text-slate-400">
                               · {emp.punchCardId}
                             </span>
                           )}

@@ -1,15 +1,24 @@
 import {
   Check,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LockOpen,
   Plus,
+  RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
+  ShieldOff,
   Users,
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState, type FormEvent} from 'react';
 import {
   hasModulePermission,
+  PERMISSION_MODULES,
   type AppLanguage,
   type AppSettings,
   type AuthUser,
@@ -21,13 +30,17 @@ import {
   createUserAccount,
   fetchUsersAndRoles,
   getRoleDisplayLabel,
+  unlockUserAccount,
 } from '../utils/authClient';
+import {exportToCSV} from '../utils/exportUtils';
+import {useEscapeKey} from '../hooks/useEscapeKey';
+import {usePagination} from '../hooks/usePagination';
 import RolesMatrixSubTab from './RolesMatrixSubTab';
 import SecuritySessionsSubTab from './SecuritySessionsSubTab';
+import TablePagination from './TablePagination';
 import UnifiedUserAccountModal, {
   type UserAccountModalTab,
 } from './UnifiedUserAccountModal';
-import {useEscapeKey} from '../hooks/useEscapeKey';
 
 interface UserManagementTabProps {
   language: AppLanguage;
@@ -39,6 +52,14 @@ interface UserManagementTabProps {
 }
 
 type ConsoleSubTab = 'users' | 'roles' | 'security';
+type UserStatusFilter =
+  | 'ALL'
+  | 'active'
+  | 'inactive'
+  | 'locked'
+  | 'reset_pending'
+  | 'action_needed';
+type TwoFactorFilter = 'ALL' | '2fa_on' | '2fa_off';
 
 interface AddUserFormState {
   username: string;
@@ -82,6 +103,32 @@ function formatLastLogin(iso: string | null, isEn: boolean): string {
   }
 }
 
+function generateStrongPassword(length = 12): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const all = upper + lower + digits;
+  const buf = new Uint32Array(length);
+  crypto.getRandomValues(buf);
+  const chars = [
+    upper[buf[0] % upper.length],
+    lower[buf[1] % lower.length],
+    digits[buf[2] % digits.length],
+  ];
+  for (let i = 3; i < length; i += 1) {
+    chars.push(all[buf[i] % all.length]);
+  }
+  const shuffle = new Uint32Array(chars.length);
+  crypto.getRandomValues(shuffle);
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = shuffle[i] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
 export default function UserManagementTab({
   language,
   currentUser,
@@ -102,14 +149,16 @@ export default function UserManagementTab({
   // Directory filters
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<
-    'ALL' | 'active' | 'inactive' | 'locked' | 'reset_pending'
-  >('ALL');
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>('ALL');
+  const [twoFactorFilter, setTwoFactorFilter] = useState<TwoFactorFilter>('ALL');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
+  const [unlockingUserId, setUnlockingUserId] = useState<number | null>(null);
 
   // Add new user modal
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [form, setForm] = useState<AddUserFormState>(emptyAddUserForm);
+  const [showPassword, setShowPassword] = useState(false);
+  const [copiedPassword, setCopiedPassword] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEscapeKey(addModalOpen && !saving, () => setAddModalOpen(false));
@@ -161,8 +210,19 @@ export default function UserManagementTab({
   const kpiStats = useMemo(() => {
     const total = users.length;
     const active = users.filter((u) => u.isActive).length;
+    const twoFaEnabled = users.filter((u) => u.totpEnabled).length;
     const locked = users.filter((u) => isUserLockedNow(u)).length;
-    return {total, active, locked, rolesCount: roles.length};
+    const resetPending = users.filter((u) => u.mustChangePassword).length;
+    const actionNeeded = users.filter((u) => isUserLockedNow(u) || u.mustChangePassword).length;
+    return {
+      total,
+      active,
+      twoFaEnabled,
+      locked,
+      resetPending,
+      actionNeeded,
+      rolesCount: roles.length,
+    };
   }, [users, roles.length]);
 
   const departmentNames = useMemo(() => {
@@ -186,6 +246,11 @@ export default function UserManagementTab({
       if (statusFilter === 'inactive' && u.isActive) return false;
       if (statusFilter === 'locked' && !isUserLockedNow(u)) return false;
       if (statusFilter === 'reset_pending' && !u.mustChangePassword) return false;
+      if (statusFilter === 'action_needed' && !isUserLockedNow(u) && !u.mustChangePassword) {
+        return false;
+      }
+      if (twoFactorFilter === '2fa_on' && !u.totpEnabled) return false;
+      if (twoFactorFilter === '2fa_off' && u.totpEnabled) return false;
       if (deptFilter !== 'ALL') {
         const scoped = u.role !== 'admin' && u.allowedDepartments.length > 0;
         if (scoped && !u.allowedDepartments.includes(deptFilter)) return false;
@@ -197,18 +262,51 @@ export default function UserManagementTab({
           u.displayName.toLowerCase().includes(q) ||
           u.role.toLowerCase().includes(q) ||
           (roleObj?.nameEn.toLowerCase().includes(q) ?? false) ||
-          (roleObj?.nameBn.toLowerCase().includes(q) ?? false);
+          (roleObj?.nameBn.toLowerCase().includes(q) ?? false) ||
+          (u.allowedDepartments || []).some((d) => d.toLowerCase().includes(q));
         if (!matches) return false;
       }
       return true;
     });
-  }, [users, roleFilter, statusFilter, deptFilter, searchQuery, roleMap]);
+  }, [users, roleFilter, statusFilter, twoFactorFilter, deptFilter, searchQuery, roleMap]);
+
+  const pagination = usePagination(filteredUsers, {
+    initialPageSize: 25,
+    resetKey: `${searchQuery}|${roleFilter}|${statusFilter}|${twoFactorFilter}|${deptFilter}`,
+  });
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     roleFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
+    twoFactorFilter !== 'ALL' ||
     deptFilter !== 'ALL';
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setRoleFilter('ALL');
+    setStatusFilter('ALL');
+    setTwoFactorFilter('ALL');
+    setDeptFilter('ALL');
+  };
+
+  const selectedAddRole = useMemo(
+    () => roleMap.get(form.role) || null,
+    [roleMap, form.role]
+  );
+
+  const selectedRolePreview = useMemo(() => {
+    if (!selectedAddRole) return {manage: [], view: []};
+    const manage: string[] = [];
+    const view: string[] = [];
+    for (const mod of PERMISSION_MODULES) {
+      const level = selectedAddRole.permissions[mod.key] || 'none';
+      const label = isEn ? mod.labelEn : mod.labelBn;
+      if (level === 'manage') manage.push(label);
+      else if (level === 'view') view.push(label);
+    }
+    return {manage, view};
+  }, [selectedAddRole, isEn]);
 
   const openAddModal = () => {
     const defaultRole =
@@ -216,6 +314,8 @@ export default function UserManagementTab({
       roles.find((r) => r.slug !== 'admin')?.slug ||
       'hr';
     setForm({...emptyAddUserForm, role: defaultRole});
+    setShowPassword(false);
+    setCopiedPassword(false);
     setErrorMsg('');
     setSuccessMsg('');
     setAddModalOpen(true);
@@ -226,6 +326,49 @@ export default function UserManagementTab({
     setManagedUserId(u.id);
     setErrorMsg('');
     setSuccessMsg('');
+  };
+
+  const handleQuickUnlock = async (u: AuthUser) => {
+    setUnlockingUserId(u.id);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const updated = await unlockUserAccount(u.id);
+      setUsers(updated);
+      setSuccessMsg(
+        isEn
+          ? `Account "@${u.username}" unlocked.`
+          : `"@${u.username}" অ্যাকাউন্ট আনলক করা হয়েছে।`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to unlock user account.'
+            : 'অ্যাকাউন্ট আনলক করা যায়নি।'
+      );
+    } finally {
+      setUnlockingUserId(null);
+    }
+  };
+
+  const handleGeneratePassword = () => {
+    const generated = generateStrongPassword(12);
+    setForm((prev) => ({...prev, password: generated}));
+    setShowPassword(true);
+    setCopiedPassword(false);
+  };
+
+  const handleCopyPassword = async () => {
+    if (!form.password) return;
+    try {
+      await navigator.clipboard.writeText(form.password);
+      setCopiedPassword(true);
+      setTimeout(() => setCopiedPassword(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
   };
 
   const toggleDeptSelection = (deptName: string) => {
@@ -308,6 +451,62 @@ export default function UserManagementTab({
     return getRoleDisplayLabel(u, isEn);
   };
 
+  const handleExportDirectoryCsv = () => {
+    const headers = isEn
+      ? [
+          'Username',
+          'Full Name',
+          'Role',
+          'Department Scope',
+          'Account Status',
+          '2FA Status',
+          'Password Reset Pending',
+          'Failed Attempts',
+          'Locked',
+          'Last Login',
+        ]
+      : [
+          'ইউজারনেম',
+          'পূর্ণ নাম',
+          'রোল',
+          'ডিপার্টমেন্ট সীমা',
+          'অ্যাকাউন্ট অবস্থা',
+          '২এফএ অবস্থা',
+          'পাসওয়ার্ড পরিবর্তন বাকি',
+          'ব্যর্থ চেষ্টা',
+          'লকআউট',
+          'সর্বশেষ লগইন',
+        ];
+    const rows = filteredUsers.map((u) => {
+      const scopedDepts =
+        u.role === 'admin'
+          ? []
+          : Array.isArray(u.allowedDepartments)
+            ? u.allowedDepartments
+            : [];
+      const scopeText =
+        scopedDepts.length === 0
+          ? isEn
+            ? 'All Departments'
+            : 'সকল ডিপার্টমেন্ট'
+          : scopedDepts.join(', ');
+      return [
+        u.username,
+        u.displayName,
+        resolveRoleLabel(u),
+        scopeText,
+        u.isActive ? (isEn ? 'Active' : 'সক্রিয়') : isEn ? 'Inactive' : 'নিষ্ক্রিয়',
+        u.totpEnabled ? (isEn ? 'Enabled' : 'চালু') : isEn ? 'Disabled' : 'বন্ধ',
+        u.mustChangePassword ? (isEn ? 'Yes' : 'হ্যাঁ') : isEn ? 'No' : 'না',
+        u.failedLoginAttempts,
+        isUserLockedNow(u) ? (isEn ? 'Yes' : 'হ্যাঁ') : isEn ? 'No' : 'না',
+        formatLastLogin(u.lastLoginAt, isEn),
+      ];
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    exportToCSV(`users_directory_${stamp}.csv`, headers, rows);
+  };
+
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
       {/* Header + Sub-Tab Navigation */}
@@ -321,8 +520,8 @@ export default function UserManagementTab({
           </div>
           <p className="mt-1 text-xs text-slate-500">
             {isEn
-              ? 'Click any user to manage their profile, password, 2FA, lockout recovery, sessions, and activity in one place.'
-              : 'যেকোনো ইউজারে ক্লিক করে এক জায়গা থেকেই প্রোফাইল, পাসওয়ার্ড, ২এফএ, আনলক, সেশন ও কার্যক্রম পরিচালনা করুন।'}
+              ? 'Manage user accounts, role permissions across modules, active sign-in sessions, and security logs.'
+              : 'ইউজার অ্যাকাউন্ট, মডিউলভিত্তিক রোল পারমিশন, সক্রিয় সেশন এবং নিরাপত্তা লগ এক জায়গা থেকে পরিচালনা করুন।'}
           </p>
         </div>
 
@@ -381,48 +580,125 @@ export default function UserManagementTab({
       {/* Sub-tab: Users Directory */}
       {subTab === 'users' && (
         <div className="space-y-5">
-          {/* 4-Card KPI Summary Strip */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+          {/* 5-Metric Interactive Summary Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className={`rounded-lg border px-4 py-3 text-left transition-colors ${
+                !hasActiveFilters
+                  ? 'border-teal-600 bg-teal-50/50'
+                  : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+              }`}
+            >
               <div className="text-xs font-medium text-slate-500">
-                {isEn ? 'Total Accounts' : 'মোট ইউজার'}
+                {isEn ? 'Total Accounts' : 'মোট অ্যাকাউন্ট'}
               </div>
               <div className="mt-1 font-mono-num text-xl font-bold text-slate-900">
                 {kpiStats.total}
               </div>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setStatusFilter((prev) => (prev === 'active' ? 'ALL' : 'active'))
+              }
+              className={`rounded-lg border px-4 py-3 text-left transition-colors ${
+                statusFilter === 'active'
+                  ? 'border-teal-600 bg-teal-50/50'
+                  : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+              }`}
+            >
               <div className="text-xs font-medium text-slate-500">
                 {isEn ? 'Active Accounts' : 'সক্রিয় অ্যাকাউন্ট'}
               </div>
               <div className="mt-1 font-mono-num text-xl font-bold text-emerald-700">
                 {kpiStats.active}
               </div>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setTwoFactorFilter((prev) => (prev === '2fa_on' ? 'ALL' : '2fa_on'))
+              }
+              className={`rounded-lg border px-4 py-3 text-left transition-colors ${
+                twoFactorFilter === '2fa_on'
+                  ? 'border-teal-600 bg-teal-50/50'
+                  : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+              }`}
+            >
               <div className="text-xs font-medium text-slate-500">
-                {isEn ? 'Locked Out' : 'লকআউট অবস্থায়'}
+                {isEn ? '2FA Protected' : '২এফএ সুরক্ষিত'}
               </div>
-              <div
-                className={`mt-1 font-mono-num text-xl font-bold ${
-                  kpiStats.locked > 0 ? 'text-rose-700' : 'text-slate-900'
-                }`}
-              >
-                {kpiStats.locked}
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="font-mono-num text-xl font-bold text-teal-700">
+                  {kpiStats.twoFaEnabled}
+                </span>
+                <span className="font-mono-num text-[11px] text-slate-500">
+                  / {kpiStats.total}
+                </span>
               </div>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setStatusFilter((prev) => (prev === 'action_needed' ? 'ALL' : 'action_needed'))
+              }
+              className={`rounded-lg border px-4 py-3 text-left transition-colors ${
+                statusFilter === 'action_needed' ||
+                statusFilter === 'locked' ||
+                statusFilter === 'reset_pending'
+                  ? 'border-teal-600 bg-teal-50/50'
+                  : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+              }`}
+            >
+              <div className="text-xs font-medium text-slate-500">
+                {isEn ? 'Action Needed' : 'সতর্কতা / রিসেট'}
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span
+                  className={`font-mono-num text-xl font-bold ${
+                    kpiStats.actionNeeded > 0 ? 'text-rose-700' : 'text-slate-900'
+                  }`}
+                >
+                  {kpiStats.actionNeeded}
+                </span>
+                {kpiStats.actionNeeded > 0 && (
+                  <span className="font-mono-num text-[11px] text-slate-500 truncate">
+                    {kpiStats.locked}L · {kpiStats.resetPending}R
+                  </span>
+                )}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('roles');
+                setErrorMsg('');
+                setSuccessMsg('');
+              }}
+              className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3 text-left transition-colors hover:border-teal-300 hover:bg-slate-50 col-span-2 sm:col-span-1"
+            >
               <div className="text-xs font-medium text-slate-500">
                 {isEn ? 'Configured Roles' : 'মোট রোল'}
               </div>
-              <div className="mt-1 font-mono-num text-xl font-bold text-slate-900">
-                {kpiStats.rolesCount}
+              <div className="mt-1 flex items-baseline justify-between gap-2">
+                <span className="font-mono-num text-xl font-bold text-slate-900">
+                  {kpiStats.rolesCount}
+                </span>
+                <span className="text-[11px] font-semibold text-teal-700">
+                  {isEn ? 'Matrix →' : 'ম্যাট্রিক্স →'}
+                </span>
               </div>
-            </div>
+            </button>
           </div>
 
-          {/* Search, Filter Toolbar & Add User CTA */}
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          {/* Search, Filter Toolbar & Action Buttons */}
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -430,7 +706,7 @@ export default function UserManagementTab({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={isEn ? 'Search user or name...' : 'ইউজার বা নাম খুঁজুন...'}
+                  placeholder={isEn ? 'Search user, role, dept...' : 'ইউজার, রোল বা বিভাগ খুঁজুন...'}
                   className="w-48 sm:w-56 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
                 />
               </div>
@@ -451,19 +727,29 @@ export default function UserManagementTab({
 
               <select
                 value={statusFilter}
-                onChange={(e) =>
-                  setStatusFilter(
-                    e.target.value as 'ALL' | 'active' | 'inactive' | 'locked' | 'reset_pending'
-                  )
-                }
+                onChange={(e) => setStatusFilter(e.target.value as UserStatusFilter)}
                 aria-label={isEn ? 'Filter by status' : 'অবস্থা অনুযায়ী ফিল্টার'}
                 className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
               >
                 <option value="ALL">{isEn ? 'All Statuses' : 'সকল অবস্থা'}</option>
                 <option value="active">{isEn ? 'Active' : 'সক্রিয়'}</option>
                 <option value="inactive">{isEn ? 'Inactive' : 'নিষ্ক্রিয়'}</option>
+                <option value="action_needed">
+                  {isEn ? 'Locked or Reset Pending' : 'লক বা রিসেট বাকি'}
+                </option>
                 <option value="locked">{isEn ? 'Locked Out' : 'লকআউট'}</option>
                 <option value="reset_pending">{isEn ? 'Reset Pending' : 'পাসওয়ার্ড রিসেট বাকি'}</option>
+              </select>
+
+              <select
+                value={twoFactorFilter}
+                onChange={(e) => setTwoFactorFilter(e.target.value as TwoFactorFilter)}
+                aria-label={isEn ? 'Filter by 2FA' : '২এফএ অনুযায়ী ফিল্টার'}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+              >
+                <option value="ALL">{isEn ? 'All 2FA' : 'সকল ২এফএ'}</option>
+                <option value="2fa_on">{isEn ? '2FA Enabled' : '২এফএ চালু'}</option>
+                <option value="2fa_off">{isEn ? '2FA Off' : '২এফএ বন্ধ'}</option>
               </select>
 
               {departmentNames.length > 0 && (
@@ -485,12 +771,7 @@ export default function UserManagementTab({
               {hasActiveFilters && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setRoleFilter('ALL');
-                    setStatusFilter('ALL');
-                    setDeptFilter('ALL');
-                  }}
+                  onClick={clearAllFilters}
                   className="px-2 py-1 text-xs font-medium text-teal-700 hover:underline whitespace-nowrap"
                 >
                   {isEn ? 'Clear' : 'মুছুন'}
@@ -498,14 +779,34 @@ export default function UserManagementTab({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              {isEn ? 'Add User' : 'নতুন ইউজার'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={loadUsersAndRoles}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                {isEn ? 'Refresh' : 'রিফ্রেশ'}
+              </button>
+              <button
+                type="button"
+                onClick={handleExportDirectoryCsv}
+                disabled={filteredUsers.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {isEn ? 'Export CSV' : 'সিএসভি এক্সপোর্ট'}
+              </button>
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                {isEn ? 'Add User' : 'নতুন ইউজার'}
+              </button>
+            </div>
           </div>
 
           {errorMsg && !addModalOpen && (
@@ -539,142 +840,211 @@ export default function UserManagementTab({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <tr>
-                    <th className="px-4 py-3">{isEn ? 'User' : 'ইউজার'}</th>
-                    <th className="px-4 py-3">{isEn ? 'Role' : 'রোল'}</th>
-                    <th className="px-4 py-3">{isEn ? 'Department Scope' : 'ডিপার্টমেন্ট সীমা'}</th>
-                    <th className="px-4 py-3">{isEn ? 'Last Login' : 'সর্বশেষ লগইন'}</th>
-                    <th className="px-4 py-3">{isEn ? 'Status' : 'অবস্থা'}</th>
-                    <th className="px-4 py-3 text-right">{isEn ? 'Action' : 'অ্যাকশন'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredUsers.map((u) => {
-                    const isSelf = currentUser.id === u.id;
-                    const locked = isUserLockedNow(u);
-                    const scopedDepts =
-                      u.role === 'admin'
-                        ? []
-                        : Array.isArray(u.allowedDepartments)
-                          ? u.allowedDepartments
-                          : [];
-                    const scopeSummary =
-                      scopedDepts.length === 0
-                        ? isEn
-                          ? 'All Departments'
-                          : 'সকল ডিপার্টমেন্ট'
-                        : scopedDepts.length <= 2
-                          ? scopedDepts.join(', ')
-                          : `${scopedDepts.slice(0, 2).join(', ')} (+${scopedDepts.length - 2})`;
+            <div>
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">{isEn ? 'User' : 'ইউজার'}</th>
+                      <th className="px-4 py-3">{isEn ? 'Role & Scope' : 'রোল ও সীমা'}</th>
+                      <th className="px-4 py-3">{isEn ? 'Security' : 'সিকিউরিটি'}</th>
+                      <th className="px-4 py-3">{isEn ? 'Last Login' : 'সর্বশেষ লগইন'}</th>
+                      <th className="px-4 py-3">{isEn ? 'Status' : 'অবস্থা'}</th>
+                      <th className="px-4 py-3 text-right">{isEn ? 'Action' : 'অ্যাকশন'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pagination.pagedItems.map((u) => {
+                      const isSelf = currentUser.id === u.id;
+                      const locked = isUserLockedNow(u);
+                      const scopedDepts =
+                        u.role === 'admin'
+                          ? []
+                          : Array.isArray(u.allowedDepartments)
+                            ? u.allowedDepartments
+                            : [];
+                      const scopeSummary =
+                        scopedDepts.length === 0
+                          ? isEn
+                            ? 'All Departments'
+                            : 'সকল ডিপার্টমেন্ট'
+                          : scopedDepts.length <= 2
+                            ? scopedDepts.join(', ')
+                            : `${scopedDepts.slice(0, 2).join(', ')} (+${scopedDepts.length - 2})`;
 
-                    return (
-                      <tr
-                        key={u.id}
-                        onClick={() => openManageUser(u)}
-                        className="cursor-pointer transition-colors hover:bg-slate-50/80"
-                      >
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">
-                            {u.displayName}
-                            {isSelf && (
-                              <span className="ml-1.5 text-xs font-medium text-teal-700">
-                                · {isEn ? 'You' : 'আপনি'}
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
-                            <span className="font-mono-num">@{u.username}</span>
-                            {locked && (
-                              <span className="font-semibold text-rose-700">
-                                · {isEn ? 'Locked Out' : 'লকআউট'}
-                              </span>
-                            )}
-                            {!locked && u.failedLoginAttempts > 0 && (
-                              <span className="font-mono-num text-amber-700">
-                                · {isEn ? `${u.failedLoginAttempts} failed` : `${u.failedLoginAttempts} ব্যর্থ`}
-                              </span>
-                            )}
-                            {u.mustChangePassword && (
-                              <span className="font-semibold text-amber-700">
-                                · {isEn ? 'Reset Pending' : 'পাসওয়ার্ড পরিবর্তন বাকি'}
-                              </span>
-                            )}
-                            <span
-                              className={
-                                u.totpEnabled ? 'font-medium text-teal-700' : 'text-slate-400'
-                              }
-                            >
-                              · {u.totpEnabled ? (isEn ? '2FA On' : '২এফএ চালু') : isEn ? '2FA Off' : '২এফএ বন্ধ'}
-                            </span>
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3">
-                          <div className="text-xs font-semibold text-slate-800">
-                            {resolveRoleLabel(u)}
-                          </div>
-                          <div className="font-mono-num text-[11px] text-slate-400">{u.role}</div>
-                        </td>
-
-                        <td
-                          className="px-4 py-3 text-xs text-slate-700 max-w-[200px] truncate"
-                          title={scopedDepts.length > 0 ? scopedDepts.join(', ') : undefined}
+                      return (
+                        <tr
+                          key={u.id}
+                          onClick={() => openManageUser(u)}
+                          className="cursor-pointer transition-colors hover:bg-slate-50/80"
                         >
-                          {scopeSummary}
-                        </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900">
+                              {u.displayName}
+                              {isSelf && (
+                                <span className="ml-1.5 text-xs font-medium text-teal-700">
+                                  · {isEn ? 'You' : 'আপনি'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 font-mono-num text-xs text-slate-500">
+                              @{u.username}
+                            </div>
+                          </td>
 
-                        <td className="px-4 py-3 font-mono-num text-xs text-slate-600 whitespace-nowrap">
-                          {formatLastLogin(u.lastLoginAt, isEn)}
-                        </td>
+                          <td className="px-4 py-3 max-w-[240px]">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                              <span>{resolveRoleLabel(u)}</span>
+                              <span className="font-mono-num text-[11px] font-normal text-slate-400">
+                                · {u.role}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-0.5 text-xs text-slate-500 truncate"
+                              title={scopedDepts.length > 0 ? scopedDepts.join(', ') : undefined}
+                            >
+                              {scopeSummary}
+                            </div>
+                          </td>
 
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span
-                            className={`text-xs font-semibold ${
-                              u.isActive ? 'text-emerald-700' : 'text-rose-700'
-                            }`}
-                          >
-                            {u.isActive
-                              ? isEn
-                                ? 'Active'
-                                : 'সক্রিয়'
-                              : isEn
-                                ? 'Inactive'
-                                : 'নিষ্ক্রিয়'}
-                          </span>
-                        </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1.5 text-xs">
+                              {u.totpEnabled ? (
+                                <span className="inline-flex items-center gap-1 font-medium text-teal-700 whitespace-nowrap">
+                                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                                  {isEn ? '2FA On' : '২এফএ চালু'}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-slate-500 whitespace-nowrap">
+                                  <ShieldOff className="h-3.5 w-3.5 shrink-0" />
+                                  {isEn ? '2FA Off' : '২এফএ বন্ধ'}
+                                </span>
+                              )}
+                            </div>
+                            {(locked || u.mustChangePassword || u.failedLoginAttempts > 0) && (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px]">
+                                {locked && (
+                                  <span className="font-semibold text-rose-700">
+                                    {isEn ? 'Locked Out' : 'লকআউট'}
+                                  </span>
+                                )}
+                                {!locked && u.failedLoginAttempts > 0 && (
+                                  <span className="font-mono-num text-amber-700">
+                                    {isEn
+                                      ? `${u.failedLoginAttempts} failed`
+                                      : `${u.failedLoginAttempts} ব্যর্থ`}
+                                  </span>
+                                )}
+                                {u.mustChangePassword && (
+                                  <span className="font-semibold text-amber-700">
+                                    {(locked || u.failedLoginAttempts > 0) && '· '}
+                                    {isEn ? 'Reset Pending' : 'পাসওয়ার্ড পরিবর্তন বাকি'}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
 
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openManageUser(u);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-teal-600 hover:text-teal-700 whitespace-nowrap"
-                          >
-                            <Settings2 className="h-3.5 w-3.5" />
-                            {isEn ? 'Manage' : 'পরিচালনা'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          <td className="px-4 py-3 font-mono-num text-xs text-slate-600 whitespace-nowrap">
+                            {formatLastLogin(u.lastLoginAt, isEn)}
+                          </td>
+
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={`text-xs font-semibold ${
+                                !u.isActive
+                                  ? 'text-rose-700'
+                                  : locked
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-700'
+                              }`}
+                            >
+                              {!u.isActive
+                                ? isEn
+                                  ? 'Inactive'
+                                  : 'নিষ্ক্রিয়'
+                                : locked
+                                  ? isEn
+                                    ? 'Active · Locked'
+                                    : 'সক্রিয় · লক'
+                                  : isEn
+                                    ? 'Active'
+                                    : 'সক্রিয়'}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {locked && (
+                                <button
+                                  type="button"
+                                  disabled={unlockingUserId === u.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleQuickUnlock(u);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                                >
+                                  <LockOpen className="h-3.5 w-3.5" />
+                                  {unlockingUserId === u.id
+                                    ? isEn
+                                      ? 'Unlocking...'
+                                      : 'আনলক...'
+                                    : isEn
+                                      ? 'Unlock'
+                                      : 'আনলক'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openManageUser(u);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-teal-600 hover:text-teal-700 whitespace-nowrap shrink-0"
+                              >
+                                <Settings2 className="h-3.5 w-3.5" />
+                                {isEn ? 'Manage' : 'পরিচালনা'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <TablePagination
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                totalItems={pagination.totalItems}
+                totalPages={pagination.totalPages}
+                startIndex={pagination.startIndex}
+                endIndex={pagination.endIndex}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                isEn={isEn}
+              />
             </div>
           )}
         </div>
       )}
 
-      {/* Sub-tab: Roles & 9-Module Permission Matrix */}
+      {/* Sub-tab: Roles & Module Permission Matrix */}
       {subTab === 'roles' && (
         <RolesMatrixSubTab
           language={language}
           roles={roles}
           loading={loading}
+          onViewUsersForRole={(slug) => {
+            setRoleFilter(slug);
+            setStatusFilter('ALL');
+            setTwoFactorFilter('ALL');
+            setDeptFilter('ALL');
+            setSearchQuery('');
+            setSubTab('users');
+          }}
           onRolesUpdated={(updatedRoles) => {
             setRoles(updatedRoles);
             fetchUsersAndRoles()
@@ -732,32 +1102,34 @@ export default function UserManagementTab({
             )}
 
             <form onSubmit={handleCreateUser} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {isEn ? 'Username' : 'ইউজারনেম'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.username}
-                  onChange={(e) => setForm({...form, username: e.target.value})}
-                  placeholder={isEn ? 'e.g. hr_officer' : 'যেমন: hr_officer'}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
-                />
-              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {isEn ? 'Username' : 'ইউজারনেম'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={form.username}
+                    onChange={(e) => setForm({...form, username: e.target.value})}
+                    placeholder={isEn ? 'e.g. hr_officer' : 'যেমন: hr_officer'}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {isEn ? 'Full Name' : 'পূর্ণ নাম'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.displayName}
-                  onChange={(e) => setForm({...form, displayName: e.target.value})}
-                  placeholder={isEn ? 'e.g. Nusrat Jahan (HR)' : 'যেমন: নুসরাত জাহান (HR)'}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
-                />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {isEn ? 'Full Name' : 'পূর্ণ নাম'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={form.displayName}
+                    onChange={(e) => setForm({...form, displayName: e.target.value})}
+                    placeholder={isEn ? 'e.g. Nusrat Jahan (HR)' : 'যেমন: নুসরাত জাহান (HR)'}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div>
@@ -778,6 +1150,35 @@ export default function UserManagementTab({
                     </option>
                   ))}
                 </select>
+
+                {/* Live Role Permission Preview */}
+                {selectedAddRole && (
+                  <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 font-semibold text-slate-700">
+                      <span>{isEn ? 'Role Access Summary:' : 'রোলের অ্যাক্সেস সারসংক্ষেপ:'}</span>
+                      <span className="font-mono-num text-teal-700">
+                        {selectedRolePreview.manage.length} {isEn ? 'Manage' : 'সম্পূর্ণ'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num text-slate-700">
+                        {selectedRolePreview.view.length} {isEn ? 'View' : 'দেখা'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num text-slate-500">
+                        {PERMISSION_MODULES.length -
+                          selectedRolePreview.manage.length -
+                          selectedRolePreview.view.length}{' '}
+                        {isEn ? 'Hidden' : 'বন্ধ'}
+                      </span>
+                    </div>
+                    {selectedRolePreview.manage.length > 0 && (
+                      <div className="text-slate-500 truncate" title={selectedRolePreview.manage.join(', ')}>
+                        {isEn ? 'Manage: ' : 'সম্পূর্ণ: '}
+                        {selectedRolePreview.manage.join(', ')}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
@@ -793,27 +1194,56 @@ export default function UserManagementTab({
                   </p>
                 ) : (
                   <>
-                    <div className="flex flex-wrap gap-3 text-xs">
-                      <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="addDeptScope"
-                          checked={form.scopeAllDepartments}
-                          onChange={() => setForm({...form, scopeAllDepartments: true})}
-                          className="text-teal-700"
-                        />
-                        {isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="addDeptScope"
-                          checked={!form.scopeAllDepartments}
-                          onChange={() => setForm({...form, scopeAllDepartments: false})}
-                          className="text-teal-700"
-                        />
-                        {isEn ? 'Specific Departments Only' : 'নির্দিষ্ট ডিপার্টমেন্ট'}
-                      </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap gap-3">
+                        <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="addDeptScope"
+                            checked={form.scopeAllDepartments}
+                            onChange={() => setForm({...form, scopeAllDepartments: true})}
+                            className="text-teal-700"
+                          />
+                          {isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="addDeptScope"
+                            checked={!form.scopeAllDepartments}
+                            onChange={() => setForm({...form, scopeAllDepartments: false})}
+                            className="text-teal-700"
+                          />
+                          {isEn ? 'Specific Departments Only' : 'নির্দিষ্ট ডিপার্টমেন্ট'}
+                        </label>
+                      </div>
+
+                      {!form.scopeAllDepartments && departmentNames.length > 0 && (
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({
+                                ...prev,
+                                allowedDepartments: [...departmentNames],
+                              }))
+                            }
+                            className="font-semibold text-teal-700 hover:underline whitespace-nowrap"
+                          >
+                            {isEn ? 'Select All' : 'সব নির্বাচন'}
+                          </button>
+                          <span className="text-slate-300">|</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({...prev, allowedDepartments: []}))
+                            }
+                            className="font-medium text-slate-600 hover:underline whitespace-nowrap"
+                          >
+                            {isEn ? 'Clear' : 'মুছুন'}
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {!form.scopeAllDepartments && (
@@ -849,23 +1279,65 @@ export default function UserManagementTab({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {isEn
-                    ? 'Initial Password (8+ chars, letter + number)'
-                    : 'প্রাথমিক পাসওয়ার্ড (৮+ অক্ষর, ইংরেজি অক্ষর ও সংখ্যা)'}
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={form.password}
-                  onChange={(e) => setForm({...form, password: e.target.value})}
-                  placeholder={
-                    isEn
-                      ? 'Minimum 8 characters with letter & number'
-                      : 'কমপক্ষে ৮ অক্ষর (অক্ষর ও সংখ্যা)'
-                  }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
-                />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isEn
+                      ? 'Initial Password (8+ chars, letter + number)'
+                      : 'প্রাথমিক পাসওয়ার্ড (৮+ অক্ষর, ইংরেজি অক্ষর ও সংখ্যা)'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {form.password && (
+                      <button
+                        type="button"
+                        onClick={handleCopyPassword}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-teal-700 whitespace-nowrap"
+                      >
+                        {copiedPassword ? (
+                          <Check className="h-3 w-3 text-emerald-700" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedPassword
+                          ? isEn
+                            ? 'Copied'
+                            : 'কপি হয়েছে'
+                          : isEn
+                            ? 'Copy'
+                            : 'কপি'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleGeneratePassword}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline whitespace-nowrap"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      {isEn ? 'Generate Strong' : 'শক্তিশালী তৈরি করুন'}
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={form.password}
+                    onChange={(e) => setForm({...form, password: e.target.value})}
+                    placeholder={
+                      isEn
+                        ? 'Minimum 8 characters with letter & number'
+                        : 'কমপক্ষে ৮ অক্ষর (অক্ষর ও সংখ্যা)'
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-3 pr-10 py-2 text-sm font-mono-num focus:border-teal-600 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={isEn ? 'Toggle password visibility' : 'পাসওয়ার্ড দেখান বা লুকান'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
                   <span
                     className={`inline-flex items-center gap-1 ${

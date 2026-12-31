@@ -1,7 +1,6 @@
 import {CheckCircle2, ChevronLeft, ChevronRight, Clock, Printer, SlidersHorizontal, Users, X} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {usePagination} from '../hooks/usePagination';
-import TablePagination from './TablePagination';
 import {
   formatAmountInWords,
   formatBDT,
@@ -14,14 +13,40 @@ import {
   type AppSettings,
   type CalculatedSalaryRow,
   type CompanyPaymentAccount,
+  type EmployeeLeaveBalance,
+  type EmployeeLoan,
+  type EmployeeRecurringItem,
   type MonthConfig,
   type PaymentMethodDefinition,
+  type PfLedgerEntry,
   type RosterEntry,
+  type SalaryArrear,
   type SalaryDisbursement,
   type ShiftDefinition,
 } from '../shared/payrollEngine';
+import {apiFetch} from '../utils/authClient';
 import {triggerPrintPdf} from '../utils/exportUtils';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
+import {
+  COMPACT_THERMAL_CUSTOMIZATION,
+  computeEmployeePayslipExtras,
+  DEFAULT_CUSTOMIZATION,
+  formatPayPeriodLabel,
+  formatPrintTimestamp,
+  getAttendanceBonusSourceLabel,
+  getDeductionBasisLabel,
+  getEmploymentTypeLabel,
+  getOtFormulaLabel,
+  getShortVerificationCode,
+  getStaffCategoryLabel,
+  loadSavedCustomization,
+  PAYSLIP_STORAGE_KEY,
+  PayslipQrCode,
+  type PayslipCustomizationState,
+  type PayslipYtdSummary,
+} from './payslipHelpers';
+import SearchableWorkerSelect from './SearchableWorkerSelect';
+import TablePagination from './TablePagination';
 import WorkerFilterBar, {
   buildRosterShiftMap,
   createDefaultWorkerFilters,
@@ -32,15 +57,17 @@ import WorkerFilterBar, {
   type WorkerFilterState,
 } from './WorkerFilterBar';
 
+export {DEFAULT_CUSTOMIZATION, loadSavedCustomization, type PayslipCustomizationState};
+
 const getPayslipConditionOptionsBn = (sym: string): ConditionFilterOption[] => [
-  {value: 'STATUS_PAID', label: 'সম্পূর্ণ পরিশোধিত (Paid)'},
-  {value: 'STATUS_PARTIAL', label: 'আংশিক পরিশোধিত (Partial Paid)'},
-  {value: 'STATUS_UNPAID', label: 'বাকি (Unpaid)'},
+  {value: 'STATUS_PAID', label: 'সম্পূর্ণ পরিশোধিত'},
+  {value: 'STATUS_PARTIAL', label: 'আংশিক পরিশোধিত'},
+  {value: 'STATUS_UNPAID', label: 'বাকি'},
   {value: 'HAS_OT', label: 'ওভারটাইম (OT) আছে'},
   {value: 'HAS_BONUS', label: `বোনাস / অতিরিক্ত ভাতা (${sym} > 0)`},
   {value: 'HAS_DEDUCTION', label: 'কর্তন (অনুপস্থিতি/লোন/ট্যাক্স/PF/অন্যান্য)'},
   {value: 'FULL_ATTENDANCE', label: 'পূর্ণ হাজিরা (অনুপস্থিতি নেই)'},
-  {value: 'PAYMENT_CASH', label: 'ক্যাশ পেমেন্ট (হাতে নগদ)'},
+  {value: 'PAYMENT_CASH', label: 'নগদ পরিশোধ'},
   {value: 'PAYMENT_DIGITAL', label: 'ব্যাংক / MFS (সকল ডিজিটাল)'},
 ];
 
@@ -56,122 +83,135 @@ const getPayslipConditionOptionsEn = (sym: string): ConditionFilterOption[] => [
   {value: 'PAYMENT_DIGITAL', label: 'Bank / MFS (All Digital)'},
 ];
 
-export interface PayslipCustomizationState {
-  // Header
-  showFactoryLogoName: boolean;
-  showFactoryAddress: boolean;
-  showPayslipTitleMonth: boolean;
+type BoolFieldKey = keyof Omit<PayslipCustomizationState, 'customText'>;
 
-  // Emp Details
-  showEmpIdJoin: boolean;
-  showEmpName: boolean;
-  showEmpDesignation: boolean;
-  showEmpDeptSection: boolean;
-  showEmpPayment: boolean;
-  showEmpStatutoryIds: boolean;
-
-  // Attendance
-  showAttendanceStrip: boolean;
-
-  // Salary Components
-  showBasic: boolean;
-  showHouseRent: boolean;
-  showMedical: boolean;
-  showTransport: boolean;
-  showOtherAllowance: boolean;
-  showGrossSalary: boolean;
-
-  // OT & Bonuses
-  showRegularOt: boolean;
-  showHolidayOt: boolean;
-  showAttendanceBonus: boolean;
-  showFestivalBonus: boolean;
-  showProductionBonus: boolean;
-  showNightAllowance: boolean;
-  showOtherBonus: boolean;
-  showRecurringAllowance: boolean;
-  showArrears: boolean;
-  showTotalOtBonus: boolean;
-
-  // Deductions
-  showAttendanceDeduction: boolean;
-  showOtherDeduction: boolean;
-  showLoanDeduction: boolean;
-  showLatePenalty: boolean;
-  showRecurringDeduction: boolean;
-  showTaxDeduction: boolean;
-  showPfEmployee: boolean;
-  showPfEmployer: boolean;
-  showTotalDeduction: boolean;
-
-  // Net & Words
-  showNetPayable: boolean;
-  showAmountInWords: boolean;
-  showPaymentStatus: boolean;
-
-  // Signatures
-  showEmployeeSignature: boolean;
-  showAuthorizedSignature: boolean;
-
-  customText: string;
+interface FieldGroupDef {
+  titleEn: string;
+  titleBn: string;
+  fields: Array<{key: BoolFieldKey; labelEn: string; labelBn: string}>;
 }
 
-const STORAGE_KEY = 'garments_payroll_payslip_customization_v2';
-
-const DEFAULT_CUSTOMIZATION: PayslipCustomizationState = {
-  showFactoryLogoName: true,
-  showFactoryAddress: true,
-  showPayslipTitleMonth: true,
-  showEmpIdJoin: true,
-  showEmpName: true,
-  showEmpDesignation: true,
-  showEmpDeptSection: true,
-  showEmpPayment: true,
-  showEmpStatutoryIds: true,
-  showAttendanceStrip: true,
-  showBasic: true,
-  showHouseRent: true,
-  showMedical: true,
-  showTransport: true,
-  showOtherAllowance: true,
-  showGrossSalary: true,
-  showRegularOt: true,
-  showHolidayOt: true,
-  showAttendanceBonus: true,
-  showFestivalBonus: true,
-  showProductionBonus: true,
-  showNightAllowance: true,
-  showOtherBonus: true,
-  showRecurringAllowance: true,
-  showArrears: true,
-  showTotalOtBonus: true,
-  showAttendanceDeduction: true,
-  showOtherDeduction: true,
-  showLoanDeduction: true,
-  showLatePenalty: true,
-  showRecurringDeduction: true,
-  showTaxDeduction: true,
-  showPfEmployee: true,
-  showPfEmployer: true,
-  showTotalDeduction: true,
-  showNetPayable: true,
-  showAmountInWords: true,
-  showPaymentStatus: true,
-  showEmployeeSignature: true,
-  showAuthorizedSignature: true,
-  customText: '',
-};
-
-function loadSavedCustomization(): PayslipCustomizationState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_CUSTOMIZATION;
-    const parsed = JSON.parse(raw);
-    return {...DEFAULT_CUSTOMIZATION, ...parsed};
-  } catch {
-    return DEFAULT_CUSTOMIZATION;
-  }
-}
+const PRINT_FIELD_GROUPS: FieldGroupDef[] = [
+  {
+    titleEn: 'Header & Metadata',
+    titleBn: 'হেডার ও স্লিপ তথ্য',
+    fields: [
+      {key: 'showFactoryLogoName', labelEn: 'Company Logo & Name', labelBn: 'প্রতিষ্ঠানের লোগো ও নাম'},
+      {key: 'showFactoryAddress', labelEn: 'Company Address', labelBn: 'প্রতিষ্ঠানের ঠিকানা'},
+      {key: 'showPayslipTitleMonth', labelEn: 'Month & Year Title', labelBn: 'মাস ও বছর শিরোনাম'},
+      {key: 'showLockedBadge', labelEn: 'Finalized / Locked Badge', labelBn: 'চূড়ান্ত / লককৃত ব্যাজ'},
+      {key: 'showPayPeriod', labelEn: 'Pay Period & Date Range', labelBn: 'বেতনকাল (তারিখ পরিসর)'},
+      {key: 'showSerialNo', labelEn: 'Slip Serial Number', labelBn: 'স্লিপ সিরিয়াল নম্বর'},
+      {key: 'showPrintTimestamp', labelEn: 'Print / Updated Timestamp', labelBn: 'প্রিন্ট / আপডেটের সময়'},
+      {key: 'showVerificationHash', labelEn: 'Verification Code', labelBn: 'যাচাই কোড'},
+    ],
+  },
+  {
+    titleEn: 'Employee Details',
+    titleBn: 'কর্মী বিবরণ অংশ',
+    fields: [
+      {key: 'showEmpIdJoin', labelEn: 'Employee ID & Joining Date', labelBn: 'কর্মী আইডি ও যোগদান'},
+      {key: 'showEmpName', labelEn: 'Employee Name', labelBn: 'কর্মীর নাম'},
+      {key: 'showEmpPhoto', labelEn: 'Employee Photo', labelBn: 'কর্মীর ছবি'},
+      {key: 'showEmpDesignation', labelEn: 'Designation', labelBn: 'পদবি'},
+      {key: 'showEmpDeptSection', labelEn: 'Department & Section', labelBn: 'বিভাগ ও সেকশন'},
+      {key: 'showEmploymentMeta', labelEn: 'Type, Category & Location', labelBn: 'ধরন, শ্রেণি ও কর্মস্থল'},
+      {key: 'showEmpContactId', labelEn: 'Mobile, NID & Punch ID', labelBn: 'মোবাইল, NID ও পাঞ্চ আইডি'},
+      {key: 'showEmpPayment', labelEn: 'Payment Method & Account', labelBn: 'পেমেন্ট মাধ্যম ও অ্যাকাউন্ট'},
+      {key: 'showBankBranchDetails', labelEn: 'Bank Holder, Branch & Routing', labelBn: 'ব্যাংক শাখা, নাম ও রাউটিং'},
+      {key: 'showEmpStatutoryIds', labelEn: 'e-TIN / PF Member ID', labelBn: 'e-TIN / PF সদস্য আইডি'},
+      {key: 'showStatutoryExtra', labelEn: 'Tax Zone & PF Join Date', labelBn: 'ট্যাক্স জোন ও PF যোগদান'},
+    ],
+  },
+  {
+    titleEn: 'Attendance & Policy',
+    titleBn: 'হাজিরা ও হিসাব নীতি',
+    fields: [
+      {key: 'showAttendanceStrip', labelEn: 'Attendance Strip (P, A, H, W, L, G)', labelBn: 'উপস্থিতি স্ট্রিপ (P, A, H, W, L, G)'},
+      {key: 'showEffectiveAttendance', labelEn: 'Effective Present / Absent', labelBn: 'কার্যকর উপস্থিত / অনুপস্থিত'},
+      {key: 'showRosterNightShifts', labelEn: 'Roster Night Shifts', labelBn: 'রোস্টার নাইট শিফট সংখ্যা'},
+      {key: 'showLateSummary', labelEn: 'Late Days & Minutes', labelBn: 'বিলম্ব (দিন ও মিনিট)'},
+      {key: 'showPayableDaysRate', labelEn: 'Payable Days & Daily Rate', labelBn: 'প্রদেয় দিন ও দৈনিক হার'},
+      {key: 'showCalcBasis', labelEn: 'Deduction Basis & OT Formula', labelBn: 'কর্তনের ভিত্তি ও OT ফর্মুলা'},
+    ],
+  },
+  {
+    titleEn: 'Regular Salary & Allowances',
+    titleBn: 'নির্ধারিত বেতন ও ভাতা',
+    fields: [
+      {key: 'showBasic', labelEn: 'Basic Salary', labelBn: 'মূল বেতন'},
+      {key: 'showHouseRent', labelEn: 'House Rent', labelBn: 'বাড়িভাড়া'},
+      {key: 'showMedical', labelEn: 'Medical Allowance', labelBn: 'চিকিৎসা ভাতা'},
+      {key: 'showTransport', labelEn: 'Transport Allowance', labelBn: 'যাতায়াত ভাতা'},
+      {key: 'showOtherAllowance', labelEn: 'Other Allowance', labelBn: 'অন্যান্য ভাতা'},
+      {key: 'showGrossSalary', labelEn: 'Gross Salary', labelBn: 'মোট বেতন'},
+    ],
+  },
+  {
+    titleEn: 'Overtime & Bonuses',
+    titleBn: 'ওভারটাইম ও বোনাস',
+    fields: [
+      {key: 'showRegularOt', labelEn: 'Regular OT', labelBn: 'সাধারণ OT'},
+      {key: 'showHolidayOt', labelEn: 'Holiday OT', labelBn: 'ছুটির দিনের OT'},
+      {key: 'showOtBreakdown', labelEn: 'Daily vs Extra OT Split', labelBn: 'দৈনিক বনাম অতিরিক্ত OT বিভাজন'},
+      {key: 'showAttendanceBonus', labelEn: 'Attendance Bonus', labelBn: 'হাজিরা বোনাস'},
+      {key: 'showAttendanceBonusSource', labelEn: 'Bonus Source (Auto/Manual)', labelBn: 'হাজিরা বোনাসের উৎস'},
+      {key: 'showFestivalBonus', labelEn: 'Festival Bonus', labelBn: 'উৎসব বোনাস'},
+      {key: 'showProductionBonus', labelEn: 'Production Bonus', labelBn: 'প্রোডাকশন বোনাস'},
+      {key: 'showNightAllowance', labelEn: 'Night Allowance', labelBn: 'নাইট ভাতা'},
+      {key: 'showOtherBonus', labelEn: 'Other Bonus', labelBn: 'অন্যান্য বোনাস'},
+      {key: 'showRecurringAllowance', labelEn: 'Recurring Allowance', labelBn: 'স্থায়ী ভাতা'},
+      {key: 'showArrears', labelEn: 'Salary Arrears', labelBn: 'বকেয়া বেতন'},
+      {key: 'showAdjustmentDetails', labelEn: 'Itemized Recurring & Arrears', labelBn: 'রিকারিং ও বকেয়ার খাতওয়ারি তালিকা'},
+      {key: 'showTotalOtBonus', labelEn: 'Total OT + Bonus', labelBn: 'মোট OT + বোনাস'},
+    ],
+  },
+  {
+    titleEn: 'Deductions',
+    titleBn: 'কর্তন হিসাব',
+    fields: [
+      {key: 'showAttendanceDeduction', labelEn: 'Absence Deduction', labelBn: 'অনুপস্থিতি কর্তন'},
+      {key: 'showOtherDeduction', labelEn: 'Other Deduction', labelBn: 'অন্যান্য কর্তন'},
+      {key: 'showLoanDeduction', labelEn: 'Advance / Loan EMI', labelBn: 'অগ্রিম / লোন কিস্তি'},
+      {key: 'showLatePenalty', labelEn: 'Late Penalty', labelBn: 'বিলম্ব জরিমানা'},
+      {key: 'showRecurringDeduction', labelEn: 'Recurring Deduction', labelBn: 'স্থায়ী কর্তন'},
+      {key: 'showTaxDeduction', labelEn: 'Income Tax (TDS)', labelBn: 'আয়কর (TDS)'},
+      {key: 'showPfEmployee', labelEn: 'Provident Fund (Emp)', labelBn: 'প্রভিডেন্ট ফান্ড (কর্মী)'},
+      {key: 'showPfEmployer', labelEn: 'Employer PF (info)', labelBn: 'কোম্পানি PF অংশ (তথ্য)'},
+      {key: 'showDeductionNote', labelEn: 'Deduction Note', labelBn: 'কর্তন নোট'},
+      {key: 'showTotalDeduction', labelEn: 'Total Deduction', labelBn: 'মোট কর্তন'},
+    ],
+  },
+  {
+    titleEn: 'Balances & YTD Summary',
+    titleBn: 'স্থিতি ও বাৎসরিক সারাংশ (YTD)',
+    fields: [
+      {key: 'showLeaveBalance', labelEn: 'Remaining Leave Balance', labelBn: 'অবশিষ্ট ছুটির ব্যালেন্স'},
+      {key: 'showLoanBalance', labelEn: 'Loan Remaining & Installments', labelBn: 'সক্রিয় লোনের বাকি স্থিতি ও কিস্তি'},
+      {key: 'showPfBalance', labelEn: 'Cumulative PF Balance', labelBn: 'মোট সঞ্চিত PF ব্যালেন্স'},
+      {key: 'showYtdSummary', labelEn: 'YTD Gross, TDS & PF', labelBn: 'বার্ষিক সারাংশ (মোট আয়, TDS ও PF)'},
+    ],
+  },
+  {
+    titleEn: 'Net Payable, Status & QR',
+    titleBn: 'নিট প্রদেয়, অবস্থা ও QR কোড',
+    fields: [
+      {key: 'showNetPayable', labelEn: 'Net Payable Salary', labelBn: 'নিট প্রদেয় বেতন'},
+      {key: 'showAmountInWords', labelEn: 'Amount in Words', labelBn: 'কথায় টাকার পরিমাণ'},
+      {key: 'showPaymentStatus', labelEn: 'Payment Status', labelBn: 'পরিশোধের অবস্থা'},
+      {key: 'showDisbursementNote', labelEn: 'Payment Note / Remarks', labelBn: 'পেমেন্ট মন্তব্য'},
+      {key: 'showQrCode', labelEn: 'Verification QR Code', labelBn: 'যাচাই QR কোড'},
+    ],
+  },
+  {
+    titleEn: 'Signature Section',
+    titleBn: 'স্বাক্ষর অংশ',
+    fields: [
+      {key: 'showEmployeeSignature', labelEn: 'Employee Signature', labelBn: 'শ্রমিকের স্বাক্ষর'},
+      {key: 'showAuthorizedSignature', labelEn: 'Authorized Signature', labelBn: 'অনুমোদিত স্বাক্ষর'},
+    ],
+  },
+];
 
 interface SalarySlipViewProps {
   settings: AppSettings;
@@ -182,6 +222,11 @@ interface SalarySlipViewProps {
   paymentMethods?: PaymentMethodDefinition[];
   companyPaymentAccounts?: CompanyPaymentAccount[];
   disbursements?: SalaryDisbursement[];
+  leaveBalances?: EmployeeLeaveBalance[];
+  loans?: EmployeeLoan[];
+  recurringItems?: EmployeeRecurringItem[];
+  salaryArrears?: SalaryArrear[];
+  pfLedger?: PfLedgerEntry[];
   initialEmployeeId?: string;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -194,6 +239,13 @@ function PayslipCard({
   paymentMethods = [],
   disbursement = null,
   companyAccount = null,
+  leaveBalances = [],
+  loans = [],
+  recurringItems = [],
+  salaryArrears = [],
+  pfLedger = [],
+  ytdSummary = null,
+  printTimestamp = '',
   onOpenEmployeeProfile,
 }: {
   row: CalculatedSalaryRow;
@@ -203,6 +255,13 @@ function PayslipCard({
   paymentMethods?: PaymentMethodDefinition[];
   disbursement?: SalaryDisbursement | null;
   companyAccount?: CompanyPaymentAccount | null;
+  leaveBalances?: EmployeeLeaveBalance[];
+  loans?: EmployeeLoan[];
+  recurringItems?: EmployeeRecurringItem[];
+  salaryArrears?: SalaryArrear[];
+  pfLedger?: PfLedgerEntry[];
+  ytdSummary?: PayslipYtdSummary | null;
+  printTimestamp?: string;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }) {
   const isEn = settings.language === 'en';
@@ -213,7 +272,19 @@ function PayslipCard({
       ? paymentLabel
       : `${resolvedPay.bankOrProvider || paymentLabel} · ${resolvedPay.accountNumber}`;
 
-  // Calculate dynamic visible total based on user checkboxes
+  const extras = useMemo(
+    () =>
+      computeEmployeePayslipExtras(row.employee, monthConfig.monthKey, monthConfig.year, {
+        recurringItems,
+        salaryArrears,
+        loans,
+        pfLedger,
+        leaveBalances,
+      }),
+    [row.employee, monthConfig.monthKey, monthConfig.year, recurringItems, salaryArrears, loans, pfLedger, leaveBalances]
+  );
+
+  // Dynamic visible totals based on checkboxes
   const visibleGross =
     (customization.showBasic ? row.employee.basicSalary : 0) +
     (customization.showHouseRent ? row.employee.houseRent : 0) +
@@ -243,74 +314,151 @@ function PayslipCard({
 
   const visibleNet = visibleGross + visibleOtBonus - visibleDeductions;
   const hasHiddenAmountFields =
-    !customization.showBasic ||
-    !customization.showHouseRent ||
-    !customization.showMedical ||
-    !customization.showTransport ||
-    !customization.showOtherAllowance ||
-    !customization.showRegularOt ||
-    !customization.showHolidayOt ||
-    !customization.showAttendanceBonus ||
-    !customization.showFestivalBonus ||
-    !customization.showProductionBonus ||
-    !customization.showNightAllowance ||
-    !customization.showOtherBonus ||
+    (!customization.showBasic && row.employee.basicSalary > 0) ||
+    (!customization.showHouseRent && row.employee.houseRent > 0) ||
+    (!customization.showMedical && row.employee.medicalAllowance > 0) ||
+    (!customization.showTransport && row.employee.transportAllowance > 0) ||
+    (!customization.showOtherAllowance && row.employee.otherAllowance > 0) ||
+    (!customization.showRegularOt && row.regularOtAmount > 0) ||
+    (!customization.showHolidayOt && row.holidayOtAmount > 0) ||
+    (!customization.showAttendanceBonus && row.attendanceBonus > 0) ||
+    (!customization.showFestivalBonus && row.festivalBonus > 0) ||
+    (!customization.showProductionBonus && row.productionBonus > 0) ||
+    (!customization.showNightAllowance && row.nightAllowance > 0) ||
+    (!customization.showOtherBonus && row.otherBonus > 0) ||
     (!customization.showRecurringAllowance && (row.recurringAllowance || 0) > 0) ||
     (!customization.showArrears && (row.arrearAmount || 0) > 0) ||
-    !customization.showAttendanceDeduction ||
-    !customization.showOtherDeduction ||
+    (!customization.showAttendanceDeduction && row.attendanceDeduction > 0) ||
+    (!customization.showOtherDeduction && row.otherDeduction > 0) ||
     (!customization.showLoanDeduction && (row.loanDeduction || 0) > 0) ||
     (!customization.showLatePenalty && (row.latePenaltyAmount || 0) > 0) ||
     (!customization.showRecurringDeduction && (row.recurringDeduction || 0) > 0) ||
     (!customization.showTaxDeduction && (row.taxDeduction || 0) > 0) ||
     (!customization.showPfEmployee && (row.pfEmployeeDeduction || 0) > 0);
 
+  const showAmt = (flag: boolean, value: number) =>
+    flag && (!customization.hideZeroRows || value > 0);
+
+  const verificationCode = getShortVerificationCode(
+    monthConfig.dataHash,
+    monthConfig.monthKey,
+    row.employee.employeeId,
+    row.netSalary
+  );
+
+  const employmentMetaParts = [
+    getStaffCategoryLabel(row.employee.staffCategory, isEn),
+    getEmploymentTypeLabel(row.employee.employmentType, isEn),
+    row.employee.workLocation || '',
+  ].filter(Boolean);
+
+  const hasBankBranchInfo = Boolean(
+    row.employee.accountHolderName || row.employee.branchName || row.employee.routingNumber
+  );
+
   const hasHeader =
     customization.showFactoryLogoName ||
     customization.showFactoryAddress ||
-    customization.showPayslipTitleMonth;
+    customization.showPayslipTitleMonth ||
+    customization.showPayPeriod ||
+    customization.showSerialNo;
 
   const hasEmpDetails =
     customization.showEmpIdJoin ||
     customization.showEmpName ||
+    (customization.showEmpPhoto && Boolean(row.employee.photo)) ||
     customization.showEmpDesignation ||
     customization.showEmpDeptSection ||
+    (customization.showEmploymentMeta && employmentMetaParts.length > 0) ||
+    (customization.showEmpContactId &&
+      Boolean(row.employee.mobile || row.employee.nidNumber || row.employee.punchCardId)) ||
     customization.showEmpPayment ||
-    (customization.showEmpStatutoryIds && Boolean(row.employee.tinNumber || row.employee.pfMemberId));
+    (customization.showBankBranchDetails && hasBankBranchInfo) ||
+    (customization.showEmpStatutoryIds && Boolean(row.employee.tinNumber || row.employee.pfMemberId)) ||
+    (customization.showStatutoryExtra && Boolean(row.employee.taxZone || row.employee.pfJoinDate));
+
+  const hasAttendanceDetails =
+    customization.showAttendanceStrip ||
+    customization.showEffectiveAttendance ||
+    (customization.showRosterNightShifts && (row.rosterNightShifts || 0) > 0) ||
+    (customization.showLateSummary && (row.lateDays > 0 || row.totalLateMinutes > 0)) ||
+    customization.showPayableDaysRate ||
+    customization.showCalcBasis;
 
   const hasSalaryComp =
-    customization.showBasic ||
-    customization.showHouseRent ||
-    customization.showMedical ||
-    customization.showTransport ||
-    customization.showOtherAllowance ||
-    customization.showGrossSalary;
+    showAmt(customization.showBasic, row.employee.basicSalary) ||
+    showAmt(customization.showHouseRent, row.employee.houseRent) ||
+    showAmt(customization.showMedical, row.employee.medicalAllowance) ||
+    showAmt(customization.showTransport, row.employee.transportAllowance) ||
+    showAmt(customization.showOtherAllowance, row.employee.otherAllowance) ||
+    (customization.showGrossSalary && (!customization.hideZeroRows || visibleGross > 0));
 
-  const hasOtBonus =
-    customization.showRegularOt ||
-    customization.showHolidayOt ||
-    customization.showAttendanceBonus ||
-    customization.showFestivalBonus ||
-    customization.showProductionBonus ||
-    customization.showNightAllowance ||
-    customization.showOtherBonus ||
-    customization.showTotalOtBonus ||
+  const hasAnyOtBonusRow =
+    showAmt(customization.showRegularOt, row.regularOtAmount) ||
+    showAmt(customization.showHolidayOt, row.holidayOtAmount) ||
+    showAmt(customization.showAttendanceBonus, row.attendanceBonus) ||
+    showAmt(customization.showFestivalBonus, row.festivalBonus) ||
+    showAmt(customization.showProductionBonus, row.productionBonus) ||
+    showAmt(customization.showNightAllowance, row.nightAllowance) ||
+    showAmt(customization.showOtherBonus, row.otherBonus) ||
     (customization.showRecurringAllowance && (row.recurringAllowance || 0) > 0) ||
     (customization.showArrears && (row.arrearAmount || 0) > 0);
 
-  const hasDeductions =
-    customization.showAttendanceDeduction ||
-    customization.showOtherDeduction ||
-    customization.showTotalDeduction ||
+  const hasOtBonus =
+    hasAnyOtBonusRow ||
+    (customization.showTotalOtBonus && (!customization.hideZeroRows || visibleOtBonus > 0));
+
+  const hasAnyDeductionRow =
+    showAmt(customization.showAttendanceDeduction, row.attendanceDeduction) ||
+    showAmt(customization.showOtherDeduction, row.otherDeduction) ||
     (customization.showLoanDeduction && (row.loanDeduction || 0) > 0) ||
     (customization.showLatePenalty && (row.latePenaltyAmount || 0) > 0) ||
     (customization.showRecurringDeduction && (row.recurringDeduction || 0) > 0) ||
     (customization.showTaxDeduction && (row.taxDeduction || 0) > 0) ||
     (customization.showPfEmployee && (row.pfEmployeeDeduction || 0) > 0) ||
-    (customization.showPfEmployer && (row.pfEmployerContribution || 0) > 0);
+    (customization.showPfEmployer && (row.pfEmployerContribution || 0) > 0) ||
+    (customization.showDeductionNote && Boolean(row.deductionNote));
+
+  const hasDeductions =
+    hasAnyDeductionRow ||
+    (customization.showTotalDeduction && (!customization.hideZeroRows || visibleDeductions > 0));
+
+  const hasLeaveBalanceBlock = customization.showLeaveBalance && Boolean(extras.leaveBalance);
+  const hasLoanBalanceBlock = customization.showLoanBalance && extras.loanSummary.activeCount > 0;
+  const hasPfBalanceBlock = customization.showPfBalance && extras.pfSummary.totalBalance > 0;
+  const hasYtdBlock =
+    customization.showYtdSummary && (Boolean(ytdSummary) || extras.pfSummary.ytdTotal > 0);
+  const hasBalancesBlock =
+    hasLeaveBalanceBlock || hasLoanBalanceBlock || hasPfBalanceBlock || hasYtdBlock;
+
+  const hasFooterAudit =
+    customization.showQrCode ||
+    customization.showPrintTimestamp ||
+    customization.showVerificationHash;
 
   const hasSignatures =
     customization.showEmployeeSignature || customization.showAuthorizedSignature;
+
+  const isPaidStatus = disbursement?.status === 'paid';
+  const paidAmt = isPaidStatus
+    ? (disbursement?.paidAmount ?? 0) > 0
+      ? disbursement!.paidAmount
+      : row.netSalary
+    : 0;
+  const dueAmt = Math.max(0, row.netSalary - paidAmt);
+  const isPartialPaid = isPaidStatus && paidAmt > 0.01 && dueAmt > 0.01;
+  const statusShort = isPartialPaid ? 'PARTIAL' : isPaidStatus ? 'PAID' : 'UNPAID';
+
+  const qrPayload = [
+    settings.factoryName || 'PAYSLIP',
+    monthConfig.monthKey,
+    row.employee.employeeId,
+    `NET:${visibleNet}`,
+    statusShort,
+    verificationCode,
+  ].join('|');
+
+  const bonusSourceLabel = getAttendanceBonusSourceLabel(row.attendanceBonusSource, isEn);
 
   return (
     <div className="payslip-80mm-page mx-auto w-full max-w-[80mm] rounded-lg border border-slate-300 bg-white p-3 text-slate-900 print-avoid-break print:rounded-none print:border-slate-800 print:p-2 print:shadow-none space-y-2">
@@ -336,14 +484,34 @@ function PayslipCard({
               {settings.factoryAddress}
             </p>
           )}
-          {customization.showPayslipTitleMonth && (
-            <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-slate-200 pt-1 text-[10px]">
+          {(customization.showPayslipTitleMonth || customization.showSerialNo) && (
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-1 text-[10px]">
               <span className="font-bold uppercase tracking-wide text-slate-900">
-                {isEn ? 'PAYSLIP' : 'বেতন স্লিপ / PAYSLIP'}
+                {customization.showPayslipTitleMonth ? (isEn ? 'PAYSLIP' : 'বেতন স্লিপ') : ''}
+                {customization.showSerialNo && (
+                  <span className="ml-1 font-mono-num font-semibold text-slate-600">
+                    #{String(row.serial).padStart(2, '0')}
+                  </span>
+                )}
+                {customization.showPayslipTitleMonth &&
+                  customization.showLockedBadge &&
+                  monthConfig.isLocked && (
+                    <span className="ml-1.5 rounded border border-emerald-300 bg-emerald-50 px-1 py-px text-[9px] font-semibold normal-case text-emerald-800 print:border-slate-700 print:bg-white print:text-slate-900">
+                      {isEn ? 'Locked' : 'চূড়ান্ত'}
+                    </span>
+                  )}
               </span>
-              <span className="font-semibold text-slate-700 shrink-0">
-                {formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}
-              </span>
+              {customization.showPayslipTitleMonth && (
+                <span className="font-semibold text-slate-700 shrink-0">
+                  {formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}
+                </span>
+              )}
+            </div>
+          )}
+          {customization.showPayPeriod && (
+            <div className="mt-0.5 text-[9.5px] text-slate-500 font-mono-num">
+              {isEn ? 'Period: ' : 'বেতনকাল: '}
+              {formatPayPeriodLabel(monthConfig.year, monthConfig.month, isEn)}
             </div>
           )}
         </div>
@@ -352,42 +520,53 @@ function PayslipCard({
       {/* 2. Employee Details */}
       {hasEmpDetails && (
         <div className="space-y-0.5 text-[10.5px] leading-tight">
-          {customization.showEmpIdJoin && (
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-slate-500">{isEn ? 'ID: ' : 'আইডি: '}</span>
-                <ClickableWorkerTrigger
-                  employeeId={row.employee.employeeId}
-                  label={row.employee.employeeId}
-                  variant="id"
-                  onOpenProfile={onOpenEmployeeProfile}
-                  language={settings.language}
-                />
-              </div>
-              <div className="shrink-0 text-[10px] text-slate-600 font-mono-num">
-                {isEn ? 'Joined: ' : 'যোগদান: '}{row.employee.joiningDate || '—'}
-              </div>
-            </div>
-          )}
-          {customization.showEmpName && (
-            <div className="min-w-0 break-words">
-              <span className="text-slate-500">{isEn ? 'Name: ' : 'নাম: '}</span>
-              <ClickableWorkerTrigger
-                employeeId={row.employee.employeeId}
-                label={row.employee.name}
-                variant="name"
-                onOpenProfile={onOpenEmployeeProfile}
-                language={settings.language}
-                className="font-bold break-words"
+          <div className="flex items-start gap-2">
+            {customization.showEmpPhoto && row.employee.photo && (
+              <img
+                src={row.employee.photo}
+                alt={row.employee.name}
+                className="h-10 w-10 shrink-0 rounded border border-slate-200 object-cover"
               />
+            )}
+            <div className="min-w-0 flex-1 space-y-0.5">
+              {customization.showEmpIdJoin && (
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <div className="min-w-0">
+                    <span className="text-slate-500">{isEn ? 'ID: ' : 'আইডি: '}</span>
+                    <ClickableWorkerTrigger
+                      employeeId={row.employee.employeeId}
+                      label={row.employee.employeeId}
+                      variant="id"
+                      onOpenProfile={onOpenEmployeeProfile}
+                      language={settings.language}
+                    />
+                  </div>
+                  <div className="shrink-0 text-[10px] text-slate-600 font-mono-num">
+                    {isEn ? 'Joined: ' : 'যোগদান: '}{row.employee.joiningDate || '—'}
+                  </div>
+                </div>
+              )}
+              {customization.showEmpName && (
+                <div className="min-w-0 break-words">
+                  <span className="text-slate-500">{isEn ? 'Name: ' : 'নাম: '}</span>
+                  <ClickableWorkerTrigger
+                    employeeId={row.employee.employeeId}
+                    label={row.employee.name}
+                    variant="name"
+                    onOpenProfile={onOpenEmployeeProfile}
+                    language={settings.language}
+                    className="font-bold break-words"
+                  />
+                </div>
+              )}
+              {customization.showEmpDesignation && (
+                <div className="min-w-0 break-words">
+                  <span className="text-slate-500">{isEn ? 'Designation: ' : 'পদবি: '}</span>
+                  <span className="font-medium text-slate-800">{row.employee.designation || '—'}</span>
+                </div>
+              )}
             </div>
-          )}
-          {customization.showEmpDesignation && (
-            <div className="min-w-0 break-words">
-              <span className="text-slate-500">{isEn ? 'Designation: ' : 'পদবি: '}</span>
-              <span className="font-medium text-slate-800">{row.employee.designation || '—'}</span>
-            </div>
-          )}
+          </div>
           {customization.showEmpDeptSection && (
             <div className="min-w-0 break-words">
               <span className="text-slate-500">{isEn ? 'Dept / Section: ' : 'বিভাগ / সেকশন: '}</span>
@@ -397,10 +576,53 @@ function PayslipCard({
               </span>
             </div>
           )}
+          {customization.showEmploymentMeta && employmentMetaParts.length > 0 && (
+            <div className="min-w-0 break-words text-[9.5px] text-slate-600">
+              {isEn ? 'Type: ' : 'ধরন: '}
+              <span className="font-medium text-slate-800">{employmentMetaParts.join(' · ')}</span>
+            </div>
+          )}
+          {customization.showEmpContactId &&
+            (row.employee.mobile || row.employee.nidNumber || row.employee.punchCardId) && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9.5px] text-slate-600 font-mono-num">
+                {row.employee.mobile && (
+                  <span>
+                    {isEn ? 'Mob: ' : 'মোবা: '}{row.employee.mobile}
+                  </span>
+                )}
+                {row.employee.nidNumber && <span>NID: {row.employee.nidNumber}</span>}
+                {row.employee.punchCardId && (
+                  <span>
+                    {isEn ? 'Punch: ' : 'পাঞ্চ: '}{row.employee.punchCardId}
+                  </span>
+                )}
+              </div>
+            )}
           {customization.showEmpPayment && (
             <div className="min-w-0 break-words">
               <span className="text-slate-500">{isEn ? 'Payment: ' : 'পেমেন্ট: '}</span>
               <span className="font-semibold text-slate-900">{paymentDisplay}</span>
+            </div>
+          )}
+          {customization.showBankBranchDetails && hasBankBranchInfo && (
+            <div className="text-[9.5px] text-slate-600 break-words">
+              {row.employee.accountHolderName && (
+                <span>
+                  {isEn ? 'A/C: ' : 'হিসাবধারী: '}{row.employee.accountHolderName}
+                </span>
+              )}
+              {row.employee.branchName && (
+                <span>
+                  {row.employee.accountHolderName ? ' · ' : ''}
+                  {isEn ? 'Br: ' : 'শাখা: '}{row.employee.branchName}
+                </span>
+              )}
+              {row.employee.routingNumber && (
+                <span className="font-mono-num">
+                  {row.employee.accountHolderName || row.employee.branchName ? ' · ' : ''}
+                  {isEn ? 'Routing: ' : 'রাউটিং: '}{row.employee.routingNumber}
+                </span>
+              )}
             </div>
           )}
           {customization.showEmpStatutoryIds && (row.employee.tinNumber || row.employee.pfMemberId) && (
@@ -409,46 +631,118 @@ function PayslipCard({
               {row.employee.pfMemberId && <span>PF: {row.employee.pfMemberId}</span>}
             </div>
           )}
+          {customization.showStatutoryExtra && (row.employee.taxZone || row.employee.pfJoinDate) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9.5px] text-slate-600">
+              {row.employee.taxZone && (
+                <span>
+                  {isEn ? 'Tax Zone: ' : 'ট্যাক্স জোন: '}{row.employee.taxZone}
+                </span>
+              )}
+              {row.employee.pfJoinDate && (
+                <span className="font-mono-num">
+                  {isEn ? 'PF Join: ' : 'PF যোগদান: '}{row.employee.pfJoinDate}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* 3. Attendance Summary Strip */}
-      {customization.showAttendanceStrip && (
-        <div className="grid grid-cols-3 gap-x-2 gap-y-0.5 border-y border-dashed border-slate-400 py-1.5 text-[10px]">
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-slate-600">{isEn ? 'Present (P)' : 'উপস্থিত(P)'}</span>
-            <span className="font-mono-num font-bold text-slate-900">{row.presentDays}</span>
-          </div>
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-slate-600">{isEn ? 'Absent (A)' : 'অনুপঃ(A)'}</span>
-            <span className="font-mono-num font-bold text-rose-700 print:text-slate-900">
-              {row.absentDays}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-slate-600">{isEn ? 'Half Day (H)' : 'অর্ধ(H)'}</span>
-            <span className="font-mono-num font-bold text-amber-700 print:text-slate-900">
-              {row.halfDays}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-slate-600">{isEn ? 'Weekly (W)' : 'সাপ্তাঃ(W)'}</span>
-            <span className="font-mono-num font-bold text-sky-700 print:text-slate-900">
-              {row.weeklyHolidayDays}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-slate-600">{isEn ? 'Leave (L)' : 'সবেতন(L)'}</span>
-            <span className="font-mono-num font-bold text-indigo-700 print:text-slate-900">
-              {row.paidLeaveDays}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-slate-600">{isEn ? 'Public (G)' : 'সরকারি(G)'}</span>
-            <span className="font-mono-num font-bold text-violet-700 print:text-slate-900">
-              {row.publicHolidayDays}
-            </span>
-          </div>
+      {/* 3. Attendance Summary & Policy */}
+      {hasAttendanceDetails && (
+        <div className="border-y border-dashed border-slate-400 py-1.5 text-[10px] space-y-1">
+          {customization.showAttendanceStrip && (
+            <div className="grid grid-cols-3 gap-x-2 gap-y-0.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-slate-600">{isEn ? 'Present (P)' : 'উপস্থিত(P)'}</span>
+                <span className="font-mono-num font-bold text-slate-900">{row.presentDays}</span>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-slate-600">{isEn ? 'Absent (A)' : 'অনুপঃ(A)'}</span>
+                <span className="font-mono-num font-bold text-rose-700 print:text-slate-900">
+                  {row.absentDays}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-slate-600">{isEn ? 'Half Day (H)' : 'অর্ধ(H)'}</span>
+                <span className="font-mono-num font-bold text-amber-700 print:text-slate-900">
+                  {row.halfDays}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-slate-600">{isEn ? 'Weekly (W)' : 'সাপ্তাঃ(W)'}</span>
+                <span className="font-mono-num font-bold text-sky-700 print:text-slate-900">
+                  {row.weeklyHolidayDays}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-slate-600">{isEn ? 'Leave (L)' : 'সবেতন(L)'}</span>
+                <span className="font-mono-num font-bold text-indigo-700 print:text-slate-900">
+                  {row.paidLeaveDays}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-slate-600">{isEn ? 'Public (G)' : 'সরকারি(G)'}</span>
+                <span className="font-mono-num font-bold text-violet-700 print:text-slate-900">
+                  {row.publicHolidayDays}
+                </span>
+              </div>
+            </div>
+          )}
+          {(customization.showEffectiveAttendance ||
+            (customization.showRosterNightShifts && (row.rosterNightShifts || 0) > 0) ||
+            (customization.showLateSummary && (row.lateDays > 0 || row.totalLateMinutes > 0)) ||
+            customization.showPayableDaysRate ||
+            customization.showCalcBasis) && (
+            <div className="space-y-0.5 border-t border-slate-200 pt-1 text-[9.5px] text-slate-600">
+              {customization.showEffectiveAttendance && (
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span>{isEn ? 'Effective Present / Absent' : 'কার্যকর উপস্থিত / অনুপস্থিত'}</span>
+                  <span className="font-mono-num font-semibold text-slate-900">
+                    {formatHours(row.effectivePresentDays)} /{' '}
+                    <span className="text-rose-700 print:text-slate-900">
+                      {formatHours(row.effectiveAbsentDays)}
+                    </span>
+                  </span>
+                </div>
+              )}
+              {customization.showRosterNightShifts && (row.rosterNightShifts || 0) > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span>{isEn ? 'Night Shifts (Roster)' : 'নাইট শিফট (রোস্টার)'}</span>
+                  <span className="font-mono-num font-semibold text-slate-900">
+                    {row.rosterNightShifts} {isEn ? 'nights' : 'রাত'}
+                  </span>
+                </div>
+              )}
+              {customization.showLateSummary && (row.lateDays > 0 || row.totalLateMinutes > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span>{isEn ? 'Late Count / Minutes' : 'বিলম্ব (দিন / মিনিট)'}</span>
+                  <span className="font-mono-num font-semibold text-amber-800 print:text-slate-900">
+                    {row.lateDays} {isEn ? 'd' : 'দিন'} · {row.totalLateMinutes}{' '}
+                    {isEn ? 'min' : 'মিনিট'}
+                  </span>
+                </div>
+              )}
+              {customization.showPayableDaysRate && (
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span>{isEn ? 'Payable Days / Daily Rate' : 'প্রদেয় দিন / দৈনিক হার'}</span>
+                  <span className="font-mono-num font-semibold text-slate-800">
+                    {row.payableDaysUsed} {isEn ? 'd' : 'দিন'} ·{' '}
+                    {formatBDT(row.perDayDeductionRate, settings.currency)}
+                  </span>
+                </div>
+              )}
+              {customization.showCalcBasis && (
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px] text-slate-500">
+                  <span>{isEn ? 'Basis / OT Mode' : 'কর্তনের ভিত্তি / OT'}</span>
+                  <span className="font-medium text-slate-700">
+                    {getDeductionBasisLabel(monthConfig.deductionBasis, isEn)} ·{' '}
+                    {getOtFormulaLabel(monthConfig.otFormulaMode, isEn)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -460,23 +754,23 @@ function PayslipCard({
             <div className="font-bold text-slate-900 border-b border-slate-200 pb-0.5 text-[10px]">
               {isEn ? 'Regular Salary & Allowances' : 'নির্ধারিত বেতন ও ভাতা'}
             </div>
-            {customization.showBasic && (
+            {showAmt(customization.showBasic, row.employee.basicSalary) && (
               <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Basic Salary' : 'মূল বেতন (Basic)'}</span>
+                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Basic Salary' : 'মূল বেতন'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   {formatBDT(row.employee.basicSalary, settings.currency)}
                 </span>
               </div>
             )}
-            {customization.showHouseRent && (
+            {showAmt(customization.showHouseRent, row.employee.houseRent) && (
               <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'House Rent' : 'বাড়িভাড়া (House Rent)'}</span>
+                <span className="min-w-0 break-words text-slate-600">{isEn ? 'House Rent' : 'বাড়িভাড়া'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   {formatBDT(row.employee.houseRent, settings.currency)}
                 </span>
               </div>
             )}
-            {customization.showMedical && (
+            {showAmt(customization.showMedical, row.employee.medicalAllowance) && (
               <div className="flex items-start justify-between gap-2">
                 <span className="min-w-0 break-words text-slate-600">{isEn ? 'Medical Allowance' : 'চিকিৎসা ভাতা'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
@@ -484,7 +778,7 @@ function PayslipCard({
                 </span>
               </div>
             )}
-            {customization.showTransport && (
+            {showAmt(customization.showTransport, row.employee.transportAllowance) && (
               <div className="flex items-start justify-between gap-2">
                 <span className="min-w-0 break-words text-slate-600">{isEn ? 'Transport Allowance' : 'যাতায়াত ভাতা'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
@@ -492,7 +786,7 @@ function PayslipCard({
                 </span>
               </div>
             )}
-            {customization.showOtherAllowance && (
+            {showAmt(customization.showOtherAllowance, row.employee.otherAllowance) && (
               <div className="flex items-start justify-between gap-2">
                 <span className="min-w-0 break-words text-slate-600">{isEn ? 'Other Allowance' : 'অন্যান্য ভাতা'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
@@ -500,9 +794,9 @@ function PayslipCard({
                 </span>
               </div>
             )}
-            {customization.showGrossSalary && (
+            {customization.showGrossSalary && (!customization.hideZeroRows || visibleGross > 0) && (
               <div className="flex items-start justify-between gap-2 border-t border-slate-300 pt-0.5 font-bold text-slate-900">
-                <span className="min-w-0 break-words">{isEn ? 'Gross Salary' : 'মোট বেতন (Gross)'}</span>
+                <span className="min-w-0 break-words">{isEn ? 'Gross Salary' : 'মোট বেতন'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   {formatBDT(visibleGross, settings.currency)}
                 </span>
@@ -517,51 +811,74 @@ function PayslipCard({
             <div className="font-bold text-slate-900 border-b border-slate-200 pb-0.5 text-[10px]">
               {isEn ? 'Overtime & Bonuses' : 'ওভারটাইম ও বোনাস'}
             </div>
-            {customization.showRegularOt && (
-              <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">
-                  {isEn ? 'Regular OT' : 'সাধারণ OT'} ({formatHours(row.totalRegularOtHours)} {isEn ? 'hrs' : 'ঘ.'} × {row.regularOtRate})
-                </span>
-                <span className="font-mono-num shrink-0 whitespace-nowrap">
-                  {formatBDT(row.regularOtAmount, settings.currency)}
-                </span>
+            {showAmt(customization.showRegularOt, row.regularOtAmount) && (
+              <div className="space-y-0.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words text-slate-600">
+                    {isEn ? 'Regular OT' : 'সাধারণ OT'} ({formatHours(row.totalRegularOtHours)} {isEn ? 'hrs' : 'ঘ.'} × {row.regularOtRate})
+                  </span>
+                  <span className="font-mono-num shrink-0 whitespace-nowrap">
+                    {formatBDT(row.regularOtAmount, settings.currency)}
+                  </span>
+                </div>
+                {customization.showOtBreakdown &&
+                  (row.dailyRegularOtHours > 0 || row.extraRegularOtHours > 0) && (
+                    <div className="pl-2 text-[9.5px] text-slate-500 font-mono-num">
+                      {isEn ? 'Daily:' : 'দৈনিক:'} {formatHours(row.dailyRegularOtHours)} ·{' '}
+                      {isEn ? 'Extra:' : 'অতিরিক্ত:'} {formatHours(row.extraRegularOtHours)}
+                    </div>
+                  )}
               </div>
             )}
-            {customization.showHolidayOt && (
-              <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">
-                  {isEn ? 'Holiday OT' : 'ছুটির দিনের OT'} ({formatHours(row.totalHolidayOtHours)} {isEn ? 'hrs' : 'ঘ.'} × {row.holidayOtRate})
-                </span>
-                <span className="font-mono-num shrink-0 whitespace-nowrap">
-                  {formatBDT(row.holidayOtAmount, settings.currency)}
-                </span>
+            {showAmt(customization.showHolidayOt, row.holidayOtAmount) && (
+              <div className="space-y-0.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words text-slate-600">
+                    {isEn ? 'Holiday OT' : 'ছুটির দিনের OT'} ({formatHours(row.totalHolidayOtHours)} {isEn ? 'hrs' : 'ঘ.'} × {row.holidayOtRate})
+                  </span>
+                  <span className="font-mono-num shrink-0 whitespace-nowrap">
+                    {formatBDT(row.holidayOtAmount, settings.currency)}
+                  </span>
+                </div>
+                {customization.showOtBreakdown &&
+                  (row.dailyHolidayOtHours > 0 || row.extraHolidayOtHours > 0) && (
+                    <div className="pl-2 text-[9.5px] text-slate-500 font-mono-num">
+                      {isEn ? 'Daily:' : 'দৈনিক:'} {formatHours(row.dailyHolidayOtHours)} ·{' '}
+                      {isEn ? 'Extra:' : 'অতিরিক্ত:'} {formatHours(row.extraHolidayOtHours)}
+                    </div>
+                  )}
               </div>
             )}
-            {customization.showAttendanceBonus && (
+            {showAmt(customization.showAttendanceBonus, row.attendanceBonus) && (
               <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Attendance Bonus' : 'হাজিরা বোনাস (Attendance)'}</span>
+                <span className="min-w-0 break-words text-slate-600">
+                  {isEn ? 'Attendance Bonus' : 'হাজিরা বোনাস'}
+                  {customization.showAttendanceBonusSource && bonusSourceLabel && (
+                    <span className="ml-1 text-[9.5px] text-slate-500">({bonusSourceLabel})</span>
+                  )}
+                </span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   {formatBDT(row.attendanceBonus, settings.currency)}
                 </span>
               </div>
             )}
-            {customization.showFestivalBonus && (
+            {showAmt(customization.showFestivalBonus, row.festivalBonus) && (
               <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Festival Bonus' : 'উৎসব বোনাস (Festival)'}</span>
+                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Festival Bonus' : 'উৎসব বোনাস'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   {formatBDT(row.festivalBonus, settings.currency)}
                 </span>
               </div>
             )}
-            {customization.showProductionBonus && (
+            {showAmt(customization.showProductionBonus, row.productionBonus) && (
               <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Production Bonus' : 'প্রোডাকশন বোনাস (Production)'}</span>
+                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Production Bonus' : 'প্রোডাকশন বোনাস'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   {formatBDT(row.productionBonus, settings.currency)}
                 </span>
               </div>
             )}
-            {customization.showNightAllowance && (
+            {showAmt(customization.showNightAllowance, row.nightAllowance) && (
               <div className="flex items-start justify-between gap-2">
                 <span className="min-w-0 break-words text-slate-600">
                   {isEn
@@ -573,31 +890,61 @@ function PayslipCard({
                 </span>
               </div>
             )}
-            {customization.showOtherBonus && (
+            {showAmt(customization.showOtherBonus, row.otherBonus) && (
               <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Other Bonus' : 'অন্যান্য বোনাস (Other)'}</span>
+                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Other Bonus' : 'অন্যান্য বোনাস'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   {formatBDT(row.otherBonus, settings.currency)}
                 </span>
               </div>
             )}
             {customization.showRecurringAllowance && (row.recurringAllowance || 0) > 0 && (
-              <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Recurring Allowance' : 'স্থায়ী ভাতা'}</span>
-                <span className="font-mono-num shrink-0 whitespace-nowrap">
-                  {formatBDT(row.recurringAllowance || 0, settings.currency)}
-                </span>
+              <div className="space-y-0.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words text-slate-600">{isEn ? 'Recurring Allowance' : 'স্থায়ী ভাতা'}</span>
+                  <span className="font-mono-num shrink-0 whitespace-nowrap">
+                    {formatBDT(row.recurringAllowance || 0, settings.currency)}
+                  </span>
+                </div>
+                {customization.showAdjustmentDetails && extras.recurringAllowances.length > 0 && (
+                  <div className="space-y-0.5 pl-2 text-[9.5px] text-slate-500">
+                    {extras.recurringAllowances.map((it) => (
+                      <div key={it.id} className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 break-words">• {it.name}</span>
+                        <span className="font-mono-num shrink-0">
+                          {formatBDT(it.amount, settings.currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             {customization.showArrears && (row.arrearAmount || 0) > 0 && (
-              <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Salary Arrears' : 'বকেয়া এরিয়া'}</span>
-                <span className="font-mono-num shrink-0 whitespace-nowrap">
-                  {formatBDT(row.arrearAmount || 0, settings.currency)}
-                </span>
+              <div className="space-y-0.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words text-slate-600">{isEn ? 'Salary Arrears' : 'বকেয়া বেতন'}</span>
+                  <span className="font-mono-num shrink-0 whitespace-nowrap">
+                    {formatBDT(row.arrearAmount || 0, settings.currency)}
+                  </span>
+                </div>
+                {customization.showAdjustmentDetails && extras.arrearItems.length > 0 && (
+                  <div className="space-y-0.5 pl-2 text-[9.5px] text-slate-500">
+                    {extras.arrearItems.map((ar) => (
+                      <div key={ar.id} className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 break-words">
+                          • {ar.note || `${ar.fromDate}–${ar.toDate}`}
+                        </span>
+                        <span className="font-mono-num shrink-0">
+                          {formatBDT(ar.amount, settings.currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
-            {customization.showTotalOtBonus && (
+            {customization.showTotalOtBonus && (!customization.hideZeroRows || visibleOtBonus > 0) && (
               <div className="flex items-start justify-between gap-2 border-t border-slate-300 pt-0.5 font-bold text-slate-900">
                 <span className="min-w-0 break-words">{isEn ? 'Total OT + Bonus' : 'মোট OT + বোনাস'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
@@ -612,9 +959,9 @@ function PayslipCard({
         {hasDeductions && (
           <div className="space-y-0.5">
             <div className="font-bold text-slate-900 border-b border-slate-200 pb-0.5 text-[10px]">
-              {isEn ? 'Deductions' : 'কর্তন (Deductions)'}
+              {isEn ? 'Deductions' : 'কর্তন'}
             </div>
-            {customization.showAttendanceDeduction && (
+            {showAmt(customization.showAttendanceDeduction, row.attendanceDeduction) && (
               <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
                 <span className="min-w-0 break-words">
                   {isEn
@@ -626,7 +973,7 @@ function PayslipCard({
                 </span>
               </div>
             )}
-            {customization.showOtherDeduction && (
+            {showAmt(customization.showOtherDeduction, row.otherDeduction) && (
               <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
                 <span className="min-w-0 break-words">{isEn ? 'Other Deduction' : 'অন্যান্য কর্তন'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
@@ -647,7 +994,7 @@ function PayslipCard({
                 <span className="min-w-0 break-words">
                   {isEn
                     ? `Late Penalty (${row.latePenaltyDays || 0}d)`
-                    : `লেইট পেনাল্টি (${row.latePenaltyDays || 0} দিন)`}
+                    : `বিলম্ব জরিমানা (${row.latePenaltyDays || 0} দিন)`}
                 </span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   -{formatBDT(row.latePenaltyAmount || 0, settings.currency)}
@@ -655,11 +1002,25 @@ function PayslipCard({
               </div>
             )}
             {customization.showRecurringDeduction && (row.recurringDeduction || 0) > 0 && (
-              <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
-                <span className="min-w-0 break-words">{isEn ? 'Recurring Deduction' : 'স্থায়ী কর্তন'}</span>
-                <span className="font-mono-num shrink-0 whitespace-nowrap">
-                  -{formatBDT(row.recurringDeduction || 0, settings.currency)}
-                </span>
+              <div className="space-y-0.5">
+                <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
+                  <span className="min-w-0 break-words">{isEn ? 'Recurring Deduction' : 'স্থায়ী কর্তন'}</span>
+                  <span className="font-mono-num shrink-0 whitespace-nowrap">
+                    -{formatBDT(row.recurringDeduction || 0, settings.currency)}
+                  </span>
+                </div>
+                {customization.showAdjustmentDetails && extras.recurringDeductions.length > 0 && (
+                  <div className="space-y-0.5 pl-2 text-[9.5px] text-slate-500">
+                    {extras.recurringDeductions.map((it) => (
+                      <div key={it.id} className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 break-words">• {it.name}</span>
+                        <span className="font-mono-num shrink-0">
+                          -{formatBDT(it.amount, settings.currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             {customization.showTaxDeduction && (row.taxDeduction || 0) > 0 && (
@@ -690,12 +1051,12 @@ function PayslipCard({
                 </span>
               </div>
             )}
-            {row.deductionNote && (
+            {customization.showDeductionNote && row.deductionNote && (
               <div className="text-[9.5px] text-slate-600 break-words">
                 {isEn ? 'Note: ' : 'নোট: '}{row.deductionNote}
               </div>
             )}
-            {customization.showTotalDeduction && (
+            {customization.showTotalDeduction && (!customization.hideZeroRows || visibleDeductions > 0) && (
               <div className="flex items-start justify-between gap-2 border-t border-slate-300 pt-0.5 font-semibold text-rose-800 print:text-slate-900">
                 <span className="min-w-0 break-words">{isEn ? 'Total Deduction' : 'মোট কর্তন'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
@@ -730,61 +1091,133 @@ function PayslipCard({
               {formatAmountInWords(visibleNet, settings.currency, settings.language)}
             </div>
           )}
-          {customization.showPaymentStatus && (() => {
-            const isPaidStatus = disbursement?.status === 'paid';
-            const paidAmt = isPaidStatus
-              ? (disbursement?.paidAmount ?? 0) > 0
-                ? disbursement!.paidAmount
-                : row.netSalary
-              : 0;
-            const dueAmt = Math.max(0, row.netSalary - paidAmt);
-            const isPartialPaid = isPaidStatus && paidAmt > 0.01 && dueAmt > 0.01;
-            return (
-              <div className="mt-1 space-y-0.5 border-t border-slate-300/80 pt-1 text-[9.5px] text-slate-700">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    {isPartialPaid ? (
-                      <>
-                        <Clock className="h-3 w-3 text-amber-600" />
-                        <span className="text-amber-800 print:text-slate-900">
-                          {isEn ? 'Status: Partial Paid' : 'অবস্থা: আংশিক পরিশোধিত'}
-                        </span>
-                      </>
-                    ) : isPaidStatus ? (
-                      <>
-                        <CheckCircle2 className="h-3 w-3 text-emerald-700" />
-                        <span className="text-emerald-800 print:text-slate-900">
-                          {isEn ? 'Status: Paid' : 'অবস্থা: পরিশোধিত (Paid)'}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Clock className="h-3 w-3 text-amber-600" />
-                        <span className="text-amber-800 print:text-slate-700">
-                          {isEn ? 'Status: Unpaid' : 'অবস্থা: বাকি (Unpaid)'}
-                        </span>
-                      </>
-                    )}
+          {customization.showPaymentStatus && (
+            <div className="mt-1 space-y-0.5 border-t border-slate-300/80 pt-1 text-[9.5px] text-slate-700">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  {isPartialPaid ? (
+                    <>
+                      <Clock className="h-3 w-3 text-amber-600" />
+                      <span className="text-amber-800 print:text-slate-900">
+                        {isEn ? 'Status: Partial Paid' : 'অবস্থা: আংশিক পরিশোধিত'}
+                      </span>
+                    </>
+                  ) : isPaidStatus ? (
+                    <>
+                      <CheckCircle2 className="h-3 w-3 text-emerald-700" />
+                      <span className="text-emerald-800 print:text-slate-900">
+                        {isEn ? 'Status: Paid' : 'অবস্থা: পরিশোধিত'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="h-3 w-3 text-amber-600" />
+                      <span className="text-amber-800 print:text-slate-700">
+                        {isEn ? 'Status: Unpaid' : 'অবস্থা: বাকি'}
+                      </span>
+                    </>
+                  )}
+                </span>
+                {isPaidStatus && (
+                  <span className="font-mono-num text-[9px] text-slate-600">
+                    {disbursement.paymentDate}
+                    {disbursement.referenceNo ? ` · ${isEn ? 'Ref' : 'রেফ'}: ${disbursement.referenceNo}` : ''}
+                    {companyAccount ? ` · ${companyAccount.label}` : ''}
                   </span>
-                  {isPaidStatus && (
-                    <span className="font-mono-num text-[9px] text-slate-600">
-                      {disbursement.paymentDate}
-                      {disbursement.referenceNo ? ` · ${isEn ? 'Ref' : 'রেফ'}: ${disbursement.referenceNo}` : ''}
-                      {companyAccount ? ` · ${companyAccount.label}` : ''}
+                )}
+              </div>
+              {isPartialPaid && (
+                <div className="font-mono-num text-[9px] text-slate-700">
+                  {isEn ? 'Paid:' : 'পরিশোধ:'} {formatBDT(paidAmt, settings.currency)} ·{' '}
+                  <span className="font-semibold text-amber-800 print:text-slate-900">
+                    {isEn ? 'Due:' : 'বাকি:'} {formatBDT(dueAmt, settings.currency)}
+                  </span>
+                </div>
+              )}
+              {customization.showDisbursementNote && disbursement?.note && (
+                <div className="text-[9.5px] text-slate-600 break-words">
+                  {isEn ? 'Payment Note: ' : 'পেমেন্ট মন্তব্য: '}{disbursement.note}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 7b. Balances & YTD Summary */}
+      {hasBalancesBlock && (
+        <div className="space-y-1 border-t border-dashed border-slate-400 pt-1.5 text-[9.5px] text-slate-700">
+          {hasLeaveBalanceBlock && extras.leaveBalance && (() => {
+            const compOff = extras.leaveBalance.customBalances?.find((cb) => cb.code === 'comp_off');
+            const compNet = compOff ? (compOff.rawRemaining ?? compOff.remaining) : 0;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-slate-600">
+                  {isEn ? 'Leave Left (A/C/S)' : 'অবশিষ্ট ছুটি (বা/নৈ/অ)'}
+                </span>
+                <span className="font-mono-num font-semibold text-slate-900">
+                  {extras.leaveBalance.annualRemaining} / {extras.leaveBalance.casualRemaining} /{' '}
+                  {extras.leaveBalance.sickRemaining} {isEn ? 'd' : 'দিন'}
+                  {compNet !== 0 && (
+                    <span className={compNet < 0 ? ' text-rose-700 print:text-slate-900' : ' text-cyan-800 print:text-slate-900'}>
+                      {' '}· CO: {compNet > 0 ? `+${compNet}` : compNet}
+                      {compNet < 0 ? (isEn ? ' due' : ' পাওনা') : ''}
                     </span>
                   )}
-                </div>
-                {isPartialPaid && (
-                  <div className="font-mono-num text-[9px] text-slate-700">
-                    {isEn ? 'Paid:' : 'পরিশোধ:'} {formatBDT(paidAmt, settings.currency)} ·{' '}
-                    <span className="font-semibold text-amber-800 print:text-slate-900">
-                      {isEn ? 'Due:' : 'বাকি:'} {formatBDT(dueAmt, settings.currency)}
-                    </span>
-                  </div>
-                )}
+                </span>
               </div>
             );
           })()}
+          {hasLoanBalanceBlock && (
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="text-slate-600">{isEn ? 'Loan Balance' : 'লোনের বাকি স্থিতি'}</span>
+              <span className="font-mono-num font-semibold text-rose-800 print:text-slate-900">
+                {formatBDT(extras.loanSummary.remainingBalance, settings.currency)}
+                {extras.loanSummary.remainingInstallments > 0
+                  ? ` (${extras.loanSummary.remainingInstallments} ${isEn ? 'inst' : 'কিস্তি'})`
+                  : ''}
+              </span>
+            </div>
+          )}
+          {hasPfBalanceBlock && (
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="text-slate-600">{isEn ? 'Total PF Balance' : 'মোট সঞ্চিত PF'}</span>
+              <span className="font-mono-num font-semibold text-teal-800 print:text-slate-900">
+                {formatBDT(extras.pfSummary.totalBalance, settings.currency)}
+              </span>
+            </div>
+          )}
+          {hasYtdBlock && (
+            <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1 space-y-0.5 print:bg-white print:border-slate-500">
+              <div className="font-semibold text-slate-800">
+                {isEn ? `YTD Summary (${monthConfig.year})` : `বার্ষিক সারাংশ (${monthConfig.year})`}
+              </div>
+              {ytdSummary && (
+                <>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-slate-600">{isEn ? 'YTD Gross' : 'মোট গ্রস আয়'}</span>
+                    <span className="font-mono-num font-semibold">
+                      {formatBDT(ytdSummary.totalGross, settings.currency)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-slate-600">{isEn ? 'YTD TDS' : 'মোট TDS'}</span>
+                    <span className="font-mono-num font-semibold">
+                      {formatBDT(ytdSummary.totalTaxDeducted, settings.currency)}
+                    </span>
+                  </div>
+                </>
+              )}
+              {extras.pfSummary.ytdTotal > 0 && (
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-slate-600">{isEn ? 'YTD PF' : 'মোট PF'}</span>
+                  <span className="font-mono-num font-semibold">
+                    {formatBDT(extras.pfSummary.ytdTotal, settings.currency)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -821,6 +1254,32 @@ function PayslipCard({
           )}
         </div>
       )}
+
+      {/* 9. Verification QR & Footer Timestamp */}
+      {hasFooterAudit && (
+        <div className="flex items-center justify-between gap-2 border-t border-dashed border-slate-300 pt-1.5 text-[9.5px] text-slate-500">
+          <div className="min-w-0 space-y-0.5 break-words">
+            {customization.showVerificationHash && (
+              <div className="font-mono-num text-slate-700">
+                {isEn ? 'Verify: ' : 'কোড: '}
+                <span className="font-semibold">{verificationCode}</span>
+              </div>
+            )}
+            {customization.showPrintTimestamp && printTimestamp && (
+              <div>
+                {isEn ? 'Printed: ' : 'প্রিন্ট: '}{printTimestamp}
+              </div>
+            )}
+          </div>
+          {customization.showQrCode && (
+            <PayslipQrCode
+              payload={qrPayload}
+              sizeClass="h-14 w-14"
+              alt={isEn ? 'Payslip verification QR code' : 'পে-স্লিপ যাচাই QR কোড'}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -834,6 +1293,11 @@ export default function SalarySlipView({
   paymentMethods = [],
   companyPaymentAccounts = [],
   disbursements = [],
+  leaveBalances = [],
+  loans = [],
+  recurringItems = [],
+  salaryArrears = [],
+  pfLedger = [],
   initialEmployeeId,
   onOpenEmployeeProfile,
 }: SalarySlipViewProps) {
@@ -861,14 +1325,39 @@ export default function SalarySlipView({
   const [printAllMode, setPrintAllMode] = useState(false);
   const [customizationOpen, setCustomizationOpen] = useState(false);
   const [customization, setCustomization] = useState<PayslipCustomizationState>(loadSavedCustomization);
+  const [ytdByEmpId, setYtdByEmpId] = useState<Map<string, PayslipYtdSummary>>(() => new Map());
 
   const customizationRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(customization));
+      localStorage.setItem(PAYSLIP_STORAGE_KEY, JSON.stringify(customization));
     } catch {}
   }, [customization]);
+
+  useEffect(() => {
+    if (!customization.showYtdSummary) return;
+    let cancelled = false;
+    const fromMonth = `${monthConfig.year}-01`;
+    const toMonth = monthConfig.monthKey;
+    apiFetch(`/api/reports/tds-ytd?fromMonth=${encodeURIComponent(fromMonth)}&toMonth=${encodeURIComponent(toMonth)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (cancelled || !payload || !Array.isArray(payload.employees)) return;
+        const map = new Map<string, PayslipYtdSummary>();
+        for (const emp of payload.employees) {
+          map.set(emp.employeeId, {
+            totalGross: Number(emp.totalGross) || 0,
+            totalTaxDeducted: Number(emp.totalTaxDeducted) || 0,
+          });
+        }
+        setYtdByEmpId(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [customization.showYtdSummary, monthConfig.year, monthConfig.monthKey]);
 
   useEffect(() => {
     if (!customizationOpen) return;
@@ -884,6 +1373,11 @@ export default function SalarySlipView({
       document.removeEventListener('touchstart', handleOutside);
     };
   }, [customizationOpen]);
+
+  const printTimestamp = useMemo(
+    () => formatPrintTimestamp(monthConfig.updatedAt, isEn),
+    [monthConfig.updatedAt, isEn]
+  );
 
   const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
   const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
@@ -907,15 +1401,11 @@ export default function SalarySlipView({
       if (filters.conditionFilter === 'STATUS_UNPAID') {
         return disbByEmpId.get(r.employee.employeeId)?.status !== 'paid';
       }
-      if (filters.conditionFilter === 'HAS_OT') {
-        return r.totalOtAmount > 0;
-      }
+      if (filters.conditionFilter === 'HAS_OT') return r.totalOtAmount > 0;
       if (filters.conditionFilter === 'HAS_BONUS') {
         return r.totalBonus > 0 || (r.recurringAllowance || 0) > 0 || (r.arrearAmount || 0) > 0;
       }
-      if (filters.conditionFilter === 'HAS_DEDUCTION') {
-        return r.totalDeduction > 0;
-      }
+      if (filters.conditionFilter === 'HAS_DEDUCTION') return r.totalDeduction > 0;
       if (filters.conditionFilter === 'FULL_ATTENDANCE') {
         return r.absentDays === 0 && r.halfDays === 0;
       }
@@ -935,9 +1425,7 @@ export default function SalarySlipView({
   });
 
   useEffect(() => {
-    if (initialEmployeeId) {
-      setSelectedEmpId(initialEmployeeId);
-    }
+    if (initialEmployeeId) setSelectedEmpId(initialEmployeeId);
   }, [initialEmployeeId]);
 
   useEffect(() => {
@@ -953,7 +1441,7 @@ export default function SalarySlipView({
   );
   const currentRow = filteredRows[currentIndex] || filteredRows[0];
 
-  const toggleField = (key: keyof Omit<PayslipCustomizationState, 'customText'>) => {
+  const toggleField = (key: BoolFieldKey) => {
     setCustomization((prev) => ({...prev, [key]: !prev[key]}));
   };
 
@@ -964,12 +1452,12 @@ export default function SalarySlipView({
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <h2 className="text-xl font-bold text-slate-900">
-              {isEn ? 'Salary Slip / Payslip' : 'বেতন স্লিপ (Salary Slip / Payslip)'}
+              {isEn ? 'Salary Slip / Payslip' : 'বেতন স্লিপ'}
             </h2>
             <p className="text-sm text-slate-500">
               {isEn
                 ? '80mm thermal printer friendly — print directly or choose "Save as PDF".'
-                : '৮০ মিমি (80mm) থার্মাল প্রিন্টার উপযোগী — প্রিন্ট করুন অথবা “Save as PDF” বেছে নিন।'}
+                : '৮০ মিমি থার্মাল প্রিন্টার উপযোগী — সরাসরি প্রিন্ট করুন অথবা PDF হিসেবে সংরক্ষণ করুন।'}
             </p>
           </div>
 
@@ -982,447 +1470,104 @@ export default function SalarySlipView({
                 className="inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shadow-sm transition-colors"
               >
                 <SlidersHorizontal className="h-4 w-4 text-teal-700 shrink-0" />
-                <span>{isEn ? 'Print Fields' : 'প্রিন্ট ফিল্ডস'}</span>
+                <span>{isEn ? 'Print Fields' : 'প্রিন্ট ফিল্ড'}</span>
               </button>
 
               {customizationOpen && (
                 <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-4 shadow-xl space-y-3 text-xs">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
                     <span className="font-bold text-slate-900">
-                      {isEn ? 'Payslip Field Customization' : 'পে স্লিপ সূক্ষ্ম কাস্টমাইজেশন'}
+                      {isEn ? 'Payslip Field Customization' : 'পে-স্লিপ ফিল্ড কাস্টমাইজেশন'}
                     </span>
                     <button
                       type="button"
                       onClick={() => setCustomizationOpen(false)}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      aria-label={isEn ? 'Close customization panel' : 'কাস্টমাইজেশন প্যানেল বন্ধ করুন'}
+                      className="inline-flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
 
-                  <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
-                    {/* Header Group */}
-                    <div className="space-y-1.5">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Header Section' : 'হেডার অংশ'}
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showFactoryLogoName}
-                          onChange={() => toggleField('showFactoryLogoName')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Company Logo & Name' : 'প্রতিষ্ঠানের লোগো ও নাম'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showFactoryAddress}
-                          onChange={() => toggleField('showFactoryAddress')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Company Address' : 'প্রতিষ্ঠানের ঠিকানা'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showPayslipTitleMonth}
-                          onChange={() => toggleField('showPayslipTitleMonth')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Month & Year Title' : 'মাস ও বছর শিরোনাম'}</span>
-                      </label>
+                  {/* Quick Presets & Hide Zero Rows */}
+                  <div className="space-y-2 border-b border-slate-100 pb-2.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomization((prev) => ({
+                            ...DEFAULT_CUSTOMIZATION,
+                            customText: prev.customText,
+                          }))
+                        }
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                          !customization.hideZeroRows && customization.showQrCode && customization.showFactoryAddress
+                            ? 'border-teal-600 bg-teal-50 text-teal-800'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {isEn ? 'Full Details' : 'ফুল (সব তথ্য)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomization((prev) => ({
+                            ...COMPACT_THERMAL_CUSTOMIZATION,
+                            customText: prev.customText,
+                          }))
+                        }
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                          customization.hideZeroRows && !customization.showQrCode && !customization.showFactoryAddress
+                            ? 'border-teal-600 bg-teal-50 text-teal-800'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {isEn ? 'Compact Thermal' : 'কমপ্যাক্ট থার্মাল'}
+                      </button>
                     </div>
+                    <label className="flex items-center gap-2 cursor-pointer rounded-lg bg-slate-50 hover:bg-slate-100 px-2 py-1.5 border border-slate-200/80">
+                      <input
+                        type="checkbox"
+                        checked={customization.hideZeroRows}
+                        onChange={() => toggleField('hideZeroRows')}
+                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
+                      />
+                      <span className="font-medium text-slate-800">
+                        {isEn ? 'Hide zero-amount rows' : 'শূন্য টাকার খাত লুকান'}
+                      </span>
+                    </label>
+                  </div>
 
-                    {/* Emp Details Group */}
-                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Employee Details' : 'কর্মী বিবরণ অংশ'}
+                  <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+                    {PRINT_FIELD_GROUPS.map((group, idx) => (
+                      <div
+                        key={group.titleEn}
+                        className={`space-y-1.5 ${idx > 0 ? 'border-t border-slate-100 pt-2' : ''}`}
+                      >
+                        <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
+                          {isEn ? group.titleEn : group.titleBn}
+                        </div>
+                        {group.fields.map((f) => (
+                          <label
+                            key={f.key}
+                            className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={customization[f.key]}
+                              onChange={() => toggleField(f.key)}
+                              className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
+                            />
+                            <span className="text-slate-800">{isEn ? f.labelEn : f.labelBn}</span>
+                          </label>
+                        ))}
                       </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showEmpIdJoin}
-                          onChange={() => toggleField('showEmpIdJoin')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Employee ID & Joining Date' : 'শ্রমিক আইডি ও যোগদান'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showEmpName}
-                          onChange={() => toggleField('showEmpName')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Employee Name' : 'শ্রমিকের নাম'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showEmpDesignation}
-                          onChange={() => toggleField('showEmpDesignation')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Designation' : 'পদবি (Designation)'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showEmpDeptSection}
-                          onChange={() => toggleField('showEmpDeptSection')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Department & Section' : 'বিভাগ ও সেকশন'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showEmpPayment}
-                          onChange={() => toggleField('showEmpPayment')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Payment Method & Account' : 'পেমেন্ট মাধ্যম ও অ্যাকাউন্ট'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showEmpStatutoryIds}
-                          onChange={() => toggleField('showEmpStatutoryIds')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'e-TIN / PF Member ID' : 'e-TIN / PF সদস্য আইডি'}</span>
-                      </label>
-                    </div>
-
-                    {/* Attendance Strip */}
-                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Attendance Summary' : 'হাজিরা সারাংশ'}
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showAttendanceStrip}
-                          onChange={() => toggleField('showAttendanceStrip')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">
-                          {isEn ? 'Attendance Strip (P, A, H, W, L, G)' : 'উপস্থিতি স্ট্রিপ (P, A, H, W, L, G)'}
-                        </span>
-                      </label>
-                    </div>
-
-                    {/* Salary Components Group */}
-                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Regular Salary & Allowances' : 'নির্ধারিত বেতন ও ভাতা'}
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showBasic}
-                          onChange={() => toggleField('showBasic')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Basic Salary' : 'মূল বেতন (Basic)'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showHouseRent}
-                          onChange={() => toggleField('showHouseRent')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'House Rent' : 'বাড়িভাড়া (House Rent)'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showMedical}
-                          onChange={() => toggleField('showMedical')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Medical Allowance' : 'চিকিৎসা ভাতা'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showTransport}
-                          onChange={() => toggleField('showTransport')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Transport Allowance' : 'যাতায়াত ভাতা'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showOtherAllowance}
-                          onChange={() => toggleField('showOtherAllowance')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Other Allowance' : 'অন্যান্য ভাতা'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showGrossSalary}
-                          onChange={() => toggleField('showGrossSalary')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Gross Salary' : 'মোট বেতন (Gross)'}</span>
-                      </label>
-                    </div>
-
-                    {/* OT & Bonuses Group */}
-                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Overtime & Bonuses' : 'ওভারটাইম ও বোনাস'}
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showRegularOt}
-                          onChange={() => toggleField('showRegularOt')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Regular OT' : 'সাধারণ OT'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showHolidayOt}
-                          onChange={() => toggleField('showHolidayOt')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Holiday OT' : 'ছুটির দিনের OT'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showAttendanceBonus}
-                          onChange={() => toggleField('showAttendanceBonus')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Attendance Bonus' : 'হাজিরা বোনাস'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showFestivalBonus}
-                          onChange={() => toggleField('showFestivalBonus')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Festival Bonus' : 'উৎসব বোনাস'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showProductionBonus}
-                          onChange={() => toggleField('showProductionBonus')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Production Bonus' : 'প্রোডাকশন বোনাস'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showNightAllowance}
-                          onChange={() => toggleField('showNightAllowance')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Night Allowance' : 'নাইট ভাতা'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showOtherBonus}
-                          onChange={() => toggleField('showOtherBonus')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Other Bonus' : 'অন্যান্য বোনাস'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showRecurringAllowance}
-                          onChange={() => toggleField('showRecurringAllowance')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Recurring Allowance' : 'স্থায়ী ভাতা'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showArrears}
-                          onChange={() => toggleField('showArrears')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Salary Arrears' : 'বকেয়া এরিয়া'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showTotalOtBonus}
-                          onChange={() => toggleField('showTotalOtBonus')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Total OT + Bonus' : 'মোট OT + বোনাস'}</span>
-                      </label>
-                    </div>
-
-                    {/* Deductions Group */}
-                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Deductions' : 'কর্তন হিসাব'}
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showAttendanceDeduction}
-                          onChange={() => toggleField('showAttendanceDeduction')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Absence Deduction' : 'অনুপস্থিতি কর্তন'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showOtherDeduction}
-                          onChange={() => toggleField('showOtherDeduction')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Other Deduction' : 'অন্যান্য কর্তন'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showLoanDeduction}
-                          onChange={() => toggleField('showLoanDeduction')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Advance / Loan EMI' : 'অগ্রিম / লোন কিস্তি'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showLatePenalty}
-                          onChange={() => toggleField('showLatePenalty')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Late Penalty' : 'লেইট পেনাল্টি'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showRecurringDeduction}
-                          onChange={() => toggleField('showRecurringDeduction')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Recurring Deduction' : 'স্থায়ী কর্তন'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showTaxDeduction}
-                          onChange={() => toggleField('showTaxDeduction')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Income Tax (TDS)' : 'আয়কর (TDS)'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showPfEmployee}
-                          onChange={() => toggleField('showPfEmployee')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Provident Fund (Emp)' : 'প্রভিডেন্ট ফান্ড (কর্মী)'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showPfEmployer}
-                          onChange={() => toggleField('showPfEmployer')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Employer PF (info)' : 'কোম্পানি PF অংশ (তথ্য)'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showTotalDeduction}
-                          onChange={() => toggleField('showTotalDeduction')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Total Deduction' : 'মোট কর্তন'}</span>
-                      </label>
-                    </div>
-
-                    {/* Net Payable & Words Group */}
-                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Net Payable & Status' : 'নিট প্রদেয় ও অবস্থা'}
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showNetPayable}
-                          onChange={() => toggleField('showNetPayable')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Net Payable Salary' : 'নিট প্রদেয় বেতন (Net)'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showAmountInWords}
-                          onChange={() => toggleField('showAmountInWords')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Amount in Words' : 'কথায় টাকার পরিমাণ'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showPaymentStatus}
-                          onChange={() => toggleField('showPaymentStatus')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Payment Status (Paid / Unpaid)' : 'পেমেন্ট অবস্থা (Paid / Unpaid)'}</span>
-                      </label>
-                    </div>
-
-                    {/* Signatures Group */}
-                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                      <div className="font-semibold text-slate-500 text-[11px] uppercase tracking-wider">
-                        {isEn ? 'Signature Section' : 'স্বাক্ষর অংশ'}
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showEmployeeSignature}
-                          onChange={() => toggleField('showEmployeeSignature')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Employee Signature' : 'শ্রমিকের স্বাক্ষর'}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded">
-                        <input
-                          type="checkbox"
-                          checked={customization.showAuthorizedSignature}
-                          onChange={() => toggleField('showAuthorizedSignature')}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5"
-                        />
-                        <span className="text-slate-800">{isEn ? 'Authorized Signature' : 'অনুমোদিত স্বাক্ষর'}</span>
-                      </label>
-                    </div>
+                    ))}
                   </div>
 
                   <div className="border-t border-slate-100 pt-2 space-y-1.5">
                     <label className="block font-semibold text-slate-700">
-                      {isEn ? 'Custom Text / Note:' : 'কাস্টম টেক্সট / নোট:'}
+                      {isEn ? 'Custom Text / Note:' : 'কাস্টম নোট / বার্তা:'}
                     </label>
                     <textarea
                       value={customization.customText}
@@ -1445,7 +1590,7 @@ export default function SalarySlipView({
                       onClick={() => setCustomization(DEFAULT_CUSTOMIZATION)}
                       className="text-[11px] font-medium text-rose-600 hover:underline"
                     >
-                      {isEn ? 'Reset Default' : 'রিসেট ডিফল্ট'}
+                      {isEn ? 'Reset Default' : 'ডিফল্ট রিসেট'}
                     </button>
                     <button
                       type="button"
@@ -1533,6 +1678,7 @@ export default function SalarySlipView({
             {filteredRows.map((row, globalIdx) => {
               const onCurrentPage =
                 globalIdx >= payslipPagination.startIndex && globalIdx < payslipPagination.endIndex;
+              const d = disbByEmpId.get(row.employee.employeeId) || null;
               return (
                 <div
                   key={row.employee.employeeId}
@@ -1546,13 +1692,15 @@ export default function SalarySlipView({
                     monthConfig={monthConfig}
                     customization={customization}
                     paymentMethods={paymentMethods}
-                    disbursement={disbByEmpId.get(row.employee.employeeId) || null}
-                    companyAccount={
-                      (() => {
-                        const d = disbByEmpId.get(row.employee.employeeId);
-                        return d?.companyAccountId ? accById.get(d.companyAccountId) || null : null;
-                      })()
-                    }
+                    disbursement={d}
+                    companyAccount={d?.companyAccountId ? accById.get(d.companyAccountId) || null : null}
+                    leaveBalances={leaveBalances}
+                    loans={loans}
+                    recurringItems={recurringItems}
+                    salaryArrears={salaryArrears}
+                    pfLedger={pfLedger}
+                    ytdSummary={ytdByEmpId.get(row.employee.employeeId) || null}
+                    printTimestamp={printTimestamp}
                     onOpenEmployeeProfile={onOpenEmployeeProfile}
                   />
                 </div>
@@ -1589,18 +1737,17 @@ export default function SalarySlipView({
                   <span className="hidden sm:inline">{isEn ? 'Previous' : 'পূর্ববর্তী'}</span>
                 </button>
 
-                <select
-                  aria-label={isEn ? 'Select employee payslip' : 'কর্মীর পে-স্লিপ নির্বাচন করুন'}
+                <SearchableWorkerSelect
+                  employees={filteredRows.map((row) => row.employee)}
                   value={currentRow.employee.employeeId}
-                  onChange={(e) => setSelectedEmpId(e.target.value)}
-                  className="min-h-[38px] min-w-0 flex-1 max-w-md rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
-                >
-                  {filteredRows.map((row) => (
-                    <option key={row.employee.employeeId} value={row.employee.employeeId}>
-                      {row.employee.employeeId} — {row.employee.name} ({row.employee.department})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(empId) => {
+                    if (empId) setSelectedEmpId(empId);
+                  }}
+                  language={settings.language}
+                  compact
+                  className="min-w-0 flex-1 max-w-md"
+                  ariaLabel={isEn ? 'Select employee payslip' : 'কর্মীর পে-স্লিপ নির্বাচন করুন'}
+                />
 
                 <button
                   type="button"
@@ -1624,21 +1771,28 @@ export default function SalarySlipView({
               </div>
             </div>
 
-            <PayslipCard
-              row={currentRow}
-              settings={settings}
-              monthConfig={monthConfig}
-              customization={customization}
-              paymentMethods={paymentMethods}
-              disbursement={disbByEmpId.get(currentRow.employee.employeeId) || null}
-              companyAccount={
-                (() => {
-                  const d = disbByEmpId.get(currentRow.employee.employeeId);
-                  return d?.companyAccountId ? accById.get(d.companyAccountId) || null : null;
-                })()
-              }
-              onOpenEmployeeProfile={onOpenEmployeeProfile}
-            />
+            {(() => {
+              const d = disbByEmpId.get(currentRow.employee.employeeId) || null;
+              return (
+                <PayslipCard
+                  row={currentRow}
+                  settings={settings}
+                  monthConfig={monthConfig}
+                  customization={customization}
+                  paymentMethods={paymentMethods}
+                  disbursement={d}
+                  companyAccount={d?.companyAccountId ? accById.get(d.companyAccountId) || null : null}
+                  leaveBalances={leaveBalances}
+                  loans={loans}
+                  recurringItems={recurringItems}
+                  salaryArrears={salaryArrears}
+                  pfLedger={pfLedger}
+                  ytdSummary={ytdByEmpId.get(currentRow.employee.employeeId) || null}
+                  printTimestamp={printTimestamp}
+                  onOpenEmployeeProfile={onOpenEmployeeProfile}
+                />
+              );
+            })()}
           </div>
         )
       )}

@@ -395,30 +395,30 @@ export default function PayrollCompliancePanel({
     if (source === 'profit') {
       return {
         label: isEn ? 'Profit / Interest' : 'মুনাফা / সুদ',
-        cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        cls: 'text-emerald-700',
       };
     }
     if (source === 'withdrawal') {
       return {
         label: isEn ? 'Withdrawal' : 'উত্তোলন',
-        cls: 'bg-amber-50 text-amber-800 border-amber-200',
+        cls: 'text-amber-700',
       };
     }
     if (source === 'settlement') {
       return {
         label: isEn ? 'F&F Settlement' : 'F&F নিষ্পত্তি',
-        cls: 'bg-rose-50 text-rose-700 border-rose-200',
+        cls: 'text-rose-700',
       };
     }
     if (source === 'manual') {
       return {
         label: isEn ? 'Opening / Manual' : 'ওপেনিং / ম্যানুয়াল',
-        cls: 'bg-sky-50 text-sky-700 border-sky-200',
+        cls: 'text-sky-700',
       };
     }
     return {
       label: isEn ? 'Payroll' : 'বেতন কর্তন',
-      cls: 'bg-slate-100 text-slate-700 border-slate-200',
+      cls: 'text-slate-600',
     };
   };
 
@@ -861,6 +861,59 @@ export default function PayrollCompliancePanel({
     }
   };
 
+  const searchToolbar = (
+    <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="relative flex-1 max-w-sm">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={
+            activeTab === 'tds-challans'
+              ? isEn
+                ? 'Search challan no., bank, month, or note...'
+                : 'চালান নম্বর, ব্যাংক, মাস বা নোট খুঁজুন...'
+              : isEn
+                ? 'Search employee ID, name, or note...'
+                : 'কর্মী আইডি, নাম বা নোট খুঁজুন...'
+          }
+          className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-8 text-sm focus:border-teal-600 focus:outline-none"
+        />
+        {search && (
+          <button
+            type="button"
+            onClick={() => setSearch('')}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600"
+            title={isEn ? 'Clear search' : 'সার্চ মুছুন'}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {activeTab === 'pf-ledger' && canManage && (
+        <button
+          type="button"
+          disabled={busy || !settings.pfConfig?.enabled}
+          onClick={handleApplyMonthPf}
+          className="inline-flex min-h-[36px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          title={
+            !settings.pfConfig?.enabled
+              ? isEn
+                ? 'Enable PF in Settings first'
+                : 'প্রথমে সেটিংস থেকে PF চালু করুন'
+              : undefined
+          }
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          {isEn
+            ? `Post PF for ${currentMonthKey}`
+            : `${currentMonthKey} মাসের PF পোস্ট করুন`}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-4">
       <div className={passbookData ? 'space-y-4 print:hidden' : 'space-y-4'}>
@@ -876,61 +929,11 @@ export default function PayrollCompliancePanel({
         </div>
       )}
 
-      {/* Search Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              activeTab === 'tds-challans'
-                ? isEn
-                  ? 'Search challan no., bank, month, or note...'
-                  : 'চালান নম্বর, ব্যাংক, মাস বা নোট খুঁজুন...'
-                : isEn
-                  ? 'Search employee ID, name, or note...'
-                  : 'কর্মী আইডি, নাম বা নোট খুঁজুন...'
-            }
-            className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-8 text-sm focus:border-teal-600 focus:outline-none"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600"
-              title={isEn ? 'Clear search' : 'সার্চ মুছুন'}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-        {activeTab === 'pf-ledger' && canManage && (
-          <button
-            type="button"
-            disabled={busy || !settings.pfConfig?.enabled}
-            onClick={handleApplyMonthPf}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-            title={
-              !settings.pfConfig?.enabled
-                ? isEn
-                  ? 'Enable PF in Settings first'
-                  : 'প্রথমে সেটিংস থেকে PF চালু করুন'
-                : undefined
-            }
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            {isEn
-              ? `Post PF for ${currentMonthKey}`
-              : `${currentMonthKey} মাসের PF পোস্ট করুন`}
-          </button>
-        )}
-      </div>
-
       {/* RECURRING ITEMS TAB */}
       {activeTab === 'recurring' && (
         <div className="space-y-4">
+          {searchToolbar}
+
           {canManage && (
             <form
               onSubmit={handleSaveRecurring}
@@ -960,9 +963,9 @@ export default function PayrollCompliancePanel({
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Employee' : 'কর্মী'}
                   </label>
                   <SearchableWorkerSelect
@@ -973,11 +976,10 @@ export default function PayrollCompliancePanel({
                     compact
                     placeholder={isEn ? 'Select employee...' : 'কর্মী নির্বাচন করুন...'}
                     ariaLabel={isEn ? 'Employee' : 'কর্মী'}
-                    className="mt-1"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Type' : 'ধরন'}
                   </label>
                   <select
@@ -988,14 +990,14 @@ export default function PayrollCompliancePanel({
                         itemType: e.target.value === 'deduction' ? 'deduction' : 'allowance',
                       })
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
                   >
                     <option value="allowance">{isEn ? 'Allowance (+)' : 'ভাতা (+)'}</option>
                     <option value="deduction">{isEn ? 'Deduction (-)' : 'কর্তন (-)'}</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Item Name (e.g., Tiffin, Mess)' : 'আইটেমের নাম (যেমন টিফিন, মেস)'}
                   </label>
                   <input
@@ -1003,73 +1005,78 @@ export default function PayrollCompliancePanel({
                     value={recForm.name}
                     onChange={(e) => setRecForm({...recForm, name: e.target.value})}
                     placeholder={isEn ? 'Mobile / Mess / Insurance' : 'মোবাইল / মেস / ইনসুরেন্স'}
-                    className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600">
-                      {isEn ? 'Mode' : 'পদ্ধতি'}
-                    </label>
-                    <select
-                      value={recForm.calcMode}
-                      onChange={(e) =>
-                        setRecForm({
-                          ...recForm,
-                          calcMode: e.target.value === 'percent_basic' ? 'percent_basic' : 'fixed',
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs"
-                    >
-                      <option value="fixed">{isEn ? `Fixed (${currSym})` : `নির্দিষ্ট (${currSym})`}</option>
-                      <option value="percent_basic">{isEn ? '% Basic' : '% বেসিক'}</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600">
-                      {recForm.calcMode === 'percent_basic' ? '%' : currSym}
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={recForm.amount}
-                      onChange={(e) => setRecForm({...recForm, amount: e.target.value})}
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                  </div>
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {isEn ? 'Mode' : 'পদ্ধতি'}
+                  </label>
+                  <select
+                    value={recForm.calcMode}
+                    onChange={(e) =>
+                      setRecForm({
+                        ...recForm,
+                        calcMode: e.target.value === 'percent_basic' ? 'percent_basic' : 'fixed',
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                  >
+                    <option value="fixed">{isEn ? `Fixed (${currSym})` : `নির্দিষ্ট (${currSym})`}</option>
+                    <option value="percent_basic">{isEn ? '% Basic' : '% বেসিক'}</option>
+                  </select>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {recForm.calcMode === 'percent_basic'
+                      ? isEn ? 'Rate (%)' : 'হার (%)'
+                      : isEn ? `Amount (${currSym})` : `পরিমাণ (${currSym})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={recForm.amount}
+                    onChange={(e) => setRecForm({...recForm, amount: e.target.value})}
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Start Month' : 'শুরুর মাস'}
                   </label>
                   <input
                     type="month"
                     value={recForm.startMonthKey}
                     onChange={(e) => setRecForm({...recForm, startMonthKey: e.target.value})}
-                    className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'End Month (optional)' : 'শেষের মাস (ঐচ্ছিক)'}
                   </label>
                   <input
                     type="month"
                     value={recForm.endMonthKey}
                     onChange={(e) => setRecForm({...recForm, endMonthKey: e.target.value})}
-                    className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div className="sm:col-span-2 flex items-end gap-2">
+                <div className="sm:col-span-2 lg:col-span-5">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
+                  </label>
                   <input
                     type="text"
                     value={recForm.note}
                     onChange={(e) => setRecForm({...recForm, note: e.target.value})}
                     placeholder={isEn ? 'Optional note' : 'ঐচ্ছিক নোট'}
-                    className="flex-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
-                  <label className="flex items-center gap-1.5 pb-2 text-xs text-slate-700">
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center justify-between sm:justify-end gap-3">
+                  <label className="inline-flex h-[34px] items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={recForm.isActive}
@@ -1081,7 +1088,7 @@ export default function PayrollCompliancePanel({
                   <button
                     type="submit"
                     disabled={busy}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                    className="inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {recEditingId ? (isEn ? 'Update' : 'আপডেট') : isEn ? 'Add Item' : 'যোগ করুন'}
@@ -1190,6 +1197,8 @@ export default function PayrollCompliancePanel({
       {/* SALARY ARREARS TAB */}
       {activeTab === 'arrears' && (
         <div className="space-y-4">
+          {searchToolbar}
+
           {canManage && (
             <form
               onSubmit={handleSaveArrear}
@@ -1205,9 +1214,9 @@ export default function PayrollCompliancePanel({
                     : 'পেছনের কার্যকর তারিখের ইনক্রিমেন্ট থেকে স্বয়ংক্রিয়ভাবে এরিয়া তৈরি হয় এবং মাস লক করার সময় বেতনে পোস্ট হয়।'}
                 </p>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">{isEn ? 'Employee' : 'কর্মী'}</label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">{isEn ? 'Employee' : 'কর্মী'}</label>
                   <SearchableWorkerSelect
                     employees={activeEmployees}
                     value={arrForm.employeeId}
@@ -1216,61 +1225,61 @@ export default function PayrollCompliancePanel({
                     compact
                     placeholder={isEn ? 'Select employee...' : 'কর্মী নির্বাচন করুন...'}
                     ariaLabel={isEn ? 'Employee' : 'কর্মী'}
-                    className="mt-1"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">{isEn ? 'Target Payroll Month' : 'বেতনে যোগের মাস'}</label>
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">{isEn ? 'Target Payroll Month' : 'বেতনে যোগের মাস'}</label>
                   <input
                     type="month"
                     value={arrForm.targetMonthKey}
                     onChange={(e) => setArrForm({...arrForm, targetMonthKey: e.target.value})}
-                    className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">{isEn ? `Arrear Amount (${currSym})` : `এরিয়া পরিমাণ (${currSym})`}</label>
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">{isEn ? `Arrear Amount (${currSym})` : `এরিয়া পরিমাণ (${currSym})`}</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={arrForm.amount}
                     onChange={(e) => setArrForm({...arrForm, amount: e.target.value})}
-                    className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600">{isEn ? 'From' : 'হতে'}</label>
-                    <input
-                      type="date"
-                      value={arrForm.fromDate}
-                      onChange={(e) => setArrForm({...arrForm, fromDate: e.target.value})}
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-1.5 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600">{isEn ? 'To' : 'পর্যন্ত'}</label>
-                    <input
-                      type="date"
-                      value={arrForm.toDate}
-                      onChange={(e) => setArrForm({...arrForm, toDate: e.target.value})}
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-1.5 py-2 text-xs"
-                    />
-                  </div>
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">{isEn ? 'From Date' : 'হতে তারিখ'}</label>
+                  <input
+                    type="date"
+                    value={arrForm.fromDate}
+                    onChange={(e) => setArrForm({...arrForm, fromDate: e.target.value})}
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2 py-2 text-xs"
+                  />
                 </div>
-                <div className="sm:col-span-2 lg:col-span-4 flex flex-col gap-2 sm:flex-row">
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">{isEn ? 'To Date' : 'পর্যন্ত তারিখ'}</label>
+                  <input
+                    type="date"
+                    value={arrForm.toDate}
+                    onChange={(e) => setArrForm({...arrForm, toDate: e.target.value})}
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-9">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">{isEn ? 'Reason / Note' : 'কারণ বা নোট'}</label>
                   <input
                     type="text"
                     value={arrForm.note}
                     onChange={(e) => setArrForm({...arrForm, note: e.target.value})}
                     placeholder={isEn ? 'Reason / note (e.g., Backdated promotion adjustment)' : 'কারণ বা নোট'}
-                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
                   />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
                   <button
                     type="submit"
                     disabled={busy}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                    className="inline-flex min-h-[34px] w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {isEn ? 'Add Arrear' : 'এরিয়া যোগ করুন'}
@@ -1361,123 +1370,154 @@ export default function PayrollCompliancePanel({
       {/* PF LEDGER TAB */}
       {activeTab === 'pf-ledger' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="text-xs text-slate-500">
+              <div className="text-xs font-medium text-slate-500">
                 {isEn ? 'Contributions (Emp + Er)' : 'মোট জমা (কর্মী + কোম্পানি)'}
               </div>
-              <div className="font-mono-num mt-1 text-lg font-bold text-slate-900">
+              <div className="font-mono-num mt-1 text-xl font-bold text-slate-900">
                 {formatBDT(pfSummary.contributionsTotal, settings.currency)}
               </div>
             </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-              <div className="text-xs text-emerald-800">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
                 {isEn ? 'Profit / Interest Added' : 'মোট মুনাফা / সুদ যোগ'}
               </div>
-              <div className="font-mono-num mt-1 text-lg font-bold text-emerald-900">
+              <div className="font-mono-num mt-1 text-xl font-bold text-emerald-700">
                 +{formatBDT(pfSummary.profitTotal, settings.currency)}
               </div>
             </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
-              <div className="text-xs text-amber-800">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
                 {isEn ? 'Withdrawals & F&F Payouts' : 'মোট উত্তোলন ও F&F নিষ্পত্তি'}
               </div>
-              <div className="font-mono-num mt-1 text-lg font-bold text-amber-900">
+              <div className="font-mono-num mt-1 text-xl font-bold text-amber-700">
                 −{formatBDT(pfSummary.payoutsTotal, settings.currency)}
               </div>
             </div>
-            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4">
-              <div className="text-xs text-teal-800">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
                 {isEn ? 'Net Combined PF Balance' : 'নিট মোট PF ব্যালেন্স'}
               </div>
-              <div className="font-mono-num mt-1 text-lg font-bold text-teal-900">
+              <div className="font-mono-num mt-1 text-xl font-bold text-teal-800">
                 {formatBDT(pfSummary.grandTotal, settings.currency)}
               </div>
-              <div className="mt-0.5 font-mono-num text-[11px] text-teal-700">
+              <div className="mt-0.5 font-mono-num text-[11px] text-slate-500">
                 {isEn ? 'Emp' : 'কর্মী'}: {formatBDT(pfSummary.totalEmp, settings.currency)} · {isEn ? 'Er' : 'কোম্পানি'}: {formatBDT(pfSummary.totalEr, settings.currency)}
               </div>
             </div>
           </div>
 
+          {searchToolbar}
+
           {canManage && (
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 pb-3">
-                {(
-                  [
-                    {id: 'manual', en: 'Manual / Opening Balance', bn: 'ওপেনিং / ম্যানুয়াল এন্ট্রি', Icon: Plus},
-                    {id: 'profit', en: 'Distribute Profit / Interest', bn: 'মুনাফা / সুদ বণ্টন', Icon: Percent},
-                    {id: 'withdrawal', en: 'Record PF Withdrawal', bn: 'PF উত্তোলন রেকর্ড', Icon: ArrowDownCircle},
-                  ] as const
-                ).map(({id, en, bn, Icon}) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setPfActionMode(id);
-                      resetMessages();
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      pfActionMode === id
-                        ? 'bg-teal-700 text-white'
-                        : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {isEn ? en : bn}
-                  </button>
-                ))}
+              <div className="border-b border-slate-100 pb-3">
+                <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1">
+                  {(
+                    [
+                      {id: 'manual', en: 'Manual / Opening Balance', bn: 'ওপেনিং / ম্যানুয়াল এন্ট্রি', Icon: Plus},
+                      {id: 'profit', en: 'Distribute Profit / Interest', bn: 'মুনাফা / সুদ বণ্টন', Icon: Percent},
+                      {id: 'withdrawal', en: 'Record PF Withdrawal', bn: 'PF উত্তোলন রেকর্ড', Icon: ArrowDownCircle},
+                    ] as const
+                  ).map(({id, en, bn, Icon}) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setPfActionMode(id);
+                        resetMessages();
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        pfActionMode === id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon className={`h-3.5 w-3.5 ${pfActionMode === id ? 'text-teal-700' : 'text-slate-500'}`} />
+                      {isEn ? en : bn}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {pfActionMode === 'manual' && (
                 <form onSubmit={handleAddPfEntry} className="space-y-3">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                    <SearchableWorkerSelect
-                      employees={employees}
-                      value={pfForm.employeeId}
-                      onChange={(employeeId) => setPfForm({...pfForm, employeeId})}
-                      language={isEn ? 'en' : 'bn'}
-                      compact
-                      placeholder={isEn ? 'Select employee...' : 'কর্মী নির্বাচন করুন...'}
-                      ariaLabel={isEn ? 'Employee' : 'কর্মী'}
-                    />
-                    <input
-                      type="month"
-                      value={pfForm.monthKey}
-                      onChange={(e) => setPfForm({...pfForm, monthKey: e.target.value})}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={pfForm.employeeShare}
-                      onChange={(e) => setPfForm({...pfForm, employeeShare: e.target.value})}
-                      placeholder={isEn ? `Emp Share (${currSym})` : `কর্মীর অংশ (${currSym})`}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={pfForm.employerShare}
-                      onChange={(e) => setPfForm({...pfForm, employerShare: e.target.value})}
-                      placeholder={isEn ? `Employer Share (${currSym})` : `কোম্পানির অংশ (${currSym})`}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <button
-                      type="submit"
-                      disabled={busy}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      {isEn ? 'Add Entry' : 'এন্ট্রি যোগ করুন'}
-                    </button>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
+                    <div className="sm:col-span-2 lg:col-span-4">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Employee' : 'কর্মী'}
+                      </label>
+                      <SearchableWorkerSelect
+                        employees={employees}
+                        value={pfForm.employeeId}
+                        onChange={(employeeId) => setPfForm({...pfForm, employeeId})}
+                        language={isEn ? 'en' : 'bn'}
+                        compact
+                        placeholder={isEn ? 'Select employee...' : 'কর্মী নির্বাচন করুন...'}
+                        ariaLabel={isEn ? 'Employee' : 'কর্মী'}
+                      />
+                    </div>
+                    <div className="lg:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Month' : 'মাস'}
+                      </label>
+                      <input
+                        type="month"
+                        value={pfForm.monthKey}
+                        onChange={(e) => setPfForm({...pfForm, monthKey: e.target.value})}
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? `Employee Share (${currSym})` : `কর্মীর অংশ (${currSym})`}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={pfForm.employeeShare}
+                        onChange={(e) => setPfForm({...pfForm, employeeShare: e.target.value})}
+                        placeholder="0.00"
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? `Employer Share (${currSym})` : `কোম্পানির অংশ (${currSym})`}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={pfForm.employerShare}
+                        onChange={(e) => setPfForm({...pfForm, employerShare: e.target.value})}
+                        placeholder="0.00"
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-9">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={pfForm.note}
+                        onChange={(e) => setPfForm({...pfForm, note: e.target.value})}
+                        placeholder={isEn ? 'e.g., Opening PF balance brought forward' : 'যেমন পূর্ববর্তী জের'}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="inline-flex min-h-[34px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        {isEn ? 'Add Entry' : 'এন্ট্রি যোগ করুন'}
+                      </button>
+                    </div>
                   </div>
-                  <input
-                    type="text"
-                    value={pfForm.note}
-                    onChange={(e) => setPfForm({...pfForm, note: e.target.value})}
-                    placeholder={isEn ? 'Note (e.g., Opening PF balance brought forward)' : 'নোট (যেমন পূর্ববর্তী জের)'}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
-                  />
                 </form>
               )}
 
@@ -1493,55 +1533,77 @@ export default function PayrollCompliancePanel({
                       {isEn ? `Eligible: ${pfPositiveMembersCount} members` : `যোগ্য সদস্য: ${pfPositiveMembersCount} জন`}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <input
-                      type="month"
-                      value={pfProfitForm.monthKey}
-                      onChange={(e) => setPfProfitForm({...pfProfitForm, monthKey: e.target.value})}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      value={pfProfitForm.totalProfitAmount}
-                      onChange={(e) => setPfProfitForm({...pfProfitForm, totalProfitAmount: e.target.value})}
-                      placeholder={isEn ? `Total Profit / Interest (${currSym})` : `মোট মুনাফা / সুদ (${currSym})`}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <select
-                      value={pfProfitForm.method}
-                      onChange={(e) =>
-                        setPfProfitForm({
-                          ...pfProfitForm,
-                          method: e.target.value === 'equal' ? 'equal' : 'proportional',
-                        })
-                      }
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                    >
-                      <option value="proportional">
-                        {isEn ? 'Proportional to PF Balance' : 'বর্তমান ব্যালেন্স অনুপাতে'}
-                      </option>
-                      <option value="equal">
-                        {isEn ? 'Equal Share per Member' : 'সকল সদস্যের সমান ভাগ'}
-                      </option>
-                    </select>
-                    <button
-                      type="submit"
-                      disabled={busy || pfPositiveMembersCount === 0}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      <Percent className="h-3.5 w-3.5" />
-                      {isEn ? 'Distribute Profit' : 'মুনাফা বণ্টন করুন'}
-                    </button>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
+                    <div className="lg:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Posting Month' : 'পোস্টিং মাস'}
+                      </label>
+                      <input
+                        type="month"
+                        value={pfProfitForm.monthKey}
+                        onChange={(e) => setPfProfitForm({...pfProfitForm, monthKey: e.target.value})}
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="lg:col-span-4">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? `Total Profit / Interest (${currSym})` : `মোট মুনাফা / সুদ (${currSym})`}
+                      </label>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={pfProfitForm.totalProfitAmount}
+                        onChange={(e) => setPfProfitForm({...pfProfitForm, totalProfitAmount: e.target.value})}
+                        placeholder="0.00"
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-5">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Distribution Method' : 'বণ্টন পদ্ধতি'}
+                      </label>
+                      <select
+                        value={pfProfitForm.method}
+                        onChange={(e) =>
+                          setPfProfitForm({
+                            ...pfProfitForm,
+                            method: e.target.value === 'equal' ? 'equal' : 'proportional',
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                      >
+                        <option value="proportional">
+                          {isEn ? 'Proportional to PF Balance' : 'বর্তমান ব্যালেন্স অনুপাতে'}
+                        </option>
+                        <option value="equal">
+                          {isEn ? 'Equal Share per Member' : 'সকল সদস্যের সমান ভাগ'}
+                        </option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-9">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={pfProfitForm.note}
+                        onChange={(e) => setPfProfitForm({...pfProfitForm, note: e.target.value})}
+                        placeholder={isEn ? 'e.g., FY2026 FDR interest distribution' : 'যেমন FY2026 FDR মুনাফা বণ্টন'}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={busy || pfPositiveMembersCount === 0}
+                        className="inline-flex min-h-[34px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Percent className="h-3.5 w-3.5" />
+                        {isEn ? 'Distribute Profit' : 'মুনাফা বণ্টন করুন'}
+                      </button>
+                    </div>
                   </div>
-                  <input
-                    type="text"
-                    value={pfProfitForm.note}
-                    onChange={(e) => setPfProfitForm({...pfProfitForm, note: e.target.value})}
-                    placeholder={isEn ? 'Note (e.g., FY2026 FDR interest distribution)' : 'নোট (যেমন FY2026 FDR মুনাফা বণ্টন)'}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
-                  />
                 </form>
               )}
 
@@ -1553,87 +1615,116 @@ export default function PayrollCompliancePanel({
                         ? 'Record an in-service partial PF withdrawal. Amounts are subtracted automatically from the balance.'
                         : 'চাকরিরত অবস্থায় আংশিক PF উত্তোলন নথিভুক্ত করুন। এটি ব্যালেন্স থেকে স্বয়ংক্রিয়ভাবে বিয়োগ হবে।'}
                     </span>
-                    <span className="font-mono-num rounded-md bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800">
+                    <span className="font-mono-num text-xs font-semibold text-teal-800">
                       {isEn ? 'Available' : 'উত্তোলনযোগ্য'}: {formatBDT(selectedWithdrawBal.totalBal, settings.currency)}{' '}
-                      ({isEn ? 'Emp' : 'কর্মী'}: {formatBDT(selectedWithdrawBal.empBal, settings.currency)} · {isEn ? 'Er' : 'কোম্পানি'}: {formatBDT(selectedWithdrawBal.erBal, settings.currency)})
+                      <span className="font-normal text-slate-500">
+                        ({isEn ? 'Emp' : 'কর্মী'}: {formatBDT(selectedWithdrawBal.empBal, settings.currency)} · {isEn ? 'Er' : 'কোম্পানি'}: {formatBDT(selectedWithdrawBal.erBal, settings.currency)})
+                      </span>
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                    <SearchableWorkerSelect
-                      employees={employees}
-                      value={pfWithdrawForm.employeeId}
-                      onChange={(employeeId) => setPfWithdrawForm({...pfWithdrawForm, employeeId})}
-                      language={isEn ? 'en' : 'bn'}
-                      compact
-                      placeholder={isEn ? 'Select employee...' : 'কর্মী নির্বাচন করুন...'}
-                      ariaLabel={isEn ? 'Employee' : 'কর্মী'}
-                    />
-                    <input
-                      type="month"
-                      value={pfWithdrawForm.monthKey}
-                      onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, monthKey: e.target.value})}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={pfWithdrawForm.employeeShare}
-                      onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, employeeShare: e.target.value})}
-                      placeholder={isEn ? `Emp Withdrawal (${currSym})` : `কর্মীর অংশ উত্তোলন (${currSym})`}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={pfWithdrawForm.employerShare}
-                      onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, employerShare: e.target.value})}
-                      placeholder={isEn ? `Er Withdrawal (${currSym})` : `কোম্পানির অংশ উত্তোলন (${currSym})`}
-                      className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                    />
-                    <button
-                      type="submit"
-                      disabled={busy || selectedWithdrawBal.totalBal <= 0}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
-                    >
-                      <ArrowDownCircle className="h-3.5 w-3.5" />
-                      {isEn ? 'Record Withdrawal' : 'উত্তোলন যোগ করুন'}
-                    </button>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
+                    <div className="sm:col-span-2 lg:col-span-4">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Employee' : 'কর্মী'}
+                      </label>
+                      <SearchableWorkerSelect
+                        employees={employees}
+                        value={pfWithdrawForm.employeeId}
+                        onChange={(employeeId) => setPfWithdrawForm({...pfWithdrawForm, employeeId})}
+                        language={isEn ? 'en' : 'bn'}
+                        compact
+                        placeholder={isEn ? 'Select employee...' : 'কর্মী নির্বাচন করুন...'}
+                        ariaLabel={isEn ? 'Employee' : 'কর্মী'}
+                      />
+                    </div>
+                    <div className="lg:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Month' : 'মাস'}
+                      </label>
+                      <input
+                        type="month"
+                        value={pfWithdrawForm.monthKey}
+                        onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, monthKey: e.target.value})}
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? `Emp Withdrawal (${currSym})` : `কর্মীর অংশ উত্তোলন (${currSym})`}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={pfWithdrawForm.employeeShare}
+                        onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, employeeShare: e.target.value})}
+                        placeholder="0.00"
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? `Er Withdrawal (${currSym})` : `কোম্পানির অংশ উত্তোলন (${currSym})`}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={pfWithdrawForm.employerShare}
+                        onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, employerShare: e.target.value})}
+                        placeholder="0.00"
+                        className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-9">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {isEn ? 'Reason / Approval Ref' : 'কারণ / অনুমোদন নম্বর'}
+                      </label>
+                      <input
+                        type="text"
+                        value={pfWithdrawForm.note}
+                        onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, note: e.target.value})}
+                        placeholder={isEn ? 'e.g., Medical partial withdrawal' : 'যেমন চিকিৎসার জন্য আংশিক উত্তোলন'}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={busy || selectedWithdrawBal.totalBal <= 0}
+                        className="inline-flex min-h-[34px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <ArrowDownCircle className="h-3.5 w-3.5" />
+                        {isEn ? 'Record Withdrawal' : 'উত্তোলন যোগ করুন'}
+                      </button>
+                    </div>
                   </div>
-                  <input
-                    type="text"
-                    value={pfWithdrawForm.note}
-                    onChange={(e) => setPfWithdrawForm({...pfWithdrawForm, note: e.target.value})}
-                    placeholder={isEn ? 'Reason / Approval ref (e.g., Medical partial withdrawal)' : 'কারণ / অনুমোদন নম্বর (যেমন চিকিৎসার জন্য আংশিক উত্তোলন)'}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
-                  />
                 </form>
               )}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 no-print">
-            <span className="text-xs text-slate-600">
-              {isEn
-                ? 'Inspect chronological PF balance, profit/interest, and withdrawals per employee:'
-                : 'যেকোনো কর্মীর মাসভিত্তিক জমা, মুনাফা ও উত্তোলনসহ পূর্ণাঙ্গ PF পাসবুক দেখুন:'}
-            </span>
-            <div className="flex items-center gap-2">
-              <SearchableWorkerSelect
-                employees={employees}
-                value={passbookEmpId || ''}
-                onChange={(id) => id && setPassbookEmpId(id)}
-                language={isEn ? 'en' : 'bn'}
-                compact
-                className="w-56"
-                placeholder={isEn ? 'Open member passbook...' : 'সদস্যের পাসবুক খুলুন...'}
-                ariaLabel={isEn ? 'Open PF Member Passbook' : 'PF পাসবুক খুলুন'}
-              />
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <BookOpen className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                <span>
+                  {isEn ? 'PF Transaction Ledger & Member Passbooks' : 'PF লেনদেন তালিকা ও সদস্য পাসবুক'}
+                </span>
+              </div>
+              <div className="w-full sm:w-64">
+                <SearchableWorkerSelect
+                  employees={employees}
+                  value={passbookEmpId || ''}
+                  onChange={(id) => id && setPassbookEmpId(id)}
+                  language={isEn ? 'en' : 'bn'}
+                  compact
+                  placeholder={isEn ? 'Open member passbook...' : 'সদস্যের পাসবুক খুলুন...'}
+                  ariaLabel={isEn ? 'Open PF Member Passbook' : 'PF পাসবুক খুলুন'}
+                />
+              </div>
             </div>
-          </div>
-
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white no-print">
+            <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
@@ -1681,7 +1772,7 @@ export default function PayrollCompliancePanel({
                           {formatBDT(rowTotal, settings.currency)}
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${badge.cls}`}>
+                          <span className={`font-medium whitespace-nowrap ${badge.cls}`}>
                             {badge.label}
                           </span>
                         </td>
@@ -1690,7 +1781,7 @@ export default function PayrollCompliancePanel({
                           <button
                             type="button"
                             onClick={() => setPassbookEmpId(p.employeeId)}
-                            className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 mr-1"
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-50 mr-1"
                             title={isEn ? 'Member PF Passbook' : 'PF পাসবুক'}
                           >
                             <BookOpen className="h-3 w-3" />
@@ -1719,6 +1810,7 @@ export default function PayrollCompliancePanel({
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1728,10 +1820,10 @@ export default function PayrollCompliancePanel({
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="text-xs text-slate-500">
+              <div className="text-xs font-medium text-slate-500">
                 {isEn ? `TDS Collected (${currentMonthKey})` : `${currentMonthKey} মাসে কর্তিত TDS`}
               </div>
-              <div className="font-mono-num mt-1 text-lg font-bold text-slate-900">
+              <div className="font-mono-num mt-1 text-xl font-bold text-slate-900">
                 {formatBDT(currentMonthTdsStats.collected, settings.currency)}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
@@ -1745,11 +1837,11 @@ export default function PayrollCompliancePanel({
                   : ''}
               </div>
             </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-              <div className="text-xs text-emerald-800">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
                 {isEn ? `Deposited to Treasury (${currentMonthKey})` : `${currentMonthKey} মাসে সরকারি জমা`}
               </div>
-              <div className="font-mono-num mt-1 text-lg font-bold text-emerald-900">
+              <div className="font-mono-num mt-1 text-xl font-bold text-emerald-700">
                 {formatBDT(currentMonthTdsStats.deposited, settings.currency)}
               </div>
               {currentMonthTdsStats.pendingChallanAmt > 0 && (
@@ -1758,15 +1850,17 @@ export default function PayrollCompliancePanel({
                 </div>
               )}
             </div>
-            <div className={`rounded-xl border p-4 ${currentMonthTdsStats.remainingDue > 0 ? 'border-amber-200 bg-amber-50/60' : 'border-teal-200 bg-teal-50/60'}`}>
-              <div className={`text-xs ${currentMonthTdsStats.remainingDue > 0 ? 'text-amber-800' : 'text-teal-800'}`}>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
                 {isEn ? `Remaining Due (${currentMonthKey})` : `${currentMonthKey} মাসে জমা বাকি`}
               </div>
-              <div className={`font-mono-num mt-1 text-lg font-bold ${currentMonthTdsStats.remainingDue > 0 ? 'text-amber-900' : 'text-teal-900'}`}>
+              <div className={`font-mono-num mt-1 text-xl font-bold ${currentMonthTdsStats.remainingDue > 0 ? 'text-amber-700' : 'text-teal-800'}`}>
                 {formatBDT(currentMonthTdsStats.remainingDue, settings.currency)}
               </div>
             </div>
           </div>
+
+          {searchToolbar}
 
           {!canManageTdsChallans && tdsChallans.length === 0 && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
@@ -1806,7 +1900,7 @@ export default function PayrollCompliancePanel({
                           employeeCount: String(currentMonthTdsStats.employeeCount),
                         }))
                       }
-                      className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-50"
                     >
                       {isEn
                         ? `Fill Due (${formatBDT(currentMonthTdsStats.remainingDue, settings.currency)})`
@@ -1826,9 +1920,9 @@ export default function PayrollCompliancePanel({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Payroll Month' : 'বেতনের মাস'}
                   </label>
                   <input
@@ -1839,8 +1933,8 @@ export default function PayrollCompliancePanel({
                     className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Challan / e-Challan No.' : 'চালান / ই-চালান নম্বর'}
                   </label>
                   <input
@@ -1851,8 +1945,8 @@ export default function PayrollCompliancePanel({
                     className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Deposit Date' : 'জমার তারিখ'}
                   </label>
                   <input
@@ -1862,8 +1956,8 @@ export default function PayrollCompliancePanel({
                     className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     {isEn ? 'Status' : 'অবস্থা'}
                   </label>
                   <select
@@ -1877,64 +1971,90 @@ export default function PayrollCompliancePanel({
                     <option value="pending">{isEn ? 'Pending Deposit' : 'জমা অপেক্ষমাণ'}</option>
                   </select>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                <input
-                  type="text"
-                  value={tdsForm.bankName}
-                  onChange={(e) => setTdsForm({...tdsForm, bankName: e.target.value})}
-                  placeholder={isEn ? 'Bank name (e.g., Sonali Bank)' : 'ব্যাংকের নাম (যেমন সোনালী ব্যাংক)'}
-                  className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={tdsForm.branchName}
-                  onChange={(e) => setTdsForm({...tdsForm, branchName: e.target.value})}
-                  placeholder={isEn ? 'Branch name' : 'শাখার নাম'}
-                  className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  required
-                  value={tdsForm.amount}
-                  onChange={(e) => setTdsForm({...tdsForm, amount: e.target.value})}
-                  placeholder={isEn ? `Amount (${currSym})` : `জমার পরিমাণ (${currSym})`}
-                  className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={tdsForm.employeeCount}
-                  onChange={(e) => setTdsForm({...tdsForm, employeeCount: e.target.value})}
-                  placeholder={isEn ? 'Staff count' : 'কর্মী সংখ্যা'}
-                  className="font-mono-num rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {tdsEditingId
-                    ? isEn
-                      ? 'Update Challan'
-                      : 'হালনাগাদ করুন'
-                    : isEn
-                      ? 'Save Challan'
-                      : 'চালান সংরক্ষণ করুন'}
-                </button>
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {isEn ? 'Bank Name' : 'ব্যাংকের নাম'}
+                  </label>
+                  <input
+                    type="text"
+                    value={tdsForm.bankName}
+                    onChange={(e) => setTdsForm({...tdsForm, bankName: e.target.value})}
+                    placeholder={isEn ? 'e.g., Sonali Bank' : 'যেমন সোনালী ব্যাংক'}
+                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {isEn ? 'Branch Name' : 'শাখার নাম'}
+                  </label>
+                  <input
+                    type="text"
+                    value={tdsForm.branchName}
+                    onChange={(e) => setTdsForm({...tdsForm, branchName: e.target.value})}
+                    placeholder={isEn ? 'Branch name' : 'শাখার নাম'}
+                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {isEn ? `Deposit Amount (${currSym})` : `জমার পরিমাণ (${currSym})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={tdsForm.amount}
+                    onChange={(e) => setTdsForm({...tdsForm, amount: e.target.value})}
+                    placeholder="0.00"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {isEn ? 'Staff Count' : 'কর্মী সংখ্যা'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={tdsForm.employeeCount}
+                    onChange={(e) => setTdsForm({...tdsForm, employeeCount: e.target.value})}
+                    placeholder="0"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 lg:col-span-9">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={tdsForm.note}
+                    onChange={(e) => setTdsForm({...tdsForm, note: e.target.value})}
+                    placeholder={isEn ? 'e.g., Tax Zone / NBR e-Challan ref' : 'যেমন ট্যাক্স জোন / NBR ই-চালান তথ্য'}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="inline-flex min-h-[34px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {tdsEditingId
+                      ? isEn
+                        ? 'Update Challan'
+                        : 'হালনাগাদ করুন'
+                      : isEn
+                        ? 'Save Challan'
+                        : 'চালান সংরক্ষণ করুন'}
+                  </button>
+                </div>
               </div>
-              <input
-                type="text"
-                value={tdsForm.note}
-                onChange={(e) => setTdsForm({...tdsForm, note: e.target.value})}
-                placeholder={isEn ? 'Optional note (e.g., Tax Zone / NBR e-Challan ref)' : 'নোট (যেমন ট্যাক্স জোন / NBR ই-চালান তথ্য)'}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
-              />
             </form>
           )}
 
@@ -1982,10 +2102,8 @@ export default function PayrollCompliancePanel({
                       </td>
                       <td className="px-3 py-2.5">
                         <span
-                          className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium ${
-                            tc.status === 'deposited'
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-amber-200 bg-amber-50 text-amber-800'
+                          className={`font-medium whitespace-nowrap ${
+                            tc.status === 'deposited' ? 'text-emerald-700' : 'text-amber-700'
                           }`}
                         >
                           {tc.status === 'deposited'
@@ -2115,27 +2233,27 @@ export default function PayrollCompliancePanel({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-lg border border-slate-200 p-2.5">
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
                   <div className="text-[11px] text-slate-500">{isEn ? 'Contributions' : 'মোট জমা'}</div>
                   <div className="font-mono-num font-bold text-slate-900">
                     {formatBDT(passbookData.totalContributions, settings.currency)}
                   </div>
                 </div>
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5">
-                  <div className="text-[11px] text-emerald-800">{isEn ? 'Profit / Interest' : 'মুনাফা / সুদ'}</div>
-                  <div className="font-mono-num font-bold text-emerald-800">
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <div className="text-[11px] text-slate-500">{isEn ? 'Profit / Interest' : 'মুনাফা / সুদ'}</div>
+                  <div className="font-mono-num font-bold text-emerald-700">
                     +{formatBDT(passbookData.totalProfit, settings.currency)}
                   </div>
                 </div>
-                <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2.5">
-                  <div className="text-[11px] text-amber-800">{isEn ? 'Withdrawals / F&F' : 'উত্তোলন / নিষ্পত্তি'}</div>
-                  <div className="font-mono-num font-bold text-amber-800">
-                    -{formatBDT(passbookData.totalWithdrawals, settings.currency)}
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <div className="text-[11px] text-slate-500">{isEn ? 'Withdrawals / F&F' : 'উত্তোলন / নিষ্পত্তি'}</div>
+                  <div className="font-mono-num font-bold text-amber-700">
+                    −{formatBDT(passbookData.totalWithdrawals, settings.currency)}
                   </div>
                 </div>
-                <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-2.5">
-                  <div className="text-[11px] text-teal-800">{isEn ? 'Emp / Er Split' : 'কর্মী / প্রতিষ্ঠান অংশ'}</div>
-                  <div className="font-mono-num text-[11px] font-semibold text-teal-900">
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <div className="text-[11px] text-slate-500">{isEn ? 'Emp / Er Split' : 'কর্মী / প্রতিষ্ঠান অংশ'}</div>
+                  <div className="font-mono-num text-[11px] font-semibold text-teal-800">
                     {formatBDT(passbookData.closingEmp, settings.currency)} /{' '}
                     {formatBDT(passbookData.closingEr, settings.currency)}
                   </div>
@@ -2169,7 +2287,7 @@ export default function PayrollCompliancePanel({
                           <tr key={entry.id} className="border-b border-slate-100 last:border-b-0">
                             <td className="px-3 py-2 font-mono-num text-slate-700">{entry.monthKey}</td>
                             <td className="px-3 py-2">
-                              <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${badge.cls}`}>
+                              <span className={`font-medium whitespace-nowrap ${badge.cls}`}>
                                 {badge.label}
                               </span>
                             </td>

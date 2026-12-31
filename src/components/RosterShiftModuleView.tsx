@@ -83,29 +83,37 @@ export default function RosterShiftModuleView({
                 : `কর্মীদের সাপ্তাহিক ও মাসিক শিফট রোটেশন, নাইট শিফট ভাতা এবং শিফট সময়সূচি পরিচালনা করুন — ${formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}`}
             </p>
           </div>
-          <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 self-start">
+          <div
+            role="tablist"
+            aria-label={isEn ? 'Roster and Shift Sections' : 'রোস্টার ও শিফট বিভাগ'}
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1 self-start"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'roster'}
               onClick={() => setSubTab('roster')}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'roster'
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <CalendarRange className="h-3.5 w-3.5 shrink-0" />
+              <CalendarRange className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
               <span>{isEn ? 'Duty Roster Calendar' : 'ডিউটি রোস্টার ক্যালেন্ডার'}</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'shifts'}
               onClick={() => setSubTab('shifts')}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'shifts'
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <Clock className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
               <span>
                 {canManageShifts
                   ? isEn

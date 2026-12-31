@@ -954,6 +954,16 @@ export default function DashboardView({
                       {isEn ? 'Open Daily In/Out Sheet' : 'দৈনিক ইন-আউট শিট'}
                     </button>
                   )}
+                  {canAccessNavTab(effectiveUser, 'employees') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('employees')}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Users className="h-4 w-4" />
+                      {isEn ? 'Employees' : 'কর্মী তালিকা'}
+                    </button>
+                  )}
                   {canAccessNavTab(effectiveUser, 'reports') && (
                     <button
                       type="button"
@@ -1061,7 +1071,11 @@ export default function DashboardView({
                   {dailySummary.lateCount}
                 </span>
                 <span className="text-xs text-slate-500">
-                  {isEn ? 'late punches' : 'জন দেরিতে এসেছেন'}
+                  {isEn
+                    ? dailySummary.lateCount === 1
+                      ? 'late punch'
+                      : 'late punches'
+                    : 'জন দেরিতে এসেছেন'}
                 </span>
               </div>
               <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">

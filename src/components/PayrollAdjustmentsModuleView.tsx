@@ -138,82 +138,90 @@ export default function PayrollAdjustmentsModuleView({
                 : `কর্মীদের নিয়মিত মাসিক ভাতা/কর্তন এবং পুরোনো মাসের বকেয়া বা এরিয়া সমন্বয় করুন — ${formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}`}
             </p>
           </div>
-          <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 self-start">
+          <div
+            role="tablist"
+            aria-label={isEn ? 'Recurring and Arrears Sections' : 'স্থায়ী ভাতা ও বকেয়া বিভাগ'}
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1 self-start"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'recurring'}
               onClick={() => setSubTab('recurring')}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'recurring'
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <Layers className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
               <span>{isEn ? 'Recurring Items' : 'স্থায়ী ভাতা ও কর্তন'}</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'arrears'}
               onClick={() => setSubTab('arrears')}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'arrears'
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-              <span>{isEn ? 'Salary Arrears' : 'বেতন বকেয়া (Arrears)'}</span>
+              <CalendarClock className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+              <span>{isEn ? 'Salary Arrears' : 'বেতন বকেয়া'}</span>
             </button>
           </div>
         </div>
+      </div>
 
-        {/* Summary KPI Strip */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 border-t border-slate-100 pt-4">
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3.5">
-            <div className="text-xs text-emerald-800">
-              {isEn ? 'Active Recurring Allowances' : 'সক্রিয় স্থায়ী ভাতা'}
-            </div>
-            <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-emerald-900">
-              +{formatBDT(summary.activeAllowancesValue, settings.currency)}
-            </div>
-            <div className="mt-0.5 font-mono-num text-[11px] text-emerald-700">
-              {summary.activeAllowancesCount} {isEn ? 'active rules' : 'টি সক্রিয় নিয়ম'}
-            </div>
+      {/* Summary KPI Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 no-print">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Active Recurring Allowances' : 'সক্রিয় স্থায়ী ভাতা'}
           </div>
-
-          <div className="rounded-lg border border-rose-200 bg-rose-50/40 p-3.5">
-            <div className="text-xs text-rose-800">
-              {isEn ? 'Active Recurring Deductions' : 'সক্রিয় স্থায়ী কর্তন'}
-            </div>
-            <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-rose-900">
-              -{formatBDT(summary.activeDeductionsValue, settings.currency)}
-            </div>
-            <div className="mt-0.5 font-mono-num text-[11px] text-rose-700">
-              {summary.activeDeductionsCount} {isEn ? 'active rules' : 'টি সক্রিয় নিয়ম'}
-            </div>
+          <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-emerald-700">
+            +{formatBDT(summary.activeAllowancesValue, settings.currency)}
           </div>
-
-          <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3.5">
-            <div className="text-xs text-amber-800">
-              {isEn ? 'Pending Arrears' : 'অমীমাংসিত বকেয়া (Pending)'}
-            </div>
-            <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-amber-900">
-              {formatBDT(summary.pendingArrearsAmount, settings.currency)}
-            </div>
-            <div className="mt-0.5 font-mono-num text-[11px] text-amber-700">
-              {summary.pendingArrearsCount} {isEn ? 'pending entries' : 'টি বকেয়া এন্ট্রি'}
-            </div>
+          <div className="mt-1 font-mono-num text-xs text-slate-500">
+            {summary.activeAllowancesCount} {isEn ? 'active rules' : 'টি সক্রিয় নিয়ম'}
           </div>
+        </div>
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
-            <div className="text-xs text-slate-600">
-              {isEn ? 'Targeted This Month' : 'চলতি মাসে প্রযোজ্য এরিয়া'}
-            </div>
-            <div className="font-mono-num tabular-nums mt-1 text-lg font-bold text-slate-900">
-              {formatBDT(summary.monthArrearsAmount, settings.currency)}
-            </div>
-            <div className="mt-0.5 font-mono-num text-[11px] text-slate-500">
-              {summary.monthArrearsCount} {isEn ? 'entries in month' : 'টি এন্ট্রি'}
-            </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Active Recurring Deductions' : 'সক্রিয় স্থায়ী কর্তন'}
+          </div>
+          <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-rose-700">
+            -{formatBDT(summary.activeDeductionsValue, settings.currency)}
+          </div>
+          <div className="mt-1 font-mono-num text-xs text-slate-500">
+            {summary.activeDeductionsCount} {isEn ? 'active rules' : 'টি সক্রিয় নিয়ম'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Pending Arrears' : 'অমীমাংসিত বকেয়া (Pending)'}
+          </div>
+          <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-amber-700">
+            {formatBDT(summary.pendingArrearsAmount, settings.currency)}
+          </div>
+          <div className="mt-1 font-mono-num text-xs text-slate-500">
+            {summary.pendingArrearsCount} {isEn ? 'pending entries' : 'টি বকেয়া এন্ট্রি'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Targeted This Month' : 'চলতি মাসে প্রযোজ্য এরিয়া'}
+          </div>
+          <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-slate-900">
+            {formatBDT(summary.monthArrearsAmount, settings.currency)}
+          </div>
+          <div className="mt-1 font-mono-num text-xs text-slate-500">
+            {summary.monthArrearsCount} {isEn ? 'entries in month' : 'টি এন্ট্রি'}
           </div>
         </div>
       </div>

@@ -6,7 +6,7 @@ A simple, complete HR, attendance, and payroll software for factories, offices, 
 
 **Two Languages Included:** Switch anytime between **English** and **বাংলা (Bengali)** on every screen, payslip, and report.
 
-[User Guide — English](doc/USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা](doc/USER_GUIDE_BN.md) · [Setup Guide](doc/INSTALL.md) · [Screenshots](#2-application-screenshots)
+[User Guide — English](doc/USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা](doc/USER_GUIDE_BN.md) · [Setup Guide](doc/INSTALL.md) · [Screenshots](#2-screenshots)
 
 </div>
 
@@ -51,41 +51,57 @@ The first time the Administrator logs in, a simple welcome window gives two choi
 - View simple charts by department and shift.
 - Click any employee's name in an alert or list to open their full profile right away.
 
-### 1.2 Employees & Personal Documents
+### 1.2 Organized Left Menu (18 Modules in 5 Groups) & Smart Filters
+- **Overview & Daily:** `Dashboard`, `Employee Management`, `Attendance`, `Leave Management`
+- **Time & Shift:** `Shifts & Duty Roster`, `OT Management`
+- **Compensation:** `Bonus Management`, `Advance & Loans`, `Increments & Promotions`, `Recurring & Arrears`, `Full & Final Settlement`
+- **Payroll & Tax:** `Salary Sheet`, `Salary Slip`, `Salary Disbursement`, `PF & Income Tax`
+- **Reports & System:** `Reports`, `Settings`, `Backup & Restore`
+- **Unified Multi-Criteria Filters:** Filter employees across modules by search (ID, punch card, name, line, designation), **Department**, **Shift**, **Section / Line**, **Category** (`Worker` / `Staff` / `Officer`), **Designation**, and context-specific **Status / Condition** (e.g., incomplete bank info, OT threshold, Comp-Off balance).
+
+### 1.3 Employees & Personal Documents
 - Manage **Workers**, **Staff**, and **Officers** in either a **Table** or **Card** view with easy search and filters.
 - Save complete employee details: Employee ID, biometric punch ID, phone, NID, e-TIN, PF member ID, address, emergency contact, nominee, joining date, photo, and **Bank / MFS payment details** (Bank Transfer, bKash, Nagad, Rocket, Cash, or your own custom payment methods). Account numbers can be hidden or shown with one click.
 - **Employee Documents:** Upload, preview, and download each employee's documents (such as NID copies, contracts, appointment letters, or certificates) in **PDF, JPG, PNG, or WebP** format (up to **5 MB** per file).
-- **Import & Export:** Upload many employees at once using an Excel template, or export your staff list in one click.
-- **Company Setup:** Easily manage **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including a one-click button for standard Bangladesh RMG Gazette 2023 salary grades).
+- **Import & Export:** Upload many employees at once using an Excel template (up to **15 MB**), or export your staff list in one click.
+- **Company Setup:** Easily manage **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including a one-click button for standard Bangladesh RMG Gazette 2023 salary grades) across **9 grouped Settings tabs**.
 - **Easy Viewing:** Long lists show **25 rows per page** by default (you can switch to `50`, `100`, or `All`). Exports and bulk updates always include every matching employee, not just the page you see.
 
-### 1.3 Daily Attendance, Shift Rosters, Leaves & Biometric Machines
+### 1.4 Daily Attendance, Shifts & Duty Roster, Leaves & Biometric Machines
 - Use simple attendance codes: **Present (`P`)**, **Absent (`A`)**, **Half-Day (`H`)**, **Weekly Off (`W`)**, **Paid Leave (`L`)**, and **Government Holiday (`G`)**, along with check-in/out times, late minutes, and overtime hours.
-- **Night Shifts:** Support overnight shifts and automatically calculate night-shift allowances from the **Shift Roster**. Updating weekly off-days keeps existing holidays (`G`) and approved leaves (`L`) safe.
-- **Biometric Machine Upload:** Import punch files directly from **ZKTeco (`1_attlog.dat` / `.txt` / `.log`)**, **AttendGate CSV**, and **Excel / ZKBioTime spreadsheets**. Night-shift check-ins and check-outs, late minutes, and overtime are calculated for you automatically.
-- **Leave Management:** Create custom leave types, set yearly leave quotas and opening balances, preview leave days (excluding holidays/weekends), and approve or reject requests synced directly with attendance.
+- **Holiday / Weekly Off Duty:** Working on a Weekly Off (`W`) or Government Holiday (`G`) defaults to **Holiday OT** (`Keep as OT`); if compensatory off is preferred for a day, you can manually grant Comp-Off (`+0.5d` or `+1d`) in the attendance cell editor.
+- **Standalone Shifts & Duty Roster Module:** Manage **Duty Roster Calendar** (daily shift assignments `D`, `E`, `N`, `OFF` and **Sync from Roster** for Night Allowance without wiping `G` or `L`) and **Shift Definitions** from one place (also linked in **Settings → Shifts & Schedules**).
+- **Biometric Machine Upload:** Import punch files directly from **ZKTeco (`1_attlog.dat` / `.txt` / `.log`)**, **AttendGate CSV**, and **Excel / ZKBioTime spreadsheets** (up to **15 MB**). Night-shift check-ins and check-outs, late minutes, Regular OT, and Holiday OT are calculated automatically.
+- **Leave Management:** Create **Custom Leave Types**, set yearly quotas, run **Annual Leave Carry-Forward** (with configurable cap), preview leave days (excluding holidays/weekends), approve/reject requests synced directly to attendance, and adjust **Comp-Off & Credits** (`+ Credit` or `- Deduct`) across **multiple filtered employees at once** with custom per-worker day amounts.
 
-### 1.4 Overtime, Bonuses, Loans, Increments, Tax/PF & Final Settlement
-- **Flexible Overtime & Salary Rules:** Choose **Fixed Rate** or **Basic-Based (`Basic ÷ 208 × 2`)** overtime, holiday overtime rules, and how monthly payable days are counted (`Fixed 30 Days`, `Calendar Days`, `Working Days`, or `Custom`).
-- **Tax, Provident Fund & Late Policy:** Turn on and adjust monthly **Income Tax (TDS)** slabs, **Provident Fund (PF)** employee and company shares (with a full ledger), **Late Penalty** rules, and **Recurring Allowances / Deductions** for specific month ranges.
+### 1.5 Overtime, Bonuses, Recurring & Arrears, Loans, Increments & Final Settlement
+- **Flexible Overtime & Salary Rules:** Choose **Fixed Rate** or **Basic-Based (`Basic ÷ 208 × 2`)** overtime, holiday overtime rules, and monthly payable days (`Fixed 30 Days`, `Calendar Days`, `Working Days`, or `Custom`).
+- **Tax, Provident Fund & Late Policy:** Configure monthly **Income Tax (TDS)** slabs, **Provident Fund (PF)** employee and company shares, and **Late Penalty** rules under **Settings → Payroll Defaults** (with an option to apply immediately to the active unlocked month).
+- **Standalone Recurring & Arrears Module:** Set up fixed-amount or **`% of Basic`** recurring allowances/deductions across custom month ranges, and record back-dated **Salary Arrears** posted to a chosen payout month.
 - **Advances & Loans (EMI):** Record employee advances or loans and let monthly installments deduct automatically from the salary sheet. You can also pause, resume, or log manual repayments.
-- **Increments, Promotions & Arrears:** Record salary increases or promotions today or schedule them for a future date. Calculate and add back-dated **Salary Arrears** when needed.
-- **Full & Final Settlement (F&F):** Prepare final payout calculations when an employee resigns, retires, or leaves—including unpaid salary, leave encashment, notice pay, gratuity, loan recovery, and PF payout.
-- **Bonuses & Deductions:** Manage Attendance Bonus, Night Allowance, Festival/Production/Other Bonuses, and Other Deductions (with short reason notes) individually or for many employees at once.
+- **Increments & Promotions:** Record salary increases or promotions today or schedule them for a future date, with safe revert support if entered by mistake.
+- **Full & Final Settlement (F&F):** Prepare final payout calculations when an employee resigns, retires, or leaves—including pro-rata salary, overtime, **Leave Encashment** (with selectable `/30` or `/26` daily rate divisor), service benefit/gratuity, **PF payout** (with optional **Settle PF Account** toggle), TDS deduction, and **Loan recovery**.
+- **Bonuses & Deductions:** Manage Attendance Bonus, Night Allowance, Festival/Production/Other Bonuses, and Other Deductions (with short reason notes) individually or for many filtered employees at once.
 - **Salary Sheet & Payslips:** Review the complete monthly **Salary Sheet**, lock the month once approved, and print or save neat PDF **Salary Slips** showing whether each salary is **Paid** or **Unpaid**.
 
-### 1.5 Bank & MFS Salary Payments & Bank Advice Letters
+### 1.6 Salary Disbursement & A4 Bank Advice Letters
 - Set up your company's own **Payroll Bank & MFS Accounts** and **Bank Advice Signatories** (`Prepared By`, `Checked By`, `Authorized By`) under **Settings → Banking & Payment**.
-- Open **Reports → Bank & MFS Disbursement** to filter salaries by payment method or payment status, download bank-ready **Excel sheets**, print official **A4 Bank Advice Letters (PDF)** with your logo and grand total in words, and mark employees **Paid** or **Unpaid** (with date and reference number—even after the month is locked).
+- Open the dedicated **Salary Disbursement** module (or **Reports → Bank & MFS Disbursement**) to filter salaries by payment method, status, or incomplete account info, download bank-ready **Excel sheets**, print official **A4 Bank Advice Letters (PDF)** with your logo and grand total in words, and mark employees **Paid** or **Unpaid** (with date and reference number—even after the month is locked).
 
-### 1.6 27 Ready-Made Reports
+### 1.7 Provident Fund (PF Ledger & Passbooks) & Income Tax (TDS Challans & Certificates)
+- Open the dedicated **PF & Income Tax** module with three specialized workspaces:
+  - **PF Ledger & Passbooks:** Review payroll-posted and manual/opening entries, run annual **PF Profit / Interest Distribution** (`proportional` or `equal`), record **In-Service Partial PF Withdrawals**, and print **Employee PF Passbooks**.
+  - **TDS Treasury Challans:** Record NBR / Treasury tax challans (`Challan No.`, `Deposit Date`, `Bank/Branch`, `Amount`, `Deposited`/`Pending` status) and reconcile them against monthly payroll + F&F TDS collected.
+  - **YTD Tax & Certificates:** Filter any date range (`FY Jul–Jun` or `Calendar Year`), spot employees missing an e-TIN, and print official **Certificates of Tax Deduction (TDS)** including deposited treasury challan references.
+
+### 1.8 27 Ready-Made Reports
 All **27 reports** are grouped clearly into 4 sections:
-- **Payroll (11):** Executive Top Sheet, Monthly Salary, Bank & MFS Disbursement, Paid & Unpaid Check, By Category, By Department, Line/Shift/Grade, Location & Manager Costing, Recurring Items & Arrears, Multi-Month Comparison, and Employee Salary History.
-- **Attendance & Leave (5):** Attendance Report, Overtime (OT), OT Eligibility / Night & Late Summary, Bonus Report, and Leave Register.
-- **Tax, PF & Deductions (4):** Deduction Report, Provident Fund Ledger, TDS & e-TIN Statement, and Loan & Advance Ledger.
-- **HR, Documents & Checks (7):** Increment & Promotion History, Full & Final Settlements, Probation & Contract Tracker, Missing Documents & Profile Check, Joiners/Leavers & Turnover, Compliance Check, and Employee Directory.
+- **Payroll & Disbursement (11):** Executive Top Sheet, Monthly Salary, Bank & MFS Disbursement, Disbursement & Unpaid Recon, By Category, By Department, Line/Shift/Grade, Work Location & Manager Costing, Recurring Items & Salary Arrears, Multi-Month Comparison, and Salary History.
+- **Attendance, OT & Leave (5):** Attendance Report, Overtime (OT), OT Eligibility / Night & Late Audit, Bonus Report, and Leave Register.
+- **Statutory, Tax, PF & Loans (4):** Deduction Report, PF Statement & Ledger *(includes Member PF Passbook viewer)*, TDS & e-TIN Statement *(includes Monthly & YTD + Tax Certificates)*, and Loan & Advance Ledger.
+- **HR Lifecycle, Docs & Audit (7):** Increment & Promotion History, Full & Final Settlements, Probation & Contract Tracker, Document & Onboarding Audit, Headcount & Turnover, Compliance Audit, and Employee Directory.
 
-Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or export **all reports at once** into one multi-sheet Excel file.
+Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or export **all reports at once** into one multi-sheet Excel workbook.
 
 ---
 
@@ -131,21 +147,27 @@ Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or expo
 
 ## 3. Sample Files Included
 
-Inside the `samples/` folder, two ready-to-use files help you test everything safely:
-- **`samples/demo.db`** — Full 100-employee sample company loaded automatically when you click **Load Demo Data (`demo.db`)**.
+Inside the `samples/` folder and generator script, ready-to-use files help you test everything safely:
 - **`samples/1_attlog.dat`** — Sample ZKTeco biometric attendance file for practicing punch uploads.
+- **`samples/apex_knitwear_logo.png`** — Sample company logo used for the **Apex Knitwear & Apparel Ltd.** demo dataset.
+- **`samples/demo.db`** *(loaded when present, or generated anytime with `npx tsx scripts/generateDemoDb.ts`)* — Full 100-employee multi-month showcase database triggered by **Load Demo Data (`demo.db`)** (or via custom `DEMO_DB_PATH` in `.env`).
 
 ---
 
 ## 4. Privacy, Team Access & Safety
 
-- **Team Roles & Permissions:** Start with **Admin**, **HR**, and **Accounts**, or create custom roles with `No Access`, `View Only`, or `Full Manage` permissions across **15 sections** (`Dashboard`, `Employees`, `Attendance`, `Leaves`, `Overtime`, `Bonus`, `Loans`, `Increments`, `Settlements`, `Payroll`, `Reports`, `Organization`, `System`, `Users & Security`, `Backup`). You can also limit a user to specific departments, and sensitive details (phone, NID, bank numbers, salary) are hidden automatically if their role does not allow viewing them.
+- **Users, Roles & Security Console (3 Sub-Tabs):**
+  - **Users Directory:** Live KPI cards (`Total`, `Active`, `2FA Protected`, `Action Needed`, `Configured Roles`), multi-filter directory, CSV export, quick **Unlock** for locked accounts, strong random 12-character password generator, and a unified **Manage** panel for profile, department scope, password reset, 2FA reset, and active sessions.
+  - **Roles & Permissions (15-Module Grouped Matrix):** Start with **Admin**, **HR**, and **Accounts**, or create/clone custom roles with `None`, `View`, or `Manage` permissions across **15 modules** in 3 groups:
+    - *Workforce & Operations (6):* `Dashboard` *(view only)*, `Employees`, `Attendance & Roster`, `Leave Management`, `Overtime (OT)`, `Organization & Shifts`
+    - *Payroll & Finance (6):* `Payroll, Banking & Salary`, `Bonus & Deductions`, `Advance & Loan EMI`, `Increments & Promotions`, `Full & Final Settlement`, `Reports & Export`
+    - *System & Governance (3):* `System Settings & Policies`, `Users, Roles & Security`, `Backup & Data Reset`
+    - **Department Scope & Automatic Privacy:** Limit any user to specific departments, and sensitive details (phone, NID, e-TIN, bank numbers, salary) are hidden automatically if their role lacks access.
+  - **Sessions & Logs:** Configure the **Global Auto-Logout on Inactivity Policy** (`5 / 10 / 15 / 30 / 60` minutes or disabled, with a **60-second warning**), monitor and **Force Logout** active sessions remotely, and inspect/export **Login History** and **Security Audit Trail** (latest 500 shown, 5,000 retained).
 - **Stay Logged In Safely:** Refreshing the page does not log you out, and your browser's Back and Forward buttons work naturally across pages and payslips.
-- **Optional Two-Step Login (2FA):** Any user can add an extra layer of security using a phone authenticator app (like Google Authenticator) and save **8 backup recovery codes** in case they lose their phone. Each 6-digit code works only once. Admins can reset 2FA for a team member if needed.
-- **Auto-Logout When Idle:** Admins can choose how long an unattended computer stays logged in (default **15 minutes**, or `5 / 10 / 30 / 60` minutes, or turned off), with a **60-second warning** before signing out.
-- **Password Check Before Important Actions:** Locking or unlocking a month, paying salaries, printing Bank Advice letters, managing users or roles, taking backups, restoring data, resetting data, or loading demo data asks you to confirm your password (and 2FA code if turned on) so nobody else can do it from your desk.
-- **Account Protection & Activity History:** Too many wrong login attempts temporarily lock an account (an Admin can unlock it anytime). Admins can also sign out active devices remotely and view a full history of logins and important changes.
-- **Safe Backups With Documents Included:** All company data stays saved safely on your server or host computer. Download a **`.db`** or **`.json`** backup anytime—**both include all uploaded employee documents**—and restore them either completely or by merging with newer records.
+- **Optional Two-Step Login (2FA):** Any user can enable phone authenticator 2FA (Google Authenticator / Microsoft Authenticator / Authy) and save **8 one-time backup recovery codes (`XXXX-XXXX`)**. Admins can reset 2FA from the Users Directory if a phone is lost.
+- **Password Check Before Important Actions:** Locking or unlocking a month, paying salaries, printing Bank Advice letters, managing users or roles, taking backups, restoring data, resetting data, or loading demo data asks you to confirm your password (and 2FA code if enabled).
+- **Safe Backups With Documents Included:** All company data stays saved safely on your server or host computer. Download a **`.db`** or **`.json`** backup anytime—**both include all uploaded employee documents**—and restore them either completely (`Full Replace`) or by merging (`Replace & Merge`).
 - **Automatic Live Updates:** When several people work at the same time, updates appear automatically on everyone's screen every 15 seconds.
 
 ---

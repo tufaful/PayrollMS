@@ -340,7 +340,7 @@ export default function OtImportModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+            className="inline-flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="h-4 w-4" />
@@ -666,16 +666,16 @@ export default function OtImportModal({
                         <th className="px-3 py-2">{isEn ? 'Employee ID' : 'কর্মী আইডি'}</th>
                         <th className="px-3 py-2">{isEn ? 'Name' : 'নাম'}</th>
                         <th className="px-3 py-2 text-right">
-                          {isEn ? 'Daily Reg. OT' : 'দৈনিক Reg. OT'}
+                          {isEn ? 'Daily Reg. OT' : 'দৈনিক নিয়মিত OT'}
                         </th>
                         <th className="px-3 py-2 text-right">
-                          {isEn ? 'New Extra Reg. OT' : 'নতুন Extra Reg. OT'}
+                          {isEn ? 'New Extra Reg. OT' : 'নতুন অতিরিক্ত নিয়মিত OT'}
                         </th>
                         <th className="px-3 py-2 text-right">
-                          {isEn ? 'Daily Hol. OT' : 'দৈনিক Hol. OT'}
+                          {isEn ? 'Daily Hol. OT' : 'দৈনিক ছুটির OT'}
                         </th>
                         <th className="px-3 py-2 text-right">
-                          {isEn ? 'New Extra Hol. OT' : 'নতুন Extra Hol. OT'}
+                          {isEn ? 'New Extra Hol. OT' : 'নতুন অতিরিক্ত ছুটির OT'}
                         </th>
                         <th className="px-3 py-2">{isEn ? 'Status' : 'অবস্থা'}</th>
                       </tr>

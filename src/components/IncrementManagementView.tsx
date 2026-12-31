@@ -34,6 +34,7 @@ import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
 import SearchableWorkerSelect from './SearchableWorkerSelect';
 import TablePagination from './TablePagination';
+import {useToast} from './ToastProvider';
 
 interface IncrementManagementViewProps {
   settings: AppSettings;
@@ -78,6 +79,12 @@ export default function IncrementManagementView({
     setSearch(deepLink.employeeId);
   }, [deepLink]);
   const [feedback, setFeedback] = useState<{type: 'success' | 'error'; text: string} | null>(null);
+  const toast = useToast();
+  useEffect(() => {
+    if (!feedback) return;
+    if (feedback.type === 'success') toast.success(feedback.text);
+    else toast.error(feedback.text);
+  }, [feedback, toast]);
   const [busy, setBusy] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -96,6 +103,9 @@ export default function IncrementManagementView({
   const [formApplyProfile, setFormApplyProfile] = useState(true);
   const [formSchedule, setFormSchedule] = useState(false);
   const [formError, setFormError] = useState('');
+  useEffect(() => {
+    if (formError) toast.error(formError);
+  }, [formError, toast]);
 
   const [letterRecord, setLetterRecord] = useState<EmployeeIncrementRecord | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
@@ -365,7 +375,12 @@ export default function IncrementManagementView({
             )}
             <span>{feedback.text}</span>
           </div>
-          <button type="button" onClick={() => setFeedback(null)} className="rounded p-0.5 hover:bg-black/5">
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label={isEn ? 'Dismiss message' : 'বার্তা বন্ধ করুন'}
+            className="rounded p-0.5 hover:bg-black/5"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -458,7 +473,7 @@ export default function IncrementManagementView({
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full border-collapse text-left text-sm">
                 <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
                   <tr>
@@ -559,6 +574,7 @@ export default function IncrementManagementView({
                               type="button"
                               onClick={() => setLetterRecord(rec)}
                               title={isEn ? 'Print Letter' : 'চিঠি প্রিন্ট'}
+                              aria-label={isEn ? 'Print Letter' : 'চিঠি প্রিন্ট'}
                               className="rounded p-1.5 text-teal-700 hover:bg-teal-100"
                             >
                               <Printer className="h-4 w-4" />
@@ -574,6 +590,7 @@ export default function IncrementManagementView({
                                   })
                                 }
                                 title={isEn ? 'Apply Now' : 'এখনই কার্যকর করুন'}
+                                aria-label={isEn ? 'Apply Now' : 'এখনই কার্যকর করুন'}
                                 className="rounded p-1.5 text-emerald-700 hover:bg-emerald-100"
                               >
                                 <Play className="h-4 w-4" />
@@ -590,6 +607,7 @@ export default function IncrementManagementView({
                                   })
                                 }
                                 title={isEn ? 'Revert Increment' : 'রিভার্ট করুন'}
+                                aria-label={isEn ? 'Revert Increment' : 'রিভার্ট করুন'}
                                 className="rounded p-1.5 text-amber-700 hover:bg-amber-100"
                               >
                                 <RotateCcw className="h-4 w-4" />
@@ -606,6 +624,7 @@ export default function IncrementManagementView({
                                   })
                                 }
                                 title={isEn ? 'Delete Log' : 'মুছে ফেলুন'}
+                                aria-label={isEn ? 'Delete Log' : 'মুছে ফেলুন'}
                                 className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                               >
                                 <Trash2 className="h-4 w-4" />
@@ -618,6 +637,132 @@ export default function IncrementManagementView({
                   })}
                 </tbody>
               </table>
+            </div>
+
+            {/* Mobile card list */}
+            <div className="divide-y divide-slate-200 md:hidden">
+              {pagination.pagedItems.map((rec) => {
+                const diff = round2(rec.newGross - rec.prevGross);
+                const pct = rec.prevGross > 0 ? round2((diff / rec.prevGross) * 100) : 0;
+                const ct = CHANGE_TYPE_LABELS[rec.changeType];
+                const recStatus = rec.status || 'applied';
+                const empName = rec.employeeName || empById.get(rec.employeeId)?.name || rec.employeeId;
+                return (
+                  <div key={`mi-${rec.id}`} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <ClickableWorkerTrigger
+                          employeeId={rec.employeeId}
+                          label={empName}
+                          variant="name"
+                          onOpenProfile={onOpenEmployeeProfile}
+                          language={settings.language}
+                        />
+                        <div className="font-mono-num text-[11px] text-slate-500">
+                          {rec.employeeId} · {rec.effectiveDate}
+                        </div>
+                      </div>
+                      <span className={`shrink-0 text-xs ${ct.textClass}`}>
+                        {isEn ? ct.en : ct.bn}
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-slate-700">
+                      {rec.prevDesignation !== rec.newDesignation ? (
+                        <span className="font-medium">
+                          {rec.prevDesignation} →{' '}
+                          <span className="text-teal-800">{rec.newDesignation}</span>
+                        </span>
+                      ) : (
+                        <span>{rec.newDesignation}</span>
+                      )}
+                      {rec.prevDepartment !== rec.newDepartment && (
+                        <span className="ml-2 text-[11px] text-amber-700">
+                          ({rec.prevDepartment} → {rec.newDepartment})
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                      <span className="font-mono-num text-slate-600">
+                        {formatBDT(rec.prevGross, settings.currency)} →{' '}
+                        <strong className="text-slate-900">
+                          {formatBDT(rec.newGross, settings.currency)}
+                        </strong>
+                      </span>
+                      {diff !== 0 && (
+                        <span
+                          className={`font-mono-num font-semibold ${
+                            diff > 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {diff > 0 ? '+' : ''}
+                          {formatBDT(diff, settings.currency)} ({diff > 0 ? '+' : ''}
+                          {pct}%)
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span
+                        className={`font-medium ${
+                          recStatus === 'scheduled'
+                            ? 'text-amber-700'
+                            : recStatus === 'reverted'
+                              ? 'text-slate-500'
+                              : 'text-emerald-700'
+                        }`}
+                      >
+                        {recStatus === 'scheduled'
+                          ? isEn ? 'Scheduled' : 'নির্ধারিত'
+                          : recStatus === 'reverted'
+                            ? isEn ? 'Reverted' : 'রিভার্টকৃত'
+                            : isEn ? 'Applied' : 'কার্যকর'}
+                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLetterRecord(rec)}
+                          aria-label={isEn ? 'Print Letter' : 'চিঠি প্রিন্ট'}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-teal-200 bg-teal-50 text-teal-700"
+                        >
+                          <Printer className="h-4 w-4" />
+                        </button>
+                        {canManage && recStatus === 'scheduled' && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAction({id: rec.id, action: 'apply', label: empName})}
+                            aria-label={isEn ? 'Apply Now' : 'এখনই কার্যকর করুন'}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700"
+                          >
+                            <Play className="h-4 w-4" />
+                          </button>
+                        )}
+                        {canManage && recStatus === 'applied' && rec.appliedToProfile && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAction({id: rec.id, action: 'revert', label: empName})}
+                            aria-label={isEn ? 'Revert Increment' : 'রিভার্ট করুন'}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-700"
+                          >
+                            <RotateCcw className="h-4 w-4" />
+                          </button>
+                        )}
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAction({id: rec.id, action: 'delete', label: empName})}
+                            aria-label={isEn ? 'Delete Log' : 'মুছে ফেলুন'}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
             <div className="border-t border-slate-200 px-3 py-2 sm:px-4">
               <TablePagination
@@ -651,6 +796,7 @@ export default function IncrementManagementView({
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
+                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="h-4 w-4" />
@@ -966,6 +1112,7 @@ export default function IncrementManagementView({
                 <button
                   type="button"
                   onClick={() => setLetterRecord(null)}
+                  aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                 >
                   <X className="h-4 w-4" />
@@ -1011,7 +1158,7 @@ export default function IncrementManagementView({
                   : `কর্তৃপক্ষের সিদ্ধান্ত অনুযায়ী আগামী ${letterRecord.effectiveDate} তারিখ থেকে আপনার বেতন-ভাতা ও/অথবা পদবি নিচে উল্লিখিত হারে পুনর্নির্ধারণ করা হলো:`}
               </p>
 
-              <div className="overflow-hidden rounded-lg border border-slate-200">
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 font-semibold text-slate-700">
                     <tr>

@@ -59,9 +59,9 @@ Open `.env` in Notepad (or any text editor). Here is what each line means in pla
 | `NODE_ENV` | `development` for testing, `production` for real daily use | `production` for live use |
 | `SESSION_SECRET` | A private secret key that keeps logins and 2FA safe | Generate a random key below |
 | `PAYROLL_DB_PATH` | Where your database file is saved | `data/payroll.db` |
-| `DEMO_DB_PATH` | Custom location for the demo data file (optional) | Leave blank to use `samples/demo.db` |
+| `DEMO_DB_PATH` | Custom location for the demo data file (optional) | Leave blank to auto-detect `samples/demo.db` or `./demo.db` |
 | `ADMIN_PASSCODE` | Optional single passcode login instead of creating an Admin username/password | Leave blank (recommended) |
-| `APP_URL` | Your company web address (optional) | e.g., `https://payroll.yourcompany.com` |
+| `APP_URL` | Your company web address (optional, passed in Docker Compose) | e.g., `https://payroll.yourcompany.com` |
 
 <a id="generate-session-secret"></a>
 ### Creating a Private Secret Key (`SESSION_SECRET`)
@@ -108,22 +108,22 @@ SESSION_SECRET=paste_your_generated_random_key_here
 
 4. **Pick Demo Data or Start Fresh:**
    The first time you sign in as Admin, a welcome window asks how you want to begin:
-   - **Load Demo Data (`demo.db`):** Loads `samples/demo.db` with 100 sample employees, company logo, Bank/MFS accounts, signatories, custom payment method & role, November 2026 (locked & paid), December 2026 (open & partially paid), plus sample leaves, loans, arrears, increments, PF entries, F&F settlements, and 6 sample PDF documents—perfect for exploring and staff training.
+   - **Load Demo Data (`demo.db`):** When `samples/demo.db` (or `DEMO_DB_PATH`) is present, loads **Apex Knitwear & Apparel Ltd.** with 100 sample employees, company logo, Bank/MFS accounts, signatories, custom payment method & role, November 2026 (locked & paid), December 2026 (open & partially paid), plus sample leaves, loans, recurring items, arrears, increments, PF entries, F&F settlements, and 6 sample PDF documents—perfect for exploring and staff training. *(If `samples/demo.db` is not in your checkout yet, run `npx tsx scripts/generateDemoDb.ts` once to generate it locally.)*
    - **Skip & Start Fresh:** Starts with **zero employees** while keeping default departments, shifts, and salary grades ready for your own company.
 
    > **Tip:** You can switch between demo data and a clean start anytime under **Backup & Restore**. Your login accounts stay untouched.
 
-5. **Recommended First-Day Setup Order:**
-   - **Settings → Company & Preferences:** Add your company name, address, logo (`PNG`, `JPG`, or `WebP`), currency, language (`English` or `বাংলা`), and idle auto-logout time (default `15 minutes`).
-   - **Settings → Payroll Defaults & Shifts & Schedules:** Set weekly holidays, overtime rules, tax/PF/late policies, and shift timings.
-   - **Settings → Banking & Payment:** Add your company Bank/MFS accounts, custom payment methods, and Bank Advice signatories.
-   - **Settings → Users, Roles & Security:** Create accounts for HR, Accounts, or Supervisors with only the access they need, and turn on **Two-Step Login (2FA)** from the key icon at the top if desired.
-   - **Daily Work:** Add or import employees, upload biometric punch logs, review overtime/bonuses, check the salary sheet, print payslips and Bank Advice letters, and record payments.
+5. **Recommended First-Day Setup Order (9 Grouped Settings Tabs):**
+   - **Settings → General & Rules:** Set your company name, address, logo (`PNG`, `JPG`, or `WebP`), currency, and language (`English` or `বাংলা`) in **Company & Preferences**; configure weekly holidays, overtime, payable days, Tax (TDS), PF, and Late Penalty rules in **Payroll Defaults**; review month-specific overrides in **Monthly Payroll & Holidays**.
+   - **Settings → Workforce Structure:** Set up **Departments**, **Designations**, **Salary Structure** (including RMG Gazette 2023 grades), and **Shifts & Schedules** (also reachable via **Shifts & Duty Roster → Shift Definitions**).
+   - **Settings → Banking & Security:** Add company Bank/MFS accounts, custom payment methods, and Bank Advice signatories under **Banking & Payment**; then open **Users, Roles & Security** (`Users Directory`, `Roles & Permissions` across the 15-module matrix, and `Sessions & Logs` for the **Global Idle Auto-Logout Policy**—default `15 minutes`), and turn on **Two-Step Login (2FA)** from the top key icon if desired.
+   - **Daily Work:** Add or import employees, plan **Shifts & Duty Roster**, upload biometric punch logs, approve leaves/Comp-Off, review OT/bonuses/**Recurring & Arrears**, check the **Salary Sheet**, print **Salary Slips**, pay via **Salary Disbursement**, manage **PF & Income Tax** challans/passbooks, and export **Reports**.
 
 6. **Running in Live Mode on This Computer (Optional):**
    ```bash
-   npm test          # Check core salary calculations
-   npm run build     # Prepare the live version
+   npm test          # Check core salary & payroll engine tests
+   npm run lint      # Verify TypeScript types (tsc --noEmit)
+   npm run build     # Prepare the live frontend bundle
    NODE_ENV=production npm start
    ```
 
@@ -330,9 +330,9 @@ Open `crontab -e` and add:
 | Missing `dist/index.html` message | Live mode was started before building | Run `npm run build` first, then run `npm start`. |
 | Everyone gets logged out on restart | `SESSION_SECRET` is not set in `.env` | Add a fixed `SESSION_SECRET` in `.env` and restart. |
 | First-time Admin form does not show | `ADMIN_PASSCODE` is set in `.env`, or an Admin already exists | Remove `ADMIN_PASSCODE` from `.env` if you want the Admin sign-up screen on a fresh database. |
-| **Load Demo Data** button is missing | `samples/demo.db` was moved or deleted | Put `samples/demo.db` back (or set `DEMO_DB_PATH` in `.env`). |
-| "Too Many Requests" message | Too many failed tries in a short time | Wait 15 minutes, or ask an Admin to unlock the account under **Users, Roles & Security**. |
-| User lost phone and backup codes (2FA) | Can't enter the 6-digit login code | Ask an Admin to open **Settings → Users, Roles & Security** and click **Reset 2FA** next to that user. |
+| **Load Demo Data** button is missing | `samples/demo.db` is not present yet | Run `npx tsx scripts/generateDemoDb.ts` to create `samples/demo.db` (or set `DEMO_DB_PATH` in `.env`). |
+| "Too Many Requests" / Account Locked message | Too many failed login tries in a short time | Wait 15 minutes, or ask an Admin to click **Unlock** under **Settings → Users, Roles & Security → Users Directory**. |
+| User lost phone and backup codes (2FA) | Can't enter the 6-digit login code | Ask an Admin to open **Settings → Users, Roles & Security → Users Directory**, click **Manage** next to the user, and click **Reset 2FA**. |
 | Same 6-digit 2FA code rejected twice | Each code can only be used once for safety | Wait a few seconds for the next 6-digit code in your app and type that one. |
 | Asked for password again inside the app | Extra safety check for important actions | Enter your password (and 2FA code if enabled) to confirm locking months, paying salaries, backups, resets, or loading demo data. |
 | Employee document won't upload | File is too big or wrong type | Use **PDF, JPG, PNG, or WebP** under **5 MB**. |

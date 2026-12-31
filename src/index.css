@@ -15,6 +15,26 @@
   h1, h2, h3 {
     text-wrap: balance;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role="tab"]:focus-visible,
+  [role="menuitem"]:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid rgba(13, 148, 136, 0.72);
+    outline-offset: 2px;
+  }
+}
+
+@media screen and (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 .tabular-nums {

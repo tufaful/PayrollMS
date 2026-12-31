@@ -306,7 +306,7 @@ export default function MonthlySalarySettingsView({
             >
               {Array.from(
                 new Set([
-                  ...Array.from({length: 11}, (_, i) => new Date().getFullYear() - 5 + i),
+                  ...Array.from({length: 101}, (_, i) => 2000 + i),
                   selectedYear,
                 ])
               )

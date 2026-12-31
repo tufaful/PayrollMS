@@ -194,6 +194,7 @@ db.exec(`
     inTime TEXT DEFAULT '',
     outTime TEXT DEFAULT '',
     lateMinutes INTEGER NOT NULL DEFAULT 0,
+    compOffDays REAL NOT NULL DEFAULT 0,
     UNIQUE(monthKey, employeeId, day),
     FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
   );
@@ -568,6 +569,7 @@ db.exec(`
     days REAL NOT NULL,
     reason TEXT DEFAULT '',
     grantedBy TEXT DEFAULT '',
+    sourceRef TEXT DEFAULT '',
     createdAt TEXT NOT NULL,
     FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
   );
@@ -988,6 +990,18 @@ function ensureAttendanceColumns(): void {
   if (!existing.has('lateMinutes')) {
     db.exec('ALTER TABLE attendance ADD COLUMN lateMinutes INTEGER NOT NULL DEFAULT 0');
   }
+  if (!existing.has('compOffDays')) {
+    db.exec('ALTER TABLE attendance ADD COLUMN compOffDays REAL NOT NULL DEFAULT 0');
+  }
+}
+
+function ensureLeaveCreditsColumns(): void {
+  const columns = db.prepare('PRAGMA table_info(leave_credits)').all() as {name: string}[];
+  const existing = new Set(columns.map((c) => c.name));
+  if (!existing.has('sourceRef')) {
+    db.exec("ALTER TABLE leave_credits ADD COLUMN sourceRef TEXT DEFAULT ''");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_leave_credits_source_ref ON leave_credits(sourceRef)');
 }
 
 function ensureThreeCategoryConstraints(): void {
@@ -1220,6 +1234,7 @@ ensureLeaveIncrementSettlementColumns();
 ensureAdjustmentColumns();
 ensureShiftColumns();
 ensureAttendanceColumns();
+ensureLeaveCreditsColumns();
 ensureUsersAndRolesSchema();
 ensurePfLedgerExtendedSources();
 
@@ -1918,12 +1933,13 @@ export function syncRosterToAttendanceAndNightAllowance(
     }
 
     const upsertAtt = db.prepare(
-      `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, compOffDays)
+       VALUES (?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
          status = excluded.status,
          regularOtHours = excluded.regularOtHours,
-         holidayOtHours = excluded.holidayOtHours`
+         holidayOtHours = excluded.holidayOtHours,
+         compOffDays = 0`
     );
 
     for (const emp of targetEmployees) {
@@ -1948,6 +1964,15 @@ export function syncRosterToAttendanceAndNightAllowance(
               0,
               existing ? existing.holidayOtHours : 0
             );
+            if (existing) {
+              syncAttendanceCompOffCredit({
+                monthKey,
+                employeeId: emp.employeeId,
+                day: d,
+                status: 'W',
+                compOffDays: 0,
+              });
+            }
             updatedAttendanceCells++;
           }
         } else {
@@ -1960,6 +1985,15 @@ export function syncRosterToAttendanceAndNightAllowance(
               existing ? existing.regularOtHours : 0,
               0
             );
+            if (existing) {
+              syncAttendanceCompOffCredit({
+                monthKey,
+                employeeId: emp.employeeId,
+                day: d,
+                status: 'P',
+                compOffDays: 0,
+              });
+            }
             updatedAttendanceCells++;
           }
         }
@@ -2213,7 +2247,7 @@ export function computeMonthDataHash(monthKey: string): string {
     .get(monthKey);
   const att = db
     .prepare(
-      "SELECT employeeId, day, status, regularOtHours, holidayOtHours, COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes FROM attendance WHERE monthKey = ? ORDER BY employeeId, day"
+      "SELECT employeeId, day, status, regularOtHours, holidayOtHours, COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes, COALESCE(compOffDays, 0) as compOffDays FROM attendance WHERE monthKey = ? ORDER BY employeeId, day"
     )
     .all(monthKey);
   const adj = db
@@ -2979,7 +3013,8 @@ export function getMonthAttendance(monthKey: string): AttendanceRecord[] {
         holidayOtHours,
         COALESCE(inTime, '') as inTime,
         COALESCE(outTime, '') as outTime,
-        COALESCE(lateMinutes, 0) as lateMinutes
+        COALESCE(lateMinutes, 0) as lateMinutes,
+        COALESCE(compOffDays, 0) as compOffDays
       FROM attendance
       WHERE monthKey = ?
       ORDER BY employeeId, day`
@@ -3411,9 +3446,15 @@ export function executeCustomReset(params: {
       if (scopedMonthKey) {
         db.prepare('DELETE FROM attendance WHERE monthKey = ?').run(scopedMonthKey);
         db.prepare('DELETE FROM roster_entries WHERE monthKey = ?').run(scopedMonthKey);
+        if (!clearEmployees) {
+          db.prepare('DELETE FROM leave_credits WHERE sourceRef LIKE ?').run(`att:${scopedMonthKey}:%`);
+        }
       } else {
         db.prepare('DELETE FROM attendance').run();
         db.prepare('DELETE FROM roster_entries').run();
+        if (!clearEmployees) {
+          db.prepare("DELETE FROM leave_credits WHERE sourceRef LIKE 'att:%'").run();
+        }
       }
       clearedSections.push('Attendance & Rosters');
     }
@@ -3611,30 +3652,54 @@ export function clearFutureAttendance(
   allowedEmployeeIds?: string[]
 ): { deletedCount: number } {
   let deletedCount = 0;
-  if (Array.isArray(allowedEmployeeIds)) {
-    if (allowedEmployeeIds.length === 0) {
-      return {deletedCount: 0};
-    }
-    const placeholders = allowedEmployeeIds.map(() => '?').join(', ');
-    const result = db
-      .prepare(`DELETE FROM attendance WHERE monthKey = ? AND day >= ? AND employeeId IN (${placeholders})`)
-      .run(monthKey, fromDay, ...allowedEmployeeIds);
-    deletedCount = Number(result.changes);
-  } else {
-    const result = db
-      .prepare('DELETE FROM attendance WHERE monthKey = ? AND day >= ?')
-      .run(monthKey, fromDay);
-    deletedCount = Number(result.changes);
+  const allowedSet = Array.isArray(allowedEmployeeIds) ? new Set(allowedEmployeeIds) : null;
+  if (allowedSet && allowedSet.size === 0) {
+    return {deletedCount: 0};
   }
-  refreshMonthHashIfUnlocked(monthKey);
-  const isBn = getSettings().language === 'bn';
-  addAuditLog(
-    monthKey,
-    'ATTENDANCE_CLEAR_FUTURE',
-    isBn
-      ? `${monthKey} মাসের ${fromDay} তারিখ থেকে পরবর্তী সকল হাজিরা রেকর্ড মুছে ফেলা হয়েছে`
-      : `Cleared all attendance records for ${monthKey} from day ${fromDay} onwards`
-  );
+  db.exec('BEGIN');
+  try {
+    if (allowedSet) {
+      const list = Array.from(allowedSet);
+      const placeholders = list.map(() => '?').join(', ');
+      const result = db
+        .prepare(`DELETE FROM attendance WHERE monthKey = ? AND day >= ? AND employeeId IN (${placeholders})`)
+        .run(monthKey, fromDay, ...list);
+      deletedCount = Number(result.changes);
+    } else {
+      const result = db
+        .prepare('DELETE FROM attendance WHERE monthKey = ? AND day >= ?')
+        .run(monthKey, fromDay);
+      deletedCount = Number(result.changes);
+    }
+
+    const creditRows = db
+      .prepare('SELECT id, sourceRef FROM leave_credits WHERE sourceRef LIKE ?')
+      .all(`att:${monthKey}:%`) as Array<{id: number; sourceRef: string}>;
+    const delCredit = db.prepare('DELETE FROM leave_credits WHERE id = ?');
+    for (const row of creditRows) {
+      const match = /^att:(\d{4}-\d{2}):([^:]+):(\d{1,2})$/.exec(String(row.sourceRef || ''));
+      if (!match) continue;
+      const empId = match[2];
+      const dayNum = Number(match[3]);
+      if (dayNum >= fromDay && (!allowedSet || allowedSet.has(empId))) {
+        delCredit.run(row.id);
+      }
+    }
+
+    refreshMonthHashIfUnlocked(monthKey);
+    const isBn = getSettings().language === 'bn';
+    addAuditLog(
+      monthKey,
+      'ATTENDANCE_CLEAR_FUTURE',
+      isBn
+        ? `${monthKey} মাসের ${fromDay} তারিখ থেকে পরবর্তী সকল হাজিরা রেকর্ড মুছে ফেলা হয়েছে`
+        : `Cleared all attendance records for ${monthKey} from day ${fromDay} onwards`
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
   return { deletedCount };
 }
 
@@ -4163,6 +4228,22 @@ export function revokeAllSessionsForUser(userId: number, exceptJti?: string): nu
   return Number(info.changes);
 }
 
+export function revokeOtherSessionsExcept(exceptJti?: string): number {
+  const now = new Date().toISOString();
+  if (exceptJti) {
+    const info = db
+      .prepare(
+        'UPDATE user_sessions SET revokedAt = ? WHERE jti != ? AND revokedAt IS NULL AND expiresAt > ?'
+      )
+      .run(now, exceptJti, now);
+    return Number(info.changes);
+  }
+  const info = db
+    .prepare('UPDATE user_sessions SET revokedAt = ? WHERE revokedAt IS NULL AND expiresAt > ?')
+    .run(now, now);
+  return Number(info.changes);
+}
+
 export function listActiveSessions(currentJti?: string): UserSessionInfo[] {
   const nowIso = new Date().toISOString();
   const rows = db
@@ -4489,27 +4570,39 @@ export async function exportDatabaseSnapshotBuffer(): Promise<Buffer> {
   try {
     await backup(db, tempPath);
     const docBlobs = collectEmployeeDocumentBlobs();
-    if (docBlobs.length > 0) {
-      snapDb = new DatabaseSync(tempPath);
+    snapDb = new DatabaseSync(tempPath);
+    snapDb.exec('BEGIN;');
+    try {
+      // Strip credentials, active sessions, TOTP secrets, signing keys, and security logs from exported backups
       snapDb.exec(
-        'CREATE TABLE IF NOT EXISTS employee_document_blobs (storedFilename TEXT PRIMARY KEY, content BLOB NOT NULL)'
+        `DELETE FROM users;
+         DELETE FROM user_sessions;
+         DELETE FROM login_challenges;
+         DELETE FROM login_history;
+         DELETE FROM consumed_reauth_nonces;
+         DELETE FROM meta WHERE key IN ('session_signing_secret_v1', 'totp_master_key_v1');
+         DELETE FROM audit_logs WHERE action LIKE 'USER_%' OR action LIKE 'ROLE_%' OR action LIKE 'AUTH_%' OR action LIKE 'SESSION_%';`
       );
-      snapDb.exec('BEGIN;');
-      try {
+      if (docBlobs.length > 0) {
+        snapDb.exec(
+          'CREATE TABLE IF NOT EXISTS employee_document_blobs (storedFilename TEXT PRIMARY KEY, content BLOB NOT NULL)'
+        );
         const insertBlob = snapDb.prepare(
           'INSERT OR REPLACE INTO employee_document_blobs (storedFilename, content) VALUES (?, ?)'
         );
         for (const blob of docBlobs) {
           insertBlob.run(blob.storedFilename, blob.content);
         }
-        snapDb.exec('COMMIT;');
-      } catch (err) {
-        snapDb.exec('ROLLBACK;');
-        throw err;
       }
-      snapDb.close();
-      snapDb = null;
+      snapDb.exec('COMMIT;');
+    } catch (err) {
+      snapDb.exec('ROLLBACK;');
+      throw err;
     }
+    // Physically reclaim freed pages so deleted credential bytes cannot linger in unallocated space
+    snapDb.exec('VACUUM;');
+    snapDb.close();
+    snapDb = null;
     return await fs.promises.readFile(tempPath);
   } finally {
     if (snapDb) {
@@ -5281,15 +5374,16 @@ export function restorePayrollDataPayload(
 
     const upsertAttStmt = db.prepare(`
       INSERT INTO attendance (
-        monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
         status = excluded.status,
         regularOtHours = excluded.regularOtHours,
         holidayOtHours = excluded.holidayOtHours,
         inTime = excluded.inTime,
         outTime = excluded.outTime,
-        lateMinutes = excluded.lateMinutes
+        lateMinutes = excluded.lateMinutes,
+        compOffDays = excluded.compOffDays
     `);
 
     for (const a of attendance) {
@@ -5310,6 +5404,9 @@ export function restorePayrollDataPayload(
       const restInTime = st === 'A' ? '' : normalizeTimeHHMM(typeof a.inTime === 'string' ? a.inTime : '');
       const restOutTime = st === 'A' ? '' : normalizeTimeHHMM(typeof a.outTime === 'string' ? a.outTime : '');
       const restLate = st === 'A' ? 0 : Math.max(0, Math.min(720, Math.round(Number(a.lateMinutes) || 0)));
+      const rawCompOff = Number(a.compOffDays) || 0;
+      const restCompOff =
+        (st === 'W' || st === 'G') && (rawCompOff === 0.5 || rawCompOff === 1) ? rawCompOff : 0;
       upsertAttStmt.run(
         mk,
         empId,
@@ -5319,7 +5416,8 @@ export function restorePayrollDataPayload(
         st === 'A' ? 0 : Math.max(0, Number(a.holidayOtHours) || 0),
         restInTime,
         restOutTime,
-        restLate
+        restLate,
+        restCompOff
       );
       touchedMonthKeys.add(mk);
     }
@@ -5770,8 +5868,8 @@ export function restorePayrollDataPayload(
 
     if (leaveCredits.length > 0) {
       const insertCreditStmt = db.prepare(`
-        INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, createdAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, sourceRef, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const lc of leaveCredits) {
         const empId = sanitizeRestoreText(lc.employeeId, 40);
@@ -5786,6 +5884,7 @@ export function restorePayrollDataPayload(
           days,
           sanitizeRestoreText(lc.reason, 200),
           sanitizeRestoreText(lc.grantedBy, 80),
+          sanitizeRestoreText(lc.sourceRef, 100),
           sanitizeRestoreText(lc.createdAt, 40) || now
         );
       }
@@ -6867,7 +6966,7 @@ export function previewLeaveRequestDays(input: {
     else if (input.leaveType === 'sick') remainingQuotaBefore = balance.sickRemaining;
     else {
       const custom = balance.customBalances?.find((cb) => cb.code === input.leaveType);
-      remainingQuotaBefore = custom ? custom.remaining : 0;
+      remainingQuotaBefore = custom ? (custom.rawRemaining ?? custom.remaining) : 0;
     }
   }
 
@@ -6875,7 +6974,9 @@ export function previewLeaveRequestDays(input: {
   const exceedsQuota = isPaidType && startYearDays > remainingQuotaBefore;
   const remainingQuotaAfter = !isPaidType
     ? 0
-    : round2(Math.max(0, remainingQuotaBefore - startYearDays));
+    : input.leaveType === 'comp_off'
+      ? round2(remainingQuotaBefore - startYearDays)
+      : round2(Math.max(0, remainingQuotaBefore - startYearDays));
   const excessDays = exceedsQuota ? round2(startYearDays - remainingQuotaBefore) : 0;
 
   return {
@@ -6995,11 +7096,12 @@ export function computeEmployeeLeaveBalances(year: number, employeesList?: Emplo
     const effSickQuota = round2(quota.sickQuota + sickCredit);
 
     const customBalances = customTypes
-      .filter((ct) => ct.isActive || (used.custom[ct.code] || 0) > 0 || (creditsByEmpType.get(`${e.employeeId}__${ct.code}`) || 0) > 0)
+      .filter((ct) => ct.isActive || (used.custom[ct.code] || 0) > 0 || (creditsByEmpType.get(`${e.employeeId}__${ct.code}`) || 0) !== 0)
       .map((ct) => {
         const credited = creditsByEmpType.get(`${e.employeeId}__${ct.code}`) || 0;
         const totalQuota = round2(ct.defaultQuota + credited);
         const usedDays = used.custom[ct.code] || 0;
+        const rawRemaining = round2(totalQuota - usedDays);
         return {
           code: ct.code,
           nameEn: ct.nameEn,
@@ -7007,7 +7109,8 @@ export function computeEmployeeLeaveBalances(year: number, employeesList?: Emplo
           quota: totalQuota,
           credited,
           used: usedDays,
-          remaining: round2(Math.max(0, totalQuota - usedDays)),
+          remaining: round2(Math.max(0, rawRemaining)),
+          rawRemaining,
           isPaid: ct.isPaid,
         };
       });
@@ -7065,13 +7168,14 @@ function syncLeaveDatesToAttendanceTx(
       ? 'A'
       : 'L';
   const upsertStmt = db.prepare(
-    `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes)
-     VALUES (?, ?, ?, ?, 0, 0, '', '', 0)
+    `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays)
+     VALUES (?, ?, ?, ?, 0, 0, '', '', 0, 0)
      ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
        status = excluded.status,
        regularOtHours = 0,
        holidayOtHours = 0,
-       lateMinutes = 0`
+       lateMinutes = 0,
+       compOffDays = 0`
   );
   const deleteStmt = db.prepare(
     `DELETE FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ? AND status = ?`
@@ -7094,6 +7198,13 @@ function syncLeaveDatesToAttendanceTx(
         continue;
       }
       upsertStmt.run(d.monthKey, employeeId, d.day, targetStatus);
+      syncAttendanceCompOffCredit({
+        monthKey: d.monthKey,
+        employeeId,
+        day: d.day,
+        status: targetStatus,
+        compOffDays: 0,
+      });
       syncedCount++;
     } else {
       const info = deleteStmt.run(d.monthKey, employeeId, d.day, targetStatus);
@@ -8434,6 +8545,7 @@ export function listLeaveCredits(filter?: {year?: number; employeeId?: string}):
     days: round2(Number(r.days) || 0),
     reason: String(r.reason || ''),
     grantedBy: String(r.grantedBy || ''),
+    sourceRef: String(r.sourceRef || ''),
     createdAt: String(r.createdAt || ''),
   }));
 }
@@ -8445,14 +8557,17 @@ export function addLeaveCredit(input: {
   days: number;
   reason?: string;
   grantedBy?: string;
+  sourceRef?: string;
 }): LeaveCredit {
   const now = new Date().toISOString();
   const days = round2(Number(input.days) || 0);
-  if (days <= 0) throw new Error('Credit days must be greater than zero.');
+  if (!Number.isFinite(days) || days === 0 || Math.abs(days) > 365) {
+    throw new Error('Credit adjustment days must be non-zero (within ±365 days).');
+  }
   const info = db
     .prepare(
-      `INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, createdAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, sourceRef, createdAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       input.employeeId,
@@ -8461,6 +8576,7 @@ export function addLeaveCredit(input: {
       days,
       String(input.reason || '').trim().slice(0, 200),
       String(input.grantedBy || ''),
+      String(input.sourceRef || '').trim().slice(0, 100),
       now
     );
   bumpDataRevision();
@@ -8480,8 +8596,123 @@ export function addLeaveCredit(input: {
     days: round2(Number(row.days)),
     reason: String(row.reason || ''),
     grantedBy: String(row.grantedBy || ''),
+    sourceRef: String(row.sourceRef || ''),
     createdAt: String(row.createdAt || ''),
   };
+}
+
+export function addBulkLeaveCredits(inputs: Array<{
+  employeeId: string;
+  year: number;
+  leaveTypeCode: string;
+  days: number;
+  reason?: string;
+  grantedBy?: string;
+}>): LeaveCredit[] {
+  if (!Array.isArray(inputs) || inputs.length === 0) {
+    return [];
+  }
+  const now = new Date().toISOString();
+  const insertStmt = db.prepare(
+    `INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, sourceRef, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, '', ?)`
+  );
+  const selectStmt = db.prepare(
+    `SELECT lc.*, e.name AS employeeName, e.department AS department
+     FROM leave_credits lc LEFT JOIN employees e ON e.employeeId = lc.employeeId WHERE lc.id = ?`
+  );
+  const created: LeaveCredit[] = [];
+  db.exec('BEGIN');
+  try {
+    for (const item of inputs) {
+      const days = round2(Number(item.days) || 0);
+      if (!Number.isFinite(days) || days === 0 || Math.abs(days) > 365) {
+        throw new Error('Credit adjustment days must be non-zero (within ±365 days).');
+      }
+      const info = insertStmt.run(
+        item.employeeId,
+        Math.floor(item.year),
+        item.leaveTypeCode.trim().toLowerCase() || 'comp_off',
+        days,
+        String(item.reason || '').trim().slice(0, 200),
+        String(item.grantedBy || ''),
+        now
+      );
+      const row = selectStmt.get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+      if (row) {
+        created.push({
+          id: Number(row.id),
+          employeeId: String(row.employeeId),
+          employeeName: row.employeeName ? String(row.employeeName) : undefined,
+          department: row.department ? String(row.department) : undefined,
+          year: Number(row.year),
+          leaveTypeCode: String(row.leaveTypeCode),
+          days: round2(Number(row.days)),
+          reason: String(row.reason || ''),
+          grantedBy: String(row.grantedBy || ''),
+          sourceRef: String(row.sourceRef || ''),
+          createdAt: String(row.createdAt || ''),
+        });
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  if (created.length > 0) bumpDataRevision();
+  return created;
+}
+
+export function syncAttendanceCompOffCredit(params: {
+  monthKey: string;
+  employeeId: string;
+  day: number;
+  status: AttendanceStatus;
+  compOffDays: number;
+  isRosterWeeklyOff?: boolean;
+  grantedBy?: string;
+}): void {
+  const {monthKey, employeeId, day, status, compOffDays, isRosterWeeklyOff, grantedBy} = params;
+  const sourceRef = `att:${monthKey}:${employeeId}:${day}`;
+  const validDays =
+    (status === 'W' || status === 'G') && (compOffDays === 0.5 || compOffDays === 1)
+      ? compOffDays
+      : 0;
+
+  if (validDays <= 0) {
+    const info = db.prepare('DELETE FROM leave_credits WHERE sourceRef = ?').run(sourceRef);
+    if (info.changes > 0) bumpDataRevision();
+    return;
+  }
+
+  const year = Math.floor(Number(monthKey.slice(0, 4)));
+  const dateStr = `${monthKey}-${String(day).padStart(2, '0')}`;
+  const reason =
+    status === 'G'
+      ? `সরকারি ছুটির ডিউটি (${dateStr})`
+      : isRosterWeeklyOff
+        ? `রোস্টার সাপ্তাহিক ছুটির ডিউটি (${dateStr})`
+        : `সাপ্তাহিক ছুটির ডিউটি (${dateStr})`;
+  const now = new Date().toISOString();
+  const existing = db
+    .prepare('SELECT id FROM leave_credits WHERE sourceRef = ? LIMIT 1')
+    .get(sourceRef) as {id: number} | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE leave_credits
+       SET year = ?, leaveTypeCode = 'comp_off', days = ?, reason = ?, grantedBy = ?
+       WHERE id = ?`
+    ).run(year, validDays, reason, String(grantedBy || ''), existing.id);
+    bumpDataRevision();
+  } else {
+    db.prepare(
+      `INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, sourceRef, createdAt)
+       VALUES (?, ?, 'comp_off', ?, ?, ?, ?, ?)`
+    ).run(employeeId, year, validDays, reason, String(grantedBy || ''), sourceRef, now);
+    bumpDataRevision();
+  }
 }
 
 export function getLeaveCreditById(id: number): LeaveCredit | null {
@@ -8502,11 +8733,31 @@ export function getLeaveCreditById(id: number): LeaveCredit | null {
     days: round2(Number(row.days)),
     reason: String(row.reason || ''),
     grantedBy: String(row.grantedBy || ''),
+    sourceRef: String(row.sourceRef || ''),
     createdAt: String(row.createdAt || ''),
   };
 }
 
 export function deleteLeaveCredit(id: number): boolean {
+  const existing = db
+    .prepare('SELECT id, sourceRef FROM leave_credits WHERE id = ?')
+    .get(id) as {id: number; sourceRef?: string} | undefined;
+  if (!existing) return false;
+  const sourceRef = String(existing.sourceRef || '');
+  const match = /^att:(\d{4}-\d{2}):([^:]+):(\d{1,2})$/.exec(sourceRef);
+  if (match) {
+    const [, monthKey, employeeId, dayStr] = match;
+    const cfg = db
+      .prepare('SELECT isLocked FROM month_configs WHERE monthKey = ?')
+      .get(monthKey) as {isLocked: number} | undefined;
+    if (cfg?.isLocked) {
+      throw new Error('Cannot delete attendance-linked credit for a locked month.');
+    }
+    db.prepare(
+      'UPDATE attendance SET compOffDays = 0 WHERE monthKey = ? AND employeeId = ? AND day = ?'
+    ).run(monthKey, employeeId, Number(dayStr));
+    refreshMonthHashIfUnlocked(monthKey);
+  }
   const info = db.prepare('DELETE FROM leave_credits WHERE id = ?').run(id);
   if (info.changes > 0) bumpDataRevision();
   return info.changes > 0;

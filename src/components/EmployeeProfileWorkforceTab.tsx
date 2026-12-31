@@ -1167,45 +1167,54 @@ export default function EmployeeProfileWorkforceTab({
           )}
 
           {repayLoanId && canManageLoans && (
-            <form onSubmit={handleRecordRepayment} className="rounded-lg border border-teal-200 bg-teal-50/40 p-3 space-y-2 text-xs">
+            <form onSubmit={handleRecordRepayment} className="rounded-lg border border-teal-200 bg-teal-50/40 p-3 space-y-2.5 text-xs">
               <div className="font-semibold text-teal-900">
                 {isEn ? `Record Cash / Direct Repayment (Loan #${repayLoanId})` : `সরাসরি / নগদ কিস্তি জমা (লোন #${repayLoanId})`}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                <input
-                  type="month"
-                  value={repayForm.monthKey}
-                  onChange={(e) => setRepayForm({...repayForm, monthKey: e.target.value})}
-                  className="font-mono-num rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={repayForm.amount}
-                  onChange={(e) => setRepayForm({...repayForm, amount: e.target.value})}
-                  placeholder={isEn ? `Amount (${currSym})` : `জমার পরিমাণ (${currSym})`}
-                  className="font-mono-num rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  type="text"
-                  value={repayForm.paymentMethod}
-                  onChange={(e) => setRepayForm({...repayForm, paymentMethod: e.target.value})}
-                  placeholder={isEn ? 'Method (Cash / Bank)' : 'মাধ্যম (নগদ / ব্যাংক)'}
-                  className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Month' : 'মাস'}</label>
+                  <input
+                    type="month"
+                    value={repayForm.monthKey}
+                    onChange={(e) => setRepayForm({...repayForm, monthKey: e.target.value})}
+                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? `Amount (${currSym})` : `পরিমাণ (${currSym})`}</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={repayForm.amount}
+                    onChange={(e) => setRepayForm({...repayForm, amount: e.target.value})}
+                    placeholder="0.00"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Method' : 'মাধ্যম'}</label>
+                  <input
+                    type="text"
+                    value={repayForm.paymentMethod}
+                    onChange={(e) => setRepayForm({...repayForm, paymentMethod: e.target.value})}
+                    placeholder={isEn ? 'Cash / Bank' : 'নগদ / ব্যাংক'}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="submit"
                     disabled={busy}
-                    className="flex-1 rounded bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                    className="flex-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                   >
                     {isEn ? 'Save' : 'জমা নিন'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setRepayLoanId(null)}
-                    className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600"
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
                   >
                     {isEn ? 'Cancel' : 'বাতিল'}
                   </button>

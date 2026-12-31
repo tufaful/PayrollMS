@@ -818,6 +818,17 @@ export async function revokeSessionById(jti: string): Promise<UserSessionInfo[]>
   return data.sessions || [];
 }
 
+export async function revokeOtherSessions(): Promise<{
+  revokedCount: number;
+  sessions: UserSessionInfo[];
+}> {
+  const res = await apiFetch('/api/sessions/revoke-other', {method: 'POST'});
+  return parseApiJson<{revokedCount: number; sessions: UserSessionInfo[]}>(
+    res,
+    'Failed to revoke other active sessions.'
+  );
+}
+
 export async function fetchSecurityLogs(params?: {
   limit?: number;
   userId?: number;

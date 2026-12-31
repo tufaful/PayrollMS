@@ -619,7 +619,7 @@ export default function PunchImportModal({
                                   <span className="text-rose-700">{s.outTime}</span>
                                   {s.isCrossDayOut && (
                                     <span
-                                      className="text-[10px] font-semibold text-indigo-700"
+                                      className="text-[11px] font-semibold text-indigo-700"
                                       title={
                                         s.outDate
                                           ? isEn

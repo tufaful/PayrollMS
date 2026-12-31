@@ -1,4 +1,14 @@
-import {History, LogOut, Monitor, RefreshCw, Save, Search, ShieldAlert, ShieldCheck} from 'lucide-react';
+import {
+  Download,
+  History,
+  LogOut,
+  Monitor,
+  RefreshCw,
+  Save,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState, type FormEvent} from 'react';
 import {
   IDLE_TIMEOUT_OPTIONS,
@@ -13,8 +23,10 @@ import {
   apiFetch,
   fetchActiveSessions,
   fetchSecurityLogs,
+  revokeOtherSessions,
   revokeSessionById,
 } from '../utils/authClient';
+import {exportToCSV} from '../utils/exportUtils';
 import {usePagination} from '../hooks/usePagination';
 import ConfirmDialog from './ConfirmDialog';
 import TablePagination from './TablePagination';
@@ -204,12 +216,15 @@ export default function SecuritySessionsSubTab({
     }
   };
 
+  const [sessionSearch, setSessionSearch] = useState('');
   const [logMode, setLogMode] = useState<'login' | 'audit'>('login');
   const [searchQuery, setSearchQuery] = useState('');
   const [eventFilter, setEventFilter] = useState<string>('ALL');
 
   const [revokeTarget, setRevokeTarget] = useState<UserSessionInfo | null>(null);
   const [revoking, setRevoking] = useState(false);
+  const [revokeOtherOpen, setRevokeOtherOpen] = useState(false);
+  const [revokingOthers, setRevokingOthers] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -239,6 +254,41 @@ export default function SecuritySessionsSubTab({
     loadAll();
   }, [loadAll]);
 
+  const securityStats = useMemo(() => {
+    const otherSessions = sessions.filter((s) => !s.isCurrent).length;
+    const successfulLogins = loginHistory.filter((e) => e.eventType === 'LOGIN_SUCCESS').length;
+    const failedAttempts = loginHistory.filter(
+      (e) => e.eventType === 'LOGIN_FAILED' || e.eventType === 'REAUTH_FAILED'
+    ).length;
+    const criticalActions = loginHistory.filter(
+      (e) =>
+        e.eventType === 'ACCOUNT_LOCKED' ||
+        e.eventType === 'TOTP_RESET' ||
+        e.eventType === 'SESSION_REVOKED'
+    ).length;
+    return {
+      totalSessions: sessions.length,
+      otherSessions,
+      successfulLogins,
+      failedAttempts,
+      criticalActions,
+    };
+  }, [sessions, loginHistory]);
+
+  const filteredSessions = useMemo(() => {
+    const q = sessionSearch.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter(
+      (s) =>
+        s.username.toLowerCase().includes(q) ||
+        s.displayName.toLowerCase().includes(q) ||
+        s.ipAddress.toLowerCase().includes(q) ||
+        s.userAgent.toLowerCase().includes(q) ||
+        s.roleNameEn.toLowerCase().includes(q) ||
+        s.roleNameBn.toLowerCase().includes(q)
+    );
+  }, [sessions, sessionSearch]);
+
   const handleConfirmRevoke = async () => {
     if (!revokeTarget) return;
     setRevoking(true);
@@ -267,6 +317,36 @@ export default function SecuritySessionsSubTab({
       setRevokeTarget(null);
     } finally {
       setRevoking(false);
+    }
+  };
+
+  const handleConfirmRevokeOther = async () => {
+    setRevokingOthers(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await revokeOtherSessions();
+      setSessions(res.sessions);
+      setRevokeOtherOpen(false);
+      setSuccessMsg(
+        isEn
+          ? `Signed out ${res.revokedCount} other active session(s).`
+          : `বর্তমান সেশন বাদে অন্য ${res.revokedCount}টি সক্রিয় সেশন লগআউট করা হয়েছে।`
+      );
+      const logsRes = await fetchSecurityLogs({limit: 500});
+      setLoginHistory(logsRes.loginHistory || []);
+      setAuditLogs(logsRes.securityAuditLogs || []);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to revoke other active sessions.'
+            : 'অন্যান্য সেশন বাতিল করা যায়নি।'
+      );
+      setRevokeOtherOpen(false);
+    } finally {
+      setRevokingOthers(false);
     }
   };
 
@@ -306,6 +386,36 @@ export default function SecuritySessionsSubTab({
     resetKey: `${logMode}|${eventFilter}|${searchQuery}`,
   });
 
+  const handleExportLogsCsv = () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (logMode === 'login') {
+      const headers = isEn
+        ? ['Time', 'Username', 'Event', 'Client', 'IP Address', 'Details']
+        : ['সময়', 'ইউজারনেম', 'ইভেন্ট', 'ডিভাইস', 'আইপি ঠিকানা', 'বিস্তারিত'];
+      const rows = filteredLoginHistory.map((item) => [
+        formatDateTime(item.createdAt, isEn),
+        item.username,
+        getLoginEventDisplay(item.eventType, isEn).label,
+        summarizeClientAgent(item.userAgent, isEn),
+        item.ipAddress || 'unknown',
+        item.details || '',
+      ]);
+      exportToCSV(`login_history_${stamp}.csv`, headers, rows);
+    } else {
+      const headers = isEn
+        ? ['Time', 'Actor', 'Target', 'Action', 'Summary']
+        : ['সময়', 'কার্যকারী', 'লক্ষ্য', 'অ্যাকশন', 'বিবরণ'];
+      const rows = filteredAuditLogs.map((log) => [
+        formatDateTime(log.createdAt, isEn),
+        log.actorUsername || '',
+        log.targetUsername || '',
+        log.action,
+        log.details,
+      ]);
+      exportToCSV(`security_audit_logs_${stamp}.csv`, headers, rows);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -328,6 +438,60 @@ export default function SecuritySessionsSubTab({
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           {isEn ? 'Refresh' : 'রিফ্রেশ'}
         </button>
+      </div>
+
+      {/* 4-Metric Live Security Summary */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Active Sessions' : 'সক্রিয় সেশন'}
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-mono-num text-xl font-bold text-slate-900">
+              {securityStats.totalSessions}
+            </span>
+            {securityStats.otherSessions > 0 && (
+              <span className="font-mono-num text-[11px] text-slate-500">
+                · {securityStats.otherSessions} {isEn ? 'other' : 'অন্য'}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Successful Sign-Ins' : 'সফল লগইন'}
+          </div>
+          <div className="mt-1 font-mono-num text-xl font-bold text-emerald-700">
+            {securityStats.successfulLogins}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Failed Attempts' : 'ব্যর্থ চেষ্টা'}
+          </div>
+          <div
+            className={`mt-1 font-mono-num text-xl font-bold ${
+              securityStats.failedAttempts > 0 ? 'text-amber-700' : 'text-slate-900'
+            }`}
+          >
+            {securityStats.failedAttempts}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">
+            {isEn ? 'Lockouts & Resets' : 'লকআউট ও রিসেট'}
+          </div>
+          <div
+            className={`mt-1 font-mono-num text-xl font-bold ${
+              securityStats.criticalActions > 0 ? 'text-rose-700' : 'text-slate-900'
+            }`}
+          >
+            {securityStats.criticalActions}
+          </div>
+        </div>
       </div>
 
       {errorMsg && (
@@ -422,16 +586,44 @@ export default function SecuritySessionsSubTab({
 
       {/* Active Sessions Table */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <Monitor className="h-4 w-4 text-teal-700" />
             <h5 className="text-sm font-semibold text-slate-900">
               {isEn ? 'Active Sign-In Sessions' : 'সক্রিয় লগইন সেশনসমূহ'}
             </h5>
+            <span className="font-mono-num text-xs font-medium text-slate-500">
+              · {sessions.length}
+            </span>
           </div>
-          <span className="font-mono-num text-xs font-medium text-slate-500">
-            {sessions.length} {isEn ? 'active' : 'টি সক্রিয়'}
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {sessions.length > 1 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={sessionSearch}
+                  onChange={(e) => setSessionSearch(e.target.value)}
+                  placeholder={isEn ? 'Filter sessions...' : 'সেশন খুঁজুন...'}
+                  className="w-44 sm:w-52 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                />
+              </div>
+            )}
+
+            {securityStats.otherSessions > 0 && (
+              <button
+                type="button"
+                onClick={() => setRevokeOtherOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                {isEn
+                  ? `Sign Out Other (${securityStats.otherSessions})`
+                  : `অন্যান্য লগআউট (${securityStats.otherSessions})`}
+              </button>
+            )}
+          </div>
         </div>
 
         {loading && sessions.length === 0 ? (
@@ -440,9 +632,15 @@ export default function SecuritySessionsSubTab({
               <div key={i} className="h-12 rounded-lg bg-slate-100 animate-pulse" />
             ))}
           </div>
-        ) : sessions.length === 0 ? (
+        ) : filteredSessions.length === 0 ? (
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-            {isEn ? 'No active sessions recorded.' : 'কোনো সক্রিয় সেশন পাওয়া যায়নি।'}
+            {sessions.length === 0
+              ? isEn
+                ? 'No active sessions recorded.'
+                : 'কোনো সক্রিয় সেশন পাওয়া যায়নি।'
+              : isEn
+                ? 'No active sessions match your search.'
+                : 'ফিল্টারের সাথে কোনো সক্রিয় সেশন মেলেনি।'}
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -457,7 +655,7 @@ export default function SecuritySessionsSubTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {sessions.map((s) => (
+                {filteredSessions.map((s) => (
                   <tr key={s.jti} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <div className="text-sm font-semibold text-slate-900">{s.displayName}</div>
@@ -543,7 +741,7 @@ export default function SecuritySessionsSubTab({
             </button>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -551,7 +749,7 @@ export default function SecuritySessionsSubTab({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={isEn ? 'Search user or IP...' : 'ইউজার বা আইপি খুঁজুন...'}
-                className="w-full sm:w-56 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                className="w-48 sm:w-56 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -586,9 +784,37 @@ export default function SecuritySessionsSubTab({
                 <option value="USER_">{isEn ? 'User Changes' : 'ইউজার পরিবর্তন'}</option>
                 <option value="ROLE_">{isEn ? 'Role & Matrix' : 'রোল ও পারমিশন'}</option>
                 <option value="SESSION_">{isEn ? 'Session Revocations' : 'সেশন বাতিল'}</option>
-                <option value="AUTH_">{isEn ? 'Initial Setup' : 'প্রাথমিক সেটআপ'}</option>
+                <option value="AUTH_LOCKOUT">{isEn ? 'Lockout Alerts' : 'লকআউট সতর্কতা'}</option>
+                <option value="AUTH_">{isEn ? 'Auth & Setup' : 'অথেনটিকেশন ও সেটআপ'}</option>
               </select>
             )}
+
+            {(searchQuery || eventFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setEventFilter('ALL');
+                }}
+                className="px-2 py-1 text-xs font-medium text-teal-700 hover:underline whitespace-nowrap"
+              >
+                {isEn ? 'Clear' : 'মুছুন'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleExportLogsCsv}
+              disabled={
+                logMode === 'login'
+                  ? filteredLoginHistory.length === 0
+                  : filteredAuditLogs.length === 0
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {isEn ? 'Export CSV' : 'সিএসভি এক্সপোর্ট'}
+            </button>
           </div>
         </div>
 
@@ -730,6 +956,23 @@ export default function SecuritySessionsSubTab({
         loading={revoking}
         onCancel={() => setRevokeTarget(null)}
         onConfirm={handleConfirmRevoke}
+      />
+
+      <ConfirmDialog
+        open={revokeOtherOpen}
+        title={isEn ? 'Sign Out All Other Sessions' : 'অন্যান্য সকল সেশন লগআউট'}
+        message={
+          isEn
+            ? `This will immediately sign out ${securityStats.otherSessions} other active session(s) across the system, leaving only your current session active.`
+            : `এটি আপনার বর্তমান সেশন বাদে সিস্টেমের অন্য ${securityStats.otherSessions}টি সক্রিয় সেশন তাৎক্ষণিকভাবে লগআউট করবে।`
+        }
+        confirmLabel={isEn ? 'Sign Out Others' : 'অন্যান্য লগআউট করুন'}
+        cancelLabel={isEn ? 'Cancel' : 'বাতিল'}
+        language={language}
+        danger
+        loading={revokingOthers}
+        onCancel={() => setRevokeOtherOpen(false)}
+        onConfirm={handleConfirmRevokeOther}
       />
     </div>
   );

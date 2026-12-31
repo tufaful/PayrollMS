@@ -728,6 +728,7 @@ export interface AttendanceRecord {
   inTime?: string; // HH:mm or ""
   outTime?: string; // HH:mm or ""
   lateMinutes?: number;
+  compOffDays?: number; // 0, 0.5, or 1 (earned Comp-Off credit on W/G duty)
 }
 
 export interface EmployeeAttendanceLogRow {
@@ -864,6 +865,7 @@ export interface AttendanceReportDailyCell {
   lateMinutes: number;
   regularOtHours: number;
   holidayOtHours: number;
+  compOffDays?: number;
 }
 
 export interface AttendanceReportResponse {
@@ -1389,6 +1391,7 @@ export interface LeaveCredit {
   days: number;
   reason: string;
   grantedBy: string;
+  sourceRef?: string;
   createdAt: string;
 }
 
@@ -1448,6 +1451,7 @@ export interface CustomLeaveBalanceItem {
   credited: number;
   used: number;
   remaining: number;
+  rawRemaining?: number; // signed net balance (negative = advance/due leave)
   isPaid: boolean;
 }
 

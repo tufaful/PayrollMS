@@ -56,6 +56,7 @@ import {
 } from './server/httpHelpers.ts';
 import {
   addAuditLog,
+  addBulkLeaveCredits,
   addLeaveCredit,
   addManualPfEntry,
   applyDueScheduledIncrements,
@@ -158,6 +159,7 @@ import {
   listTdsChallans,
   listUsers,
   loadDemoDatabase,
+  syncAttendanceCompOffCredit,
   recordPfWithdrawal,
   saveTdsChallan,
   rollbackMonthPayrollAdjustmentsTx,
@@ -184,6 +186,7 @@ import {
   restorePayrollDataPayload,
   revertIncrementRecord,
   revokeAllSessionsForUser,
+  revokeOtherSessionsExcept,
   revokeSessionByJti,
   saveEmployeeDocument,
   saveLeaveQuotaConfig,
@@ -635,6 +638,24 @@ app.post('/api/auth/login', (req, res) => {
           });
           return;
         }
+      }
+
+      if (existingAdmin && !existingAdmin.isActive && (matchesEnvPasscode || matchesDbPassword)) {
+        recordLoginHistory({
+          userId: existingAdmin.id,
+          username: existingAdmin.username,
+          eventType: 'LOGIN_FAILED',
+          details: 'Attempted sign-in on deactivated admin account',
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        res.status(403).json({
+          error: msg(
+            'এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।',
+            'This account has been deactivated. Contact an administrator.'
+          ),
+        });
+        return;
       }
 
       if (matchesEnvPasscode || (matchesDbPassword && existingAdmin?.isActive)) {
@@ -2776,6 +2797,37 @@ app.get('/api/sessions', requireAnyPermission([{module: 'users_security', level:
   }
 });
 
+app.post('/api/sessions/revoke-other', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+  try {
+    const revokedCount = revokeOtherSessionsExcept(req.authSessionJti);
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: req.authUser?.id ?? null,
+      username: req.authUser?.username || 'admin',
+      eventType: 'SESSION_REVOKED',
+      details: `${revokedCount} other active session(s) signed out by ${req.authUser?.username || 'admin'}`,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'SESSION_REVOKE_OTHERS',
+      msg(
+        `${req.authUser?.username || 'admin'} বর্তমান সেশন বাদে অন্য ${revokedCount}টি সক্রিয় সেশন লগআউট করেছেন`,
+        `${req.authUser?.username || 'admin'} signed out ${revokedCount} other active session(s)`
+      ),
+      req.authUser?.username || 'admin',
+      ''
+    );
+    res.json({
+      revokedCount,
+      sessions: listActiveSessions(req.authSessionJti),
+    });
+  } catch {
+    res.status(500).json({error: msg('অন্যান্য সেশন বাতিল করা যায়নি।', 'Failed to revoke other sessions.')});
+  }
+});
+
 app.delete('/api/sessions/:jti', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
   try {
     const jti = sanitizeString(req.params.jti, 80);
@@ -2846,7 +2898,7 @@ app.get('/api/security/logs', requireAnyPermission([{module: 'users_security', l
 app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
   try {
     const now = new Date();
-    const year = Math.min(2050, Math.max(2000, Number(req.query.year) || now.getFullYear()));
+    const year = Math.min(2100, Math.max(2000, Number(req.query.year) || now.getFullYear()));
     const month = Math.min(12, Math.max(1, Number(req.query.month) || now.getMonth() + 1));
     const monthKey = getMonthKey(year, month);
 
@@ -4441,7 +4493,7 @@ app.put('/api/salary-grades/:id', (req, res) => {
   }
 });
 
-app.delete('/api/salary-grades/:id', (req, res) => {
+app.delete('/api/salary-grades/:id', (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -4455,6 +4507,23 @@ app.delete('/api/salary-grades/:id', (req, res) => {
     if (!current) {
       res.status(404).json({error: msg('বেতন গ্রেড খুঁজে পাওয়া যায়নি।', 'Salary grade not found.')});
       return;
+    }
+
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    if (allowedDepts) {
+      const assignedDepts = db
+        .prepare('SELECT DISTINCT department FROM employees WHERE salaryGradeId = ?')
+        .all(id) as Array<{department: string}>;
+      const outOfScope = assignedDepts.find((row) => !isDepartmentAllowed(req.authUser, row.department));
+      if (outOfScope) {
+        res.status(403).json({
+          error: msg(
+            `আপনার অ্যাকাউন্টে "${outOfScope.department}" ডিপার্টমেন্টের সাথে যুক্ত গ্রেড মুছে ফেলার অনুমতি নেই।`,
+            `Your account cannot delete a salary grade assigned to employees in the "${outOfScope.department}" department.`
+          ),
+        });
+        return;
+      }
     }
 
     db.exec('BEGIN');
@@ -4478,7 +4547,7 @@ app.delete('/api/salary-grades/:id', (req, res) => {
   }
 });
 
-app.post('/api/salary-grades/:id/sync-employees', (req, res) => {
+app.post('/api/salary-grades/:id/sync-employees', (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -4494,43 +4563,78 @@ app.post('/api/salary-grades/:id/sync-employees', (req, res) => {
       return;
     }
 
+    const allowedEmpIds = getAllowedEmployeeIdSet(req.authUser);
     const now = new Date().toISOString();
-    const result = db
-      .prepare(
-        `UPDATE employees SET
-          staffCategory = ?,
-          basicSalary = ?,
-          houseRent = ?,
-          medicalAllowance = ?,
-          transportAllowance = ?,
-          otherAllowance = ?,
-          updatedAt = ?
-        WHERE salaryGradeId = ?`
-      )
-      .run(
-        normalizeStaffCategory(grade.category),
-        round2(grade.basicSalary),
-        round2(grade.houseRent),
-        round2(grade.medicalAllowance),
-        round2(grade.transportAllowance),
-        round2(grade.otherAllowance),
-        now,
-        id
-      );
+    let updatedCount = 0;
 
-    const updatedCount = Number(result.changes) || 0;
+    if (allowedEmpIds) {
+      const targetIds = Array.from(allowedEmpIds);
+      if (targetIds.length > 0) {
+        const placeholders = targetIds.map(() => '?').join(', ');
+        const result = db
+          .prepare(
+            `UPDATE employees SET
+              staffCategory = ?,
+              basicSalary = ?,
+              houseRent = ?,
+              medicalAllowance = ?,
+              transportAllowance = ?,
+              otherAllowance = ?,
+              updatedAt = ?
+            WHERE salaryGradeId = ? AND employeeId IN (${placeholders})`
+          )
+          .run(
+            normalizeStaffCategory(grade.category),
+            round2(grade.basicSalary),
+            round2(grade.houseRent),
+            round2(grade.medicalAllowance),
+            round2(grade.transportAllowance),
+            round2(grade.otherAllowance),
+            now,
+            id,
+            ...targetIds
+          );
+        updatedCount = Number(result.changes) || 0;
+      }
+    } else {
+      const result = db
+        .prepare(
+          `UPDATE employees SET
+            staffCategory = ?,
+            basicSalary = ?,
+            houseRent = ?,
+            medicalAllowance = ?,
+            transportAllowance = ?,
+            otherAllowance = ?,
+            updatedAt = ?
+          WHERE salaryGradeId = ?`
+        )
+        .run(
+          normalizeStaffCategory(grade.category),
+          round2(grade.basicSalary),
+          round2(grade.houseRent),
+          round2(grade.medicalAllowance),
+          round2(grade.transportAllowance),
+          round2(grade.otherAllowance),
+          now,
+          id
+        );
+      updatedCount = Number(result.changes) || 0;
+    }
+
     addAuditLog(
       getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
       'SALARY_GRADE_SYNC',
       msg(
         `"${grade.gradeName}" গ্রেডের নতুন বেতন কাঠামো অনুযায়ী ${updatedCount} জন শ্রমিক/কর্মচারীর বেতন আপডেট করা হয়েছে`,
         `Synced salaries for ${updatedCount} employees from grade "${grade.gradeName}"`
-      )
+      ),
+      req.authUser?.username || ''
     );
 
     res.json({
       updatedCount,
-      employees: listEmployees(),
+      employees: filterEmployeesForUser(req.authUser, listEmployees()),
       salaryGrades: listSalaryGrades(),
     });
   } catch {
@@ -4538,8 +4642,17 @@ app.post('/api/salary-grades/:id/sync-employees', (req, res) => {
   }
 });
 
-app.post('/api/salary-grades/reset-defaults', (_req, res) => {
+app.post('/api/salary-grades/reset-defaults', (req: AuthenticatedRequest, res) => {
   try {
+    if (getAllowedDepartmentSet(req.authUser)) {
+      res.status(403).json({
+        error: msg(
+          'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল বেতন গ্রেড রিসেট করা যাবে না।',
+          'Department-scoped roles cannot reset global salary grades.'
+        ),
+      });
+      return;
+    }
     const salaryGrades = resetSalaryGradesToGazette2023();
     addAuditLog(
       getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
@@ -4547,7 +4660,8 @@ app.post('/api/salary-grades/reset-defaults', (_req, res) => {
       msg(
         '২০২৩ সালের শ্রম আইন গেজেট অনুযায়ী ডিফল্ট বেতন গ্রেড পুনরায় সেট করা হয়েছে',
         'Reset default salary grades to Bangladesh Labour Gazette 2023'
-      )
+      ),
+      req.authUser?.username || ''
     );
     res.json({salaryGrades});
   } catch {
@@ -5757,7 +5871,7 @@ app.put('/api/disbursements/batch', requireReauth(), (req: AuthenticatedRequest,
 });
 
 // 4. Month Config & Lock
-app.put('/api/month-config', (req, res) => {
+app.put('/api/month-config', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body as Partial<MonthConfig> & {syncWeeklyHolidaysToAttendance?: boolean};
     const year = Number(body.year);
@@ -5827,7 +5941,7 @@ app.put('/api/month-config', (req, res) => {
         const holidaySet = new Set(weeklyHolidays);
         const existingRows = getMonthAttendance(monthKey);
         const updateAtt = db.prepare(
-          'UPDATE attendance SET status = ? WHERE monthKey = ? AND employeeId = ? AND day = ?'
+          'UPDATE attendance SET status = ?, compOffDays = 0 WHERE monthKey = ? AND employeeId = ? AND day = ?'
         );
         for (const rec of existingRows) {
           if (rec.day >= 1 && rec.day <= totalDays) {
@@ -5835,8 +5949,22 @@ app.put('/api/month-config', (req, res) => {
             // Preserve Government Holiday (G) and Approved Leave (L) when syncing weekly holidays
             if (holidaySet.has(dow) && (rec.status === 'P' || rec.status === 'A' || rec.status === 'H')) {
               updateAtt.run('W', monthKey, rec.employeeId, rec.day);
+              syncAttendanceCompOffCredit({
+                monthKey,
+                employeeId: rec.employeeId,
+                day: rec.day,
+                status: 'W',
+                compOffDays: 0,
+              });
             } else if (!holidaySet.has(dow) && rec.status === 'W') {
               updateAtt.run('P', monthKey, rec.employeeId, rec.day);
+              syncAttendanceCompOffCredit({
+                monthKey,
+                employeeId: rec.employeeId,
+                day: rec.day,
+                status: 'P',
+                compOffDays: 0,
+              });
             }
           }
         }
@@ -5856,7 +5984,7 @@ app.put('/api/month-config', (req, res) => {
 
     res.json({
       monthConfig: getOrCreateMonthConfig(year, month),
-      attendance: getMonthAttendance(monthKey),
+      attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
     });
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : msg('মাসের সেটিংস আপডেট করা যায়নি।', 'Failed to update monthly settings.')});
@@ -5995,21 +6123,41 @@ app.put('/api/attendance/cell', (req: AuthenticatedRequest, res) => {
     const canManageAttendance =
       req.authUser?.role === 'admin' ||
       hasModulePermission(req.authUser?.permissions, 'attendance', 'manage');
+    const rawCompOffInput = req.body.compOffDays;
+    let compOffDays =
+      rawCompOffInput === 0.5 || rawCompOffInput === '0.5'
+        ? 0.5
+        : rawCompOffInput === 1 || rawCompOffInput === '1'
+          ? 1
+          : 0;
+    let isRosterWeeklyOff = false;
+
     const existingRow = db
-      .prepare('SELECT status, inTime, outTime FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ?')
-      .get(monthKey, employeeId, day) as {status: AttendanceStatus; inTime: string; outTime: string} | undefined;
+      .prepare('SELECT status, inTime, outTime, COALESCE(compOffDays, 0) as compOffDays FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ?')
+      .get(monthKey, employeeId, day) as {status: AttendanceStatus; inTime: string; outTime: string; compOffDays: number} | undefined;
     if (!canManageAttendance) {
-      // Overtime-only user: keep existing attendance status & punch times intact
+      // Overtime-only user: keep existing attendance status, punch times & comp-off credit intact
       if (existingRow) {
         status = existingRow.status;
         inTime = existingRow.inTime || '';
         outTime = existingRow.outTime || '';
+        compOffDays = Number(existingRow.compOffDays) || 0;
       } else if (status !== 'P' && status !== 'W') {
         res.status(403).json({
           error: msg('হাজিরার স্ট্যাটাস পরিবর্তনের অনুমতি আপনার রোলে নেই।', 'Your role cannot modify attendance status.'),
         });
         return;
+      } else {
+        compOffDays = 0;
       }
+    }
+
+    if (status !== 'W' && status !== 'G') {
+      compOffDays = 0;
+    } else if (compOffDays > 0) {
+      // Prevent double-counting: Comp-Off credit replaces OT pay for this duty day
+      regularOtHours = 0;
+      holidayOtHours = 0;
     }
 
     const shifts = listShifts();
@@ -6017,6 +6165,7 @@ app.put('/api/attendance/cell', (req: AuthenticatedRequest, res) => {
     shifts.forEach((s) => shiftById.set(s.id, s));
     const roster = getMonthRosterEntries(monthKey).filter((r) => r.employeeId === employeeId);
     const rosterEntry = roster.find((r) => r.day === day);
+    isRosterWeeklyOff = Boolean(rosterEntry?.isWeeklyOff);
 
     let lateMinutes = 0;
     if (status === 'A') {
@@ -6025,6 +6174,7 @@ app.put('/api/attendance/cell', (req: AuthenticatedRequest, res) => {
       lateMinutes = 0;
       regularOtHours = 0;
       holidayOtHours = 0;
+      compOffDays = 0;
     } else if (Number.isInteger(year) && Number.isInteger(month)) {
       const cfg = getOrCreateMonthConfig(year, month);
       const resolved = resolveEmployeeDayRoster({
@@ -6036,6 +6186,9 @@ app.put('/api/attendance/cell', (req: AuthenticatedRequest, res) => {
         rosterEntry,
         shiftById,
       });
+      if (resolved.isWeeklyOff && rosterEntry?.isWeeklyOff) {
+        isRosterWeeklyOff = true;
+      }
       const effectiveShift =
         resolved.shift ||
         ((status === 'P' || status === 'H') && emp.defaultShiftId != null
@@ -6052,17 +6205,28 @@ app.put('/api/attendance/cell', (req: AuthenticatedRequest, res) => {
 
     db.prepare(
       `INSERT INTO attendance (
-         monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
+         monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
          status = excluded.status,
          regularOtHours = excluded.regularOtHours,
          holidayOtHours = excluded.holidayOtHours,
          inTime = excluded.inTime,
          outTime = excluded.outTime,
-         lateMinutes = excluded.lateMinutes`
-    ).run(monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes);
+         lateMinutes = excluded.lateMinutes,
+         compOffDays = excluded.compOffDays`
+    ).run(monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays);
+
+    syncAttendanceCompOffCredit({
+      monthKey,
+      employeeId,
+      day,
+      status,
+      compOffDays,
+      isRosterWeeklyOff,
+      grantedBy: req.authUser?.username || '',
+    });
 
     if (Number.isInteger(year) && Number.isInteger(month)) {
       const nightShiftIds = new Set(shifts.filter((s) => s.isNightShift).map((s) => s.id));
@@ -6213,16 +6377,17 @@ app.put('/api/attendance/bulk-time-sheet', (req: AuthenticatedRequest, res) => {
 
     const upsertStmt = db.prepare(
       `INSERT INTO attendance (
-         monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
+         monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
          status = excluded.status,
          regularOtHours = excluded.regularOtHours,
          holidayOtHours = excluded.holidayOtHours,
          inTime = excluded.inTime,
          outTime = excluded.outTime,
-         lateMinutes = excluded.lateMinutes`
+         lateMinutes = excluded.lateMinutes,
+         compOffDays = 0`
     );
 
     db.exec('BEGIN');
@@ -6239,6 +6404,13 @@ app.put('/api/attendance/bulk-time-sheet', (req: AuthenticatedRequest, res) => {
           row.outTime,
           row.lateMinutes
         );
+        syncAttendanceCompOffCredit({
+          monthKey,
+          employeeId: row.employeeId,
+          day,
+          status: row.status,
+          compOffDays: 0,
+        });
       }
 
       if (nightShiftIds.size > 0) {
@@ -6500,21 +6672,22 @@ app.put('/api/attendance/bulk-cells', (req: AuthenticatedRequest, res) => {
     const upsertStmt = db.prepare(
       conflictMode === 'skip_existing'
         ? `INSERT INTO attendance (
-             monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
+             monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
            ON CONFLICT(monthKey, employeeId, day) DO NOTHING`
         : `INSERT INTO attendance (
-             monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
+             monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
            ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
              status = excluded.status,
              regularOtHours = excluded.regularOtHours,
              holidayOtHours = excluded.holidayOtHours,
              inTime = excluded.inTime,
              outTime = excluded.outTime,
-             lateMinutes = excluded.lateMinutes`
+             lateMinutes = excluded.lateMinutes,
+             compOffDays = 0`
     );
 
     let updatedCount = 0;
@@ -6540,6 +6713,15 @@ app.put('/api/attendance/bulk-cells', (req: AuthenticatedRequest, res) => {
         if (changed > 0) {
           updatedCount += 1;
           updatedByMonth.set(row.monthKey, (updatedByMonth.get(row.monthKey) || 0) + 1);
+          if (conflictMode !== 'skip_existing') {
+            syncAttendanceCompOffCredit({
+              monthKey: row.monthKey,
+              employeeId: row.employeeId,
+              day: row.day,
+              status: row.status,
+              compOffDays: 0,
+            });
+          }
         } else {
           skippedCount += 1;
           skippedByMonth.set(row.monthKey, (skippedByMonth.get(row.monthKey) || 0) + 1);
@@ -6633,29 +6815,71 @@ app.put('/api/attendance/bulk-day', (req: AuthenticatedRequest, res) => {
             .filter((e) => e.status === 'Active')
             .map((e) => e.employeeId);
 
+    const rawBulkCompOff = req.body.compOffDays;
+    const bulkCompOffDays =
+      (status === 'W' || status === 'G') && (rawBulkCompOff === 0.5 || rawBulkCompOff === '0.5')
+        ? 0.5
+        : (status === 'W' || status === 'G') && (rawBulkCompOff === 1 || rawBulkCompOff === '1')
+          ? 1
+          : 0;
+    const rosterForMonth =
+      bulkCompOffDays > 0 ? getMonthRosterEntries(monthKey) : [];
+    const rosterByEmpDay = new Map<string, RosterEntry>();
+    for (const r of rosterForMonth) {
+      rosterByEmpDay.set(`${r.employeeId}__${r.day}`, r);
+    }
+
     const stmt =
       status === 'A'
         ? db.prepare(
-            `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes)
-             VALUES (?, ?, ?, ?, 0, 0, '', '', 0)
+            `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays)
+             VALUES (?, ?, ?, ?, 0, 0, '', '', 0, 0)
              ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
                status = excluded.status,
                regularOtHours = 0,
                holidayOtHours = 0,
                inTime = '',
                outTime = '',
-               lateMinutes = 0`
+               lateMinutes = 0,
+               compOffDays = 0`
           )
-        : db.prepare(
-            `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes)
-             VALUES (?, ?, ?, ?, 0, 0, '', '', 0)
-             ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET status = excluded.status`
-          );
+        : bulkCompOffDays > 0
+          ? db.prepare(
+              `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays)
+               VALUES (?, ?, ?, ?, 0, 0, '', '', 0, ?)
+               ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
+                 status = excluded.status,
+                 regularOtHours = 0,
+                 holidayOtHours = 0,
+                 compOffDays = excluded.compOffDays`
+            )
+          : db.prepare(
+              `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays)
+               VALUES (?, ?, ?, ?, 0, 0, '', '', 0, 0)
+               ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
+                 status = excluded.status,
+                 compOffDays = 0`
+            );
 
     db.exec('BEGIN');
     try {
       for (const empId of targets) {
-        stmt.run(monthKey, empId, day, status);
+        if (bulkCompOffDays > 0) {
+          stmt.run(monthKey, empId, day, status, bulkCompOffDays);
+          const rosterHit = rosterByEmpDay.get(`${empId}__${day}`);
+          syncAttendanceCompOffCredit({
+            monthKey,
+            employeeId: empId,
+            day,
+            status,
+            compOffDays: bulkCompOffDays,
+            isRosterWeeklyOff: Boolean(rosterHit?.isWeeklyOff),
+            grantedBy: req.authUser?.username || '',
+          });
+        } else {
+          stmt.run(monthKey, empId, day, status);
+          syncAttendanceCompOffCredit({monthKey, employeeId: empId, day, status, compOffDays: 0});
+        }
       }
       const [yStr, mStr] = monthKey.split('-');
       const year = Number(yStr);
@@ -6763,10 +6987,11 @@ app.put('/api/attendance/bulk-employee', (req: AuthenticatedRequest, res) => {
           rosterEntry: rosterByDay.get(d),
           shiftById,
         });
-        if (resolved.isWeeklyOff && !includeHolidays) {
-          stmt.run(monthKey, employeeId, d, 'W');
-        } else {
-          stmt.run(monthKey, employeeId, d, status);
+        const nextStatus = resolved.isWeeklyOff && !includeHolidays ? 'W' : status;
+        stmt.run(monthKey, employeeId, d, nextStatus);
+        if (nextStatus !== 'W' && nextStatus !== 'G') {
+          db.prepare('UPDATE attendance SET compOffDays = 0 WHERE monthKey = ? AND employeeId = ? AND day = ?').run(monthKey, employeeId, d);
+          syncAttendanceCompOffCredit({monthKey, employeeId, day: d, status: nextStatus, compOffDays: 0});
         }
       }
       const nightShiftIds = new Set(shifts.filter((s) => s.isNightShift).map((s) => s.id));
@@ -7237,7 +7462,7 @@ function parseStrictYmd(raw: unknown): {year: number; month: number; day: number
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  if (year < 2000 || year > 2050 || month < 1 || month > 12 || day < 1 || day > 31) {
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
     return null;
   }
   const dt = new Date(Date.UTC(year, month - 1, day));
@@ -7279,8 +7504,8 @@ app.get('/api/employee-attendance-log', (req: AuthenticatedRequest, res) => {
       const now = new Date();
       const rawYear = req.query.year !== undefined ? Number(req.query.year) : now.getFullYear();
       const rawMonth = req.query.month !== undefined ? Number(req.query.month) : now.getMonth() + 1;
-      if (!Number.isInteger(rawYear) || rawYear < 2000 || rawYear > 2050) {
-        res.status(400).json({error: msg('অবৈধ বছর। ২০০০ থেকে ২০৫০-এর মধ্যে নির্বাচন করুন।', 'Invalid year. Select between 2000 and 2050.')});
+      if (!Number.isInteger(rawYear) || rawYear < 2000 || rawYear > 2100) {
+        res.status(400).json({error: msg('অবৈধ বছর। ২০০০ থেকে ২১০০-এর মধ্যে নির্বাচন করুন।', 'Invalid year. Select between 2000 and 2100.')});
         return;
       }
       if (!Number.isInteger(rawMonth) || rawMonth < 1 || rawMonth > 12) {
@@ -8483,18 +8708,96 @@ app.post('/api/leave-credits', (req: AuthenticatedRequest, res) => {
       return;
     }
     if (!assertDepartmentAccess(req, res, emp.department)) return;
+    const rawDays = Number(body.days);
+    if (!Number.isFinite(rawDays) || rawDays === 0 || Math.abs(rawDays) > 365) {
+      res.status(400).json({
+        error: msg(
+          'সঠিক দিন সংখ্যা দিন (শূন্য নয় এবং ±৩৬৫ দিনের মধ্যে)।',
+          'Enter valid non-zero days (within ±365).'
+        ),
+      });
+      return;
+    }
     const credit = addLeaveCredit({
       employeeId,
       year: Number(body.year) || new Date().getFullYear(),
       leaveTypeCode: String(body.leaveTypeCode || 'comp_off'),
-      days: assertNonNegativeNumber(body.days, 'Credit Days'),
+      days: rawDays,
       reason: String(body.reason || ''),
       grantedBy: req.authUser?.username || '',
     });
-    addAuditLog(`${credit.year}-01`, 'LEAVE_CREDIT_GRANTED', `Granted ${credit.days}d ${credit.leaveTypeCode} to ${employeeId}`, req.authUser?.username || '');
+    const signedLabel = credit.days > 0 ? `+${credit.days}d` : `${credit.days}d`;
+    addAuditLog(`${credit.year}-01`, 'LEAVE_CREDIT_GRANTED', `Adjusted ${signedLabel} ${credit.leaveTypeCode} for ${employeeId}`, req.authUser?.username || '');
     res.status(201).json({credit});
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : 'Failed to grant leave credit.'});
+  }
+});
+
+app.post('/api/leave-credits/bulk', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const year = Math.floor(Number(body.year) || new Date().getFullYear());
+    if (year < 2000 || year > 2100) {
+      res.status(400).json({error: msg('সঠিক বছর নির্বাচন করুন (২০০০–২১০০)।', 'Select a valid year (2000–2100).')});
+      return;
+    }
+    const leaveTypeCode = String(body.leaveTypeCode || 'comp_off').trim().toLowerCase() || 'comp_off';
+    const reason = String(body.reason || '');
+    const rawEntries = Array.isArray(body.entries) ? body.entries : [];
+    if (rawEntries.length === 0) {
+      res.status(400).json({error: msg('কমপক্ষে একজন কর্মী নির্বাচন করুন।', 'Select at least one employee.')});
+      return;
+    }
+    const empById = new Map<string, Employee>();
+    listEmployees().forEach((e) => empById.set(e.employeeId, e));
+
+    const validInputs: Array<{
+      employeeId: string;
+      year: number;
+      leaveTypeCode: string;
+      days: number;
+      reason: string;
+      grantedBy: string;
+    }> = [];
+    for (const entry of rawEntries) {
+      const empId = String((entry as {employeeId?: unknown})?.employeeId || '').trim();
+      const emp = empById.get(empId);
+      if (!emp) {
+        res.status(404).json({error: msg(`কর্মী (${empId}) পাওয়া যায়নি।`, `Employee (${empId}) not found.`)});
+        return;
+      }
+      if (!assertDepartmentAccess(req, res, emp.department)) return;
+      const rawDays = Number((entry as {days?: unknown})?.days);
+      if (!Number.isFinite(rawDays) || rawDays === 0 || Math.abs(rawDays) > 365) {
+        res.status(400).json({
+          error: msg(
+            `কর্মী ${empId}-এর জন্য সঠিক দিন দিন (শূন্য নয় এবং ±৩৬৫ এর মধ্যে)।`,
+            `Enter valid non-zero days (within ±365) for ${empId}.`
+          ),
+        });
+        return;
+      }
+      validInputs.push({
+        employeeId: empId,
+        year,
+        leaveTypeCode,
+        days: rawDays,
+        reason,
+        grantedBy: req.authUser?.username || '',
+      });
+    }
+
+    const credits = addBulkLeaveCredits(validInputs);
+    addAuditLog(
+      `${year}-01`,
+      'LEAVE_CREDIT_BULK_ADJUSTED',
+      `Bulk adjusted ${credits.length} employee(s) for ${leaveTypeCode}`,
+      req.authUser?.username || ''
+    );
+    res.status(201).json({credits, count: credits.length});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save bulk leave adjustments.'});
   }
 });
 
@@ -9028,7 +9331,7 @@ app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => 
         isSnapshotFrozen = true;
         for (const snap of snapMap.values()) {
           const row = snap.snapshot;
-          if (allowedDepts && !allowedDepts.has(row.employee.department)) continue;
+          if (!isDepartmentAllowed(req.authUser, row.employee.department)) continue;
           workerCount += 1;
           totalBasic += row.employee.basicSalary;
           totalGross += row.grossSalary;
@@ -9186,7 +9489,7 @@ app.get('/api/reports/tds-ytd', (req: AuthenticatedRequest, res) => {
       if (snapMap.size > 0) {
         for (const snap of snapMap.values()) {
           const r = snap.snapshot;
-          if (allowedDepts && !allowedDepts.has(r.employee.department)) continue;
+          if (!isDepartmentAllowed(req.authUser, r.employee.department)) continue;
           const summary = ensureEmpSummary(r.employee);
           const tds = round2(r.taxDeduction || 0);
           const gross = round2(r.grossSalary || 0);
@@ -9270,7 +9573,7 @@ app.get('/api/reports/tds-ytd', (req: AuthenticatedRequest, res) => {
         st.settlementMonthKey >= rawFrom &&
         st.settlementMonthKey <= rawTo &&
         (st.taxDeduction || 0) > 0 &&
-        (!allowedDepts || allowedDepts.has(st.department))
+        isDepartmentAllowed(req.authUser, st.department)
     );
     for (const st of settlements) {
       const emp = empById.get(st.employeeId);
@@ -9328,8 +9631,8 @@ app.get('/api/reports/attendance', (req: AuthenticatedRequest, res) => {
       const now = new Date();
       const rawYear = req.query.year !== undefined ? Number(req.query.year) : now.getFullYear();
       const rawMonth = req.query.month !== undefined ? Number(req.query.month) : now.getMonth() + 1;
-      if (!Number.isInteger(rawYear) || rawYear < 2000 || rawYear > 2050) {
-        res.status(400).json({error: msg('অবৈধ বছর। ২০০০ থেকে ২০৫০-এর মধ্যে নির্বাচন করুন।', 'Invalid year. Select between 2000 and 2050.')});
+      if (!Number.isInteger(rawYear) || rawYear < 2000 || rawYear > 2100) {
+        res.status(400).json({error: msg('অবৈধ বছর। ২০০০ থেকে ২১০০-এর মধ্যে নির্বাচন করুন।', 'Invalid year. Select between 2000 and 2100.')});
         return;
       }
       if (!Number.isInteger(rawMonth) || rawMonth < 1 || rawMonth > 12) {
@@ -9416,7 +9719,8 @@ app.get('/api/reports/attendance', (req: AuthenticatedRequest, res) => {
     const attRows = db
       .prepare(
         `SELECT monthKey, employeeId, day, status, regularOtHours, holidayOtHours,
-                COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes
+                COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes,
+                COALESCE(compOffDays, 0) as compOffDays
          FROM attendance
          WHERE monthKey IN (${placeholders})`
       )
@@ -9659,6 +9963,7 @@ app.get('/api/reports/attendance', (req: AuthenticatedRequest, res) => {
             lateMinutes: recLate,
             regularOtHours: regOt,
             holidayOtHours: holOt,
+            compOffDays: attRec ? Number(attRec.compOffDays) || 0 : 0,
           });
         }
 
@@ -10110,16 +10415,17 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
 
     const upsertStmt = db.prepare(
       `INSERT INTO attendance (
-         monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes
+         monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
          status = excluded.status,
          regularOtHours = excluded.regularOtHours,
          holidayOtHours = excluded.holidayOtHours,
          inTime = excluded.inTime,
          outTime = excluded.outTime,
-         lateMinutes = excluded.lateMinutes`
+         lateMinutes = excluded.lateMinutes,
+         compOffDays = 0`
     );
 
     let updatedCount = 0;
@@ -10193,6 +10499,13 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
           outTime,
           metrics.lateMinutes
         );
+        syncAttendanceCompOffCredit({
+          monthKey,
+          employeeId,
+          day,
+          status,
+          compOffDays: 0,
+        });
 
         updatedCount++;
         affectedEmps.add(employeeId);

@@ -29,6 +29,7 @@ import {
 import {exportToCSV, exportToExcel, triggerPrintPdf} from '../utils/exportUtils';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import OtImportModal from './OtImportModal';
+import {useToast} from './ToastProvider';
 import ViewModeToggle, {useResponsiveViewMode} from './ViewModeToggle';
 import WorkerFilterBar, {
   buildRosterShiftMap,
@@ -42,8 +43,8 @@ import WorkerFilterBar, {
 
 const OT_CONDITION_OPTIONS_BN: ConditionFilterOption[] = [
   {value: 'HAS_ANY_OT', label: 'ওভারটাইম (OT) আছে'},
-  {value: 'HAS_REGULAR_OT', label: 'Regular OT আছে'},
-  {value: 'HAS_HOLIDAY_OT', label: 'Holiday OT আছে'},
+  {value: 'HAS_REGULAR_OT', label: 'নিয়মিত OT আছে'},
+  {value: 'HAS_HOLIDAY_OT', label: 'ছুটির OT আছে'},
   {value: 'DOUBLE_OT_RISK', label: 'ডাবল-কাউন্টিং সতর্কতা আছে'},
   {value: 'NO_OT', label: 'কোনো OT নেই (০ ঘণ্টা)'},
 ];
@@ -92,6 +93,13 @@ export default function OtManagementView({
   const [errorMsg, setErrorMsg] = useState('');
   const [modalError, setModalError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const toast = useToast();
+  useEffect(() => {
+    if (errorMsg) toast.error(errorMsg);
+  }, [errorMsg, toast]);
+  useEffect(() => {
+    if (successMsg) toast.success(successMsg);
+  }, [successMsg, toast]);
   const [saving, setSaving] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [viewMode, setViewMode] = useResponsiveViewMode();
@@ -194,16 +202,16 @@ export default function OtManagementView({
           'নাম',
           'ডিপার্টমেন্ট',
           'পদবি',
-          'দৈনিক Reg. OT (ঘ.)',
-          'অতিরিক্ত Reg. OT (ঘ.)',
-          'মোট Reg. OT (ঘ.)',
-          `Reg. রেট (${currSym})`,
-          `Regular OT টাকা (${currSym})`,
-          'দৈনিক Hol. OT (ঘ.)',
-          'অতিরিক্ত Hol. OT (ঘ.)',
-          'মোট Hol. OT (ঘ.)',
-          `Hol. রেট (${currSym})`,
-          `Holiday OT টাকা (${currSym})`,
+          'দৈনিক নিয়মিত OT (ঘ.)',
+          'অতিরিক্ত নিয়মিত OT (ঘ.)',
+          'মোট নিয়মিত OT (ঘ.)',
+          `নিয়মিত OT রেট (${currSym})`,
+          `নিয়মিত OT টাকা (${currSym})`,
+          'দৈনিক ছুটির OT (ঘ.)',
+          'অতিরিক্ত ছুটির OT (ঘ.)',
+          'মোট ছুটির OT (ঘ.)',
+          `ছুটির OT রেট (${currSym})`,
+          `ছুটির OT টাকা (${currSym})`,
           `মোট OT টাকা (${currSym})`,
         ];
 
@@ -473,16 +481,16 @@ export default function OtManagementView({
         </div>
 
         {/* Summary Strip */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="text-xs font-medium text-slate-500">
               {isEn ? 'A. Total Regular OT' : 'A. মোট Regular OT'}
             </div>
-            <div className="font-mono-num mt-1 text-xl font-bold text-slate-900">
+            <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-slate-900">
               {formatHours(totalRegHours)} {isEn ? 'hrs' : 'ঘণ্টা'} ·{' '}
               {formatBDT(totalRegAmount, settings.currency)}
             </div>
-            <div className="mt-0.5 text-xs text-slate-500">
+            <div className="mt-1 text-xs text-slate-500">
               {isEn ? 'Rate: ' : 'হার: '}
               {monthConfig.otFormulaMode === 'basic_based'
                 ? isEn
@@ -492,15 +500,15 @@ export default function OtManagementView({
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-sky-50/70 p-4">
-            <div className="text-xs font-medium text-sky-800">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="text-xs font-medium text-slate-500">
               {isEn ? 'B. Total Holiday OT' : 'B. মোট Holiday OT'}
             </div>
-            <div className="font-mono-num mt-1 text-xl font-bold text-sky-900">
+            <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-sky-800">
               {formatHours(totalHolHours)} {isEn ? 'hrs' : 'ঘণ্টা'} ·{' '}
               {formatBDT(totalHolAmount, settings.currency)}
             </div>
-            <div className="mt-0.5 text-xs text-sky-700">
+            <div className="mt-1 text-xs text-slate-500">
               {isEn ? 'Rate: ' : 'হার: '}
               {monthConfig.holidayOtMode === 'multiplier'
                 ? `Regular Rate × ${monthConfig.holidayOtMultiplier}`
@@ -508,14 +516,14 @@ export default function OtManagementView({
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-teal-50/70 p-4">
-            <div className="text-xs font-medium text-teal-800">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="text-xs font-medium text-slate-500">
               {isEn ? 'Total Overtime Payable (Total OT)' : 'মোট ওভারটাইম টাকা (Total OT)'}
             </div>
-            <div className="font-mono-num mt-1 text-xl font-bold text-teal-800">
+            <div className="font-mono-num tabular-nums mt-1 text-xl font-bold text-teal-800">
               {formatBDT(grandTotalOtAmount, settings.currency)}
             </div>
-            <div className="mt-0.5 text-xs text-teal-700">Regular OT + Holiday OT</div>
+            <div className="mt-1 text-xs text-slate-500">Regular OT + Holiday OT</div>
           </div>
         </div>
 
@@ -652,7 +660,7 @@ export default function OtManagementView({
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <div className="text-[10px] text-slate-400 font-medium">
+                        <div className="text-[11px] text-slate-400 font-medium">
                           {isEn ? 'Total OT Pay' : 'মোট OT টাকা'}
                         </div>
                         <div className="text-base font-bold text-teal-700 font-mono-num">
@@ -761,40 +769,40 @@ export default function OtManagementView({
                       {isEn ? 'Employee' : 'শ্রমিক'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Daily Reg. OT' : 'দৈনিক Reg. OT'}
+                      {isEn ? 'Daily Reg. OT' : 'দৈনিক নিয়মিত OT'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Extra Reg. OT' : 'অতিরিক্ত Reg. OT'}
+                      {isEn ? 'Extra Reg. OT' : 'অতিরিক্ত নিয়মিত OT'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Total Reg. h' : 'মোট Reg. ঘ.'}
+                      {isEn ? 'Total Reg. h' : 'মোট নিয়মিত ঘ.'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Reg. Rate' : 'Reg. রেট'}
+                      {isEn ? 'Reg. Rate' : 'নিয়মিত হার'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Regular OT Pay' : 'Regular OT টাকা'}
+                      {isEn ? 'Regular OT Pay' : 'নিয়মিত OT টাকা'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Daily Hol. OT' : 'দৈনিক Hol. OT'}
+                      {isEn ? 'Daily Hol. OT' : 'দৈনিক ছুটির OT'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Extra Hol. OT' : 'অতিরিক্ত Hol. OT'}
+                      {isEn ? 'Extra Hol. OT' : 'অতিরিক্ত ছুটির OT'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Total Hol. h' : 'মোট Hol. ঘ.'}
+                      {isEn ? 'Total Hol. h' : 'মোট ছুটির ঘ.'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Hol. Rate' : 'Hol. রেট'}
+                      {isEn ? 'Hol. Rate' : 'ছুটির হার'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
-                      {isEn ? 'Holiday OT Pay' : 'Holiday OT টাকা'}
+                      {isEn ? 'Holiday OT Pay' : 'ছুটির OT টাকা'}
                     </th>
                     <th className="lg:sticky lg:top-0 z-20 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Total OT Pay' : 'মোট OT টাকা'}
                     </th>
                     {canManage && (
-                      <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap no-print">
+                      <th className="md:sticky md:right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap no-print">
                         {isEn ? 'Edit' : 'সম্পাদনা'}
                       </th>
                     )}
@@ -813,7 +821,7 @@ export default function OtManagementView({
                             language={settings.language}
                           />
                           {row.hasDoubleOtRisk && (
-                            <span className="ml-1.5 text-[10px] font-semibold text-amber-700">
+                            <span className="ml-1.5 text-[11px] font-semibold text-amber-700">
                               [{isEn ? 'Alert' : 'সতর্কতা'}]
                             </span>
                           )}
@@ -864,7 +872,7 @@ export default function OtManagementView({
                         {formatBDT(row.totalOtAmount, settings.currency)}
                       </td>
                       {canManage && (
-                        <td className="sticky right-0 z-10 border-b border-l border-b-slate-100 group-last:border-b-0 border-l-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
+                        <td className="md:sticky md:right-0 z-10 border-b border-l border-b-slate-100 group-last:border-b-0 border-l-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
@@ -927,7 +935,7 @@ export default function OtManagementView({
                       {formatBDT(grandTotalOtAmount, settings.currency)}
                     </td>
                     {canManage && (
-                      <td className="sticky right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 px-3 py-2.5 no-print" />
+                      <td className="md:sticky md:right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 px-3 py-2.5 no-print" />
                     )}
                   </tr>
                 </tfoot>

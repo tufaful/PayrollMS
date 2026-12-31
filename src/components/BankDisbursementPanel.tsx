@@ -632,16 +632,14 @@ export default function BankDisbursementPanel({
       >
         {/* Channel & Status Filter Bar */}
         <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 no-print">
-          <div className="grid grid-cols-2 gap-1.5 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+          <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1 self-start">
             <button
               type="button"
               onClick={() => setChannelFilter('ALL')}
-              className={`${
-                activeMethodsList.length % 2 === 1 ? 'col-span-2 sm:col-span-1' : ''
-              } min-w-0 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium truncate transition-colors ${
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 channelFilter === 'ALL'
-                  ? 'border-teal-700 bg-teal-700 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {isEn ? `All (${enrichedRows.length})` : `সব মাধ্যম (${enrichedRows.length})`}
@@ -649,10 +647,10 @@ export default function BankDisbursementPanel({
             <button
               type="button"
               onClick={() => setChannelFilter('MFS')}
-              className={`min-w-0 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium truncate transition-colors ${
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 channelFilter === 'MFS'
-                  ? 'border-teal-700 bg-teal-700 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {isEn ? 'All MFS' : 'সব MFS'}
@@ -664,10 +662,10 @@ export default function BankDisbursementPanel({
                   key={m.id}
                   type="button"
                   onClick={() => setChannelFilter(m.code)}
-                  className={`min-w-0 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium truncate transition-colors ${
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     channelFilter === m.code
-                      ? 'border-teal-700 bg-teal-700 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {isEn ? m.nameEn : m.nameBn} ({cnt})
@@ -678,7 +676,7 @@ export default function BankDisbursementPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+              <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs">
                 {(
                   [
                     {id: 'ALL', label: isEn ? 'All Status' : 'সব'},
@@ -691,7 +689,7 @@ export default function BankDisbursementPanel({
                     key={s.id}
                     type="button"
                     onClick={() => setStatusFilter(s.id)}
-                    className={`rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors ${
+                    className={`rounded-md px-2.5 py-1 font-semibold whitespace-nowrap shrink-0 transition-colors ${
                       statusFilter === s.id
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -806,7 +804,7 @@ export default function BankDisbursementPanel({
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap">{isEn ? 'Net Payable' : 'নিট প্রদেয়'}</th>
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'Status & Ref' : 'স্ট্যাটাস ও রেফারেন্স'}</th>
                 {canManage && (
-                  <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
+                  <th className="md:sticky md:right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
                     {isEn ? 'Action' : 'অ্যাকশন'}
                   </th>
                 )}
@@ -929,7 +927,7 @@ export default function BankDisbursementPanel({
                               {disb?.referenceNo ? ` · Ref: ${disb.referenceNo}` : ''}
                             </div>
                             {srcAcc && (
-                              <div className="text-[10px] text-slate-400">{srcAcc.label}</div>
+                              <div className="text-[11px] text-slate-400">{srcAcc.label}</div>
                             )}
                           </div>
                         ) : isPaid ? (
@@ -943,7 +941,7 @@ export default function BankDisbursementPanel({
                               {disb?.referenceNo ? ` · Ref: ${disb.referenceNo}` : ''}
                             </div>
                             {srcAcc && (
-                              <div className="text-[10px] text-slate-400">{srcAcc.label}</div>
+                              <div className="text-[11px] text-slate-400">{srcAcc.label}</div>
                             )}
                           </div>
                         ) : (
@@ -955,7 +953,7 @@ export default function BankDisbursementPanel({
                       </td>
                       {canManage && (
                         <td
-                          className={`sticky right-0 z-10 border-b border-l border-b-slate-100 group-last:border-b-0 border-l-slate-200 px-3 py-2.5 text-right whitespace-nowrap no-print ${rowBg} group-hover:bg-slate-50`}
+                          className={`md:sticky md:right-0 z-10 border-b border-l border-b-slate-100 group-last:border-b-0 border-l-slate-200 px-3 py-2.5 text-right whitespace-nowrap no-print ${rowBg} group-hover:bg-slate-50`}
                         >
                           {isPartial ? (
                             <div className="inline-flex items-center justify-end gap-1.5">
@@ -1014,7 +1012,7 @@ export default function BankDisbursementPanel({
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50" />
                   {canManage && (
-                    <td className="sticky right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 no-print" />
+                    <td className="md:sticky md:right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 no-print" />
                   )}
                 </tr>
               </tfoot>

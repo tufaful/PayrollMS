@@ -743,7 +743,8 @@ export default function SettingsBankingTab({
               <button
                 type="button"
                 onClick={resetAccountForm}
-                className="rounded-md p-1 text-slate-500 hover:bg-slate-200"
+                className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200"
+              aria-label={isEn ? 'Close form' : 'ফর্ম বন্ধ করুন'}
               >
                 <X className="h-4 w-4" />
               </button>

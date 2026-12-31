@@ -566,13 +566,13 @@ export default function RosterPanel({
                       {shift.employeeCount ?? 0} {isEn ? 'staff' : 'জন'}
                     </span>
                     {shift.isNightShift ? (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-indigo-700">
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-indigo-700">
                         <Moon className="h-3 w-3" />
                         {currSym}
                         {shift.nightAllowanceRate}/{isEn ? 'night' : 'রাত'}
                       </span>
                     ) : (
-                      <span className="text-[10px] text-slate-500">
+                      <span className="text-[11px] text-slate-500">
                         {isEn ? 'Day Shift' : 'দিন শিফট'}
                       </span>
                     )}
@@ -661,13 +661,13 @@ export default function RosterPanel({
         {/* View Mode (Weekly / Monthly) + Week Picker + Quick Actions */}
         <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setViewMode('weekly')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'weekly'
-                    ? 'bg-white text-slate-900 shadow-sm'
+                    ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -676,9 +676,9 @@ export default function RosterPanel({
               <button
                 type="button"
                 onClick={() => setViewMode('monthly')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'monthly'
-                    ? 'bg-white text-slate-900 shadow-sm'
+                    ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -714,7 +714,7 @@ export default function RosterPanel({
                 type="button"
                 disabled={saving || isRosterReadOnly}
                 onClick={() => handleBulkRoster('apply_defaults')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <CalendarRange className="h-3.5 w-3.5 text-teal-700" />
                 {isEn ? 'Generate from Defaults' : 'ডিফল্ট থেকে রোস্টার তৈরি'}
@@ -723,7 +723,7 @@ export default function RosterPanel({
                 type="button"
                 disabled={saving || isRosterReadOnly}
                 onClick={() => handleBulkRoster('copy_week1')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Copy className="h-3.5 w-3.5 text-teal-700" />
                 {isEn ? 'Copy Week 1 to Month' : '১ম সপ্তাহ পুরো মাসে কপি'}
@@ -732,72 +732,72 @@ export default function RosterPanel({
           )}
         </div>
 
-        {/* Click Mode & Bulk Assign Row */}
-        <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
-            <span className="col-span-2 sm:col-span-1 sm:mr-1 text-xs font-semibold text-slate-600">
+        {/* Click Mode & Bulk Assign Rows */}
+        <div className="space-y-3 border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-600 shrink-0">
               {isEn ? 'Click Mode:' : 'ক্লিক মোড:'}
             </span>
-            <button
-              type="button"
-              onClick={() => setClickMode('MODAL')}
-              className={`min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
-                clickMode === 'MODAL'
-                  ? 'border-teal-700 bg-teal-700 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {isEn ? 'Detailed Edit' : 'বিস্তারিত এডিট'}
-            </button>
-            {shifts.map((s) => (
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
               <button
-                key={s.id}
                 type="button"
-                onClick={() => setClickMode(s.id)}
-                className={`min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
-                  clickMode === s.id
-                    ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                onClick={() => setClickMode('MODAL')}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  clickMode === 'MODAL'
+                    ? 'bg-white text-teal-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {s.code} · {s.name}
+                {isEn ? 'Detailed Edit' : 'বিস্তারিত এডিট'}
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setClickMode('OFF')}
-              className={`min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
-                clickMode === 'OFF'
-                  ? 'border-sky-700 bg-sky-700 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {isEn ? 'Weekly Off (OFF)' : 'সাপ্তাহিক ছুটি (OFF)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setClickMode('RESET')}
-              className={`${
-                shifts.length % 2 === 0 ? 'col-span-2 sm:col-span-1' : ''
-              } inline-flex min-w-0 items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
-                clickMode === 'RESET'
-                  ? 'border-amber-700 bg-amber-700 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <RotateCcw className="h-3 w-3 shrink-0" />
-              <span className="truncate">{isEn ? 'Reset to Default' : 'ডিফল্টে রিসেট'}</span>
-            </button>
+              {shifts.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setClickMode(s.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    clickMode === s.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {s.code} · {s.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setClickMode('OFF')}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  clickMode === 'OFF'
+                    ? 'bg-white text-sky-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {isEn ? 'Weekly Off (OFF)' : 'সাপ্তাহিক ছুটি (OFF)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setClickMode('RESET')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  clickMode === 'RESET'
+                    ? 'bg-white text-amber-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <RotateCcw className="h-3 w-3 shrink-0" />
+                <span>{isEn ? 'Reset to Default' : 'ডিফল্টে রিসেট'}</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-            <span className="col-span-2 sm:col-span-1 text-xs font-semibold text-slate-600">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2">
+            <span className="text-xs font-semibold text-slate-700 shrink-0">
               {isEn ? 'Bulk Assign:' : 'বাল্ক বরাদ্দ:'}
             </span>
             <select
               value={bulkScope}
               onChange={(e) => setBulkScope(e.target.value as 'week' | 'day')}
-              className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="week">
                 {viewMode === 'weekly' && activeWeek
@@ -814,7 +814,7 @@ export default function RosterPanel({
               <select
                 value={bulkDay}
                 onChange={(e) => setBulkDay(Number(e.target.value))}
-                className="font-mono-num w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
               >
                 {allDays.map((d) => (
                   <option key={d} value={d}>
@@ -826,7 +826,7 @@ export default function RosterPanel({
             <select
               value={bulkTarget}
               onChange={(e) => setBulkTarget(e.target.value)}
-              className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="OFF">{isEn ? 'Weekly Off (OFF)' : 'সাপ্তাহিক ছুটি (OFF)'}</option>
               {shifts.map((s) => (
@@ -839,11 +839,9 @@ export default function RosterPanel({
               type="button"
               disabled={saving || isRosterReadOnly || visibleEmployees.length === 0}
               onClick={() => handleBulkRoster('assign_days')}
-              className={`${
-                bulkScope === 'week' ? 'col-span-2 sm:col-span-1' : ''
-              } rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0`}
+              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              {isEn ? 'Apply' : 'প্রয়োগ করুন'}
+              {isEn ? 'Apply to Visible Staff' : 'দৃশ্যমান কর্মীদের প্রয়োগ করুন'}
             </button>
           </div>
         </div>
@@ -903,7 +901,7 @@ export default function RosterPanel({
             <table className="w-full border-separate border-spacing-0 text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-600">
-                  <th className="sticky left-0 lg:top-0 z-30 min-w-[210px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
+                  <th className="sm:sticky sm:left-0 lg:top-0 z-30 min-w-[130px] sm:min-w-[210px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
                     {isEn ? 'Employee (ID, Name & Default Shift)' : 'কর্মী (ID, নাম ও ডিফল্ট শিফট)'}
                   </th>
                   {visibleDays.map((d) => {
@@ -917,7 +915,7 @@ export default function RosterPanel({
                         }`}
                       >
                         <div className="font-mono-num">{d}</div>
-                        <div className="text-[10px] font-normal text-slate-500">
+                        <div className="text-[11px] font-normal text-slate-500">
                           {(isEn ? ENGLISH_WEEKDAYS_SHORT : BENGALI_WEEKDAYS_SHORT)[dow]}
                         </div>
                       </th>
@@ -948,7 +946,7 @@ export default function RosterPanel({
 
                   return (
                     <tr key={emp.id} className="group hover:bg-slate-50">
-                      <td className="sticky left-0 z-10 border-r border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2">
+                      <td className="sm:sticky sm:left-0 z-10 border-r border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2">
                         <div>
                           <ClickableWorkerTrigger
                             employeeId={emp.employeeId}
@@ -969,7 +967,7 @@ export default function RosterPanel({
                             title={emp.name}
                           />
                         </div>
-                        <div className="text-[10px] text-slate-500 truncate">
+                        <div className="text-[11px] text-slate-500 truncate">
                           {empShift
                             ? isEn
                               ? `Default: ${empShift.code} (${empShift.name})`
@@ -1022,7 +1020,7 @@ export default function RosterPanel({
                             >
                               <span className="font-mono-num">{cellText}</span>
                               {resolved.isOverride && (
-                                <span className="text-[9px] font-normal leading-none opacity-75">
+                                <span className="text-[10px] font-normal leading-none opacity-75">
                                   {isEn ? 'Swap' : 'বদলি'}
                                 </span>
                               )}

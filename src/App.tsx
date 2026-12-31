@@ -5,6 +5,8 @@ import {
   CalendarCheck,
   CalendarDays,
   CalendarRange,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Database,
   FileCheck2,
@@ -37,6 +39,7 @@ import GlobalEmployeeProfileOverlay, {
 } from './components/GlobalEmployeeProfileOverlay';
 import ReauthModal from './components/ReauthModal';
 import {type SettingsTab} from './components/SettingsView';
+import {useToast} from './components/ToastProvider';
 import UnifiedUserAccountModal from './components/UnifiedUserAccountModal';
 import {useGlobalModalFocusTrap} from './hooks/useGlobalModalFocusTrap';
 
@@ -248,6 +251,39 @@ export default function App() {
   const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
   const lastRevisionRef = useRef<number | null>(null);
   const hashInitializedRef = useRef(false);
+  const toast = useToast();
+  const [expandedNavGroups, setExpandedNavGroups] = useState<Record<string, boolean>>(() => {
+    const defaults: Record<string, boolean> = {
+      overview: true,
+      shifts: true,
+      compensation: false,
+      payroll: true,
+      system: false,
+    };
+    try {
+      const raw = window.localStorage.getItem('payroll_sidebar_groups_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        Object.keys(defaults).forEach((key) => {
+          if (typeof parsed[key] === 'boolean') {
+            defaults[key] = parsed[key] as boolean;
+          }
+        });
+      }
+    } catch {
+      // Use default group expansion state
+    }
+    return defaults;
+  });
+  const [localLangOverride, setLocalLangOverride] = useState<'en' | 'bn' | null>(() => {
+    try {
+      const saved = window.localStorage.getItem('payroll_ui_lang_v1');
+      return saved === 'en' || saved === 'bn' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [langSaving, setLangSaving] = useState(false);
 
   // Trap keyboard focus inside whichever modal dialog is currently topmost
   useGlobalModalFocusTrap();
@@ -588,9 +624,161 @@ export default function App() {
     return allNavItems.filter((item) => canAccessNavTab(currentUser, item.id));
   }, [currentUser]);
 
-  const lang = data?.settings.language || authStatus.language || 'en';
+  const navGroups = useMemo(() => {
+    const groupDefs: {
+      id: string;
+      labelBn: string;
+      labelEn: string;
+      itemIds: NavTab[];
+    }[] = [
+      {
+        id: 'overview',
+        labelBn: 'মূল কার্যক্রম',
+        labelEn: 'Overview & Daily',
+        itemIds: ['dashboard', 'employees', 'attendance', 'leaves'],
+      },
+      {
+        id: 'shifts',
+        labelBn: 'শিফট ও ওভারটাইম',
+        labelEn: 'Time & Shift',
+        itemIds: ['roster', 'ot'],
+      },
+      {
+        id: 'compensation',
+        labelBn: 'বেতন ও সুবিধাদি',
+        labelEn: 'Compensation',
+        itemIds: ['bonus', 'loans', 'increments', 'adjustments', 'settlements'],
+      },
+      {
+        id: 'payroll',
+        labelBn: 'পেরোল ও পরিশোধ',
+        labelEn: 'Payroll & Tax',
+        itemIds: ['salary-sheet', 'salary-slip', 'disbursement', 'pf-tax'],
+      },
+      {
+        id: 'system',
+        labelBn: 'রিপোর্ট ও সিস্টেম',
+        labelEn: 'Reports & System',
+        itemIds: ['reports', 'settings', 'backup'],
+      },
+    ];
+    return groupDefs
+      .map((g) => ({
+        ...g,
+        items: g.itemIds
+          .map((id) => navItems.find((n) => n.id === id))
+          .filter((item): item is (typeof navItems)[number] => Boolean(item)),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [navItems]);
+
+  // Auto-expand whichever group owns the currently active tab
+  useEffect(() => {
+    const owner = navGroups.find((g) => g.items.some((item) => item.id === activeTab));
+    if (!owner) return;
+    setExpandedNavGroups((prev) => {
+      if (prev[owner.id]) return prev;
+      const next = {...prev, [owner.id]: true};
+      try {
+        window.localStorage.setItem('payroll_sidebar_groups_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, [activeTab, navGroups]);
+
+  const toggleNavGroup = (groupId: string) => {
+    setExpandedNavGroups((prev) => {
+      const next = {...prev, [groupId]: !prev[groupId]};
+      try {
+        window.localStorage.setItem('payroll_sidebar_groups_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const lang: 'en' | 'bn' =
+    localLangOverride || data?.settings.language || authStatus.language || 'en';
   const isEn = lang === 'en';
   const currentNav = navItems.find((n) => n.id === activeTab);
+
+  // Keep <html lang> synchronized with active UI language for accessibility & font rendering
+  useEffect(() => {
+    document.documentElement.lang = lang === 'bn' ? 'bn' : 'en';
+  }, [lang]);
+
+  const effectiveSettings = useMemo(() => {
+    if (!data?.settings) return null;
+    return data.settings.language === lang ? data.settings : {...data.settings, language: lang};
+  }, [data?.settings, lang]);
+
+  const handleToggleLanguage = async (nextLang: 'en' | 'bn') => {
+    if (nextLang === lang || langSaving) return;
+    const prevOverride = localLangOverride;
+    const canPersistGlobal =
+      Boolean(currentUser && data?.settings) &&
+      canAccessNavTab(currentUser!, 'settings') &&
+      canAccessSettingsTab(currentUser!, 'general');
+
+    if (!canPersistGlobal) {
+      setLocalLangOverride(nextLang);
+      try {
+        window.localStorage.setItem('payroll_ui_lang_v1', nextLang);
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+      toast.success(
+        nextLang === 'en' ? 'Language switched to English.' : 'ভাষা বাংলায় পরিবর্তন করা হয়েছে।'
+      );
+      return;
+    }
+
+    if (!data?.settings) return;
+    setLangSaving(true);
+    setLocalLangOverride(nextLang);
+    try {
+      const res = await apiFetch('/api/settings', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({...data.settings, language: nextLang}),
+      });
+      if (!res.ok) {
+        setLocalLangOverride(prevOverride);
+        const errBody = (await res.json().catch(() => ({}))) as {error?: string};
+        toast.error(
+          errBody.error ||
+            (nextLang === 'en'
+              ? 'Could not update language preference.'
+              : 'ভাষা পরিবর্তন সংরক্ষণ করা যায়নি।')
+        );
+        return;
+      }
+      setData((prev) =>
+        prev ? {...prev, settings: {...prev.settings, language: nextLang}} : prev
+      );
+      setLocalLangOverride(null);
+      try {
+        window.localStorage.removeItem('payroll_ui_lang_v1');
+      } catch {
+        // Ignore storage errors
+      }
+      toast.success(
+        nextLang === 'en' ? 'Language switched to English.' : 'ভাষা বাংলায় পরিবর্তন করা হয়েছে।'
+      );
+    } catch {
+      setLocalLangOverride(prevOverride);
+      toast.error(
+        nextLang === 'en'
+          ? 'Could not connect to server to save language.'
+          : 'সার্ভারে সংযোগ না থাকায় ভাষা সংরক্ষণ করা যায়নি।'
+      );
+    } finally {
+      setLangSaving(false);
+    }
+  };
 
   const handleSelectNav = (tab: NavTab) => {
     if (!currentUser || !canAccessNavTab(currentUser, tab)) return;
@@ -843,25 +1031,69 @@ export default function App() {
             </button>
           </div>
 
-          {/* Nav Links */}
-          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
+          {/* Nav Links — 5 Collapsible Category Groups */}
+          <nav
+            aria-label={isEn ? 'Main navigation' : 'প্রধান মেনু'}
+            className="flex-1 overflow-y-auto px-3 py-3 space-y-2"
+          >
+            {navGroups.map((group) => {
+              const isExpanded = Boolean(expandedNavGroups[group.id]);
+              const hasActiveChild = group.items.some((item) => item.id === activeTab);
+              const groupListId = `nav-group-${group.id}`;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectNav(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-teal-700 text-white'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`} />
-                  <span className="truncate">{lang === 'en' ? item.labelEn : item.labelBn}</span>
-                </button>
+                <div key={group.id} className="space-y-0.5">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={groupListId}
+                    onClick={() => toggleNavGroup(group.id)}
+                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                      hasActiveChild
+                        ? 'text-teal-800 hover:bg-teal-50/70'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {lang === 'en' ? group.labelEn : group.labelBn}
+                    </span>
+                    {isExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                    )}
+                  </button>
+                  {isExpanded && (
+                    <div id={groupListId} className="space-y-0.5 pl-1">
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-current={isActive ? 'page' : undefined}
+                            onClick={() => handleSelectNav(item.id)}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                              isActive
+                                ? 'bg-teal-700 text-white'
+                                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <Icon
+                              className={`h-4 w-4 shrink-0 ${
+                                isActive ? 'text-white' : 'text-slate-500'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              {lang === 'en' ? item.labelEn : item.labelBn}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </nav>
@@ -882,163 +1114,233 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-x-clip print:block print:overflow-visible">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 no-print">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
-              aria-label={isEn ? 'Open menu' : 'মেনু খুলুন'}
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <div className="min-w-0">
-              <h1 className="text-base font-bold text-slate-900 truncate sm:text-lg">
-                {lang === 'en' ? currentNav?.labelEn : currentNav?.labelBn}
-              </h1>
-            </div>
-          </div>
-
-          {/* Right Controls: Month/Year (contextual) + Account Session */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div className="flex items-center gap-1.5">
-              {(activeTab !== 'backup' &&
-                (activeTab !== 'settings' || settingsSubTab === 'monthly')) && (
-                <>
-                  <Calendar className="hidden h-4 w-4 text-slate-400 sm:block" />
-                  <select
-                    aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
-                    value={selectedMonth}
-                    onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
-                  >
-                    {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
-                      <option key={mName} value={idx + 1}>
-                        {mName}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
-                    value={selectedYear}
-                    onChange={(e) => setSelectedYear(Number(e.target.value))}
-                    className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
-                  >
-                    {Array.from(
-                      new Set([
-                        ...Array.from({length: 11}, (_, i) => new Date().getFullYear() - 5 + i),
-                        selectedYear,
-                      ])
-                    )
-                      .sort((a, b) => a - b)
-                      .map((y) => (
-                        <option key={y} value={y}>
-                          {y}
-                        </option>
-                      ))}
-                  </select>
-
-                  {data?.monthConfig && (() => {
-                    const isMonthLocked = Boolean(data.monthConfig.isLocked);
-                    const canOpenMonthly =
-                      canAccessNavTab(currentUser, 'settings') &&
-                      canAccessSettingsTab(currentUser, 'monthly');
-                    return (
-                      <button
-                        type="button"
-                        disabled={!canOpenMonthly}
-                        onClick={() => {
-                          if (!canOpenMonthly) return;
-                          setActiveTab('settings');
-                          setSettingsSubTab('monthly');
-                        }}
-                        title={
-                          isMonthLocked
-                            ? isEn
-                              ? 'This month is locked. Click to manage in Monthly Settings.'
-                              : 'এই মাসটি লক করা আছে। মাসিক সেটিংসে দেখতে ক্লিক করুন।'
-                            : isEn
-                              ? 'This month is open for edits. Click to manage lock status.'
-                              : 'এই মাসটি সম্পাদনার জন্য খোলা আছে। লক অবস্থা পরিচালনা করতে ক্লিক করুন।'
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                          isMonthLocked
-                            ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                            : 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
-                        } ${canOpenMonthly ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
-                      >
-                        {isMonthLocked ? (
-                          <Lock className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <LockOpen className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span className="hidden sm:inline">
-                          {isMonthLocked
-                            ? isEn
-                              ? 'Locked'
-                              : 'লকড'
-                            : isEn
-                              ? 'Open'
-                              : 'খোলা'}
-                        </span>
-                      </button>
-                    );
-                  })()}
-                </>
-              )}
-
-              {/* Multi-User Live Sync Status & Trigger */}
+        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-6 lg:py-3 no-print">
+          <div className="flex items-center justify-between gap-2 sm:gap-4">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => checkSyncRevision(true)}
-                disabled={syncStatus === 'syncing'}
-                title={
-                  syncStatus === 'syncing'
-                    ? (isEn ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
-                    : syncStatus === 'offline'
-                      ? (isEn ? 'Offline / Reconnecting. Click to retry.' : 'অফলাইন। পুনরায় চেষ্টা করতে ক্লিক করুন।')
-                      : (isEn ? 'Live Synced. Click to refresh.' : 'লাইভ সিঙ্ক। রিফ্রেশ করতে ক্লিক করুন।')
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 focus:outline-none transition-colors"
-                aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
+                onClick={() => setMobileMenuOpen(true)}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden"
+                aria-label={isEn ? 'Open menu' : 'মেনু খুলুন'}
               >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    syncStatus === 'syncing'
-                      ? 'animate-spin text-teal-600'
-                      : syncStatus === 'offline'
-                        ? 'text-amber-500'
-                        : 'text-slate-500'
-                  }`}
-                />
-                <span className="hidden xl:inline text-[11px] text-slate-500">
-                  {syncStatus === 'syncing'
-                    ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
-                    : syncStatus === 'offline'
-                      ? (isEn ? 'Offline' : 'অফলাইন')
-                      : (isEn ? 'Live' : 'লাইভ')}
-                </span>
+                <Menu className="h-5 w-5" />
               </button>
+              <div className="min-w-0 flex-1">
+                <h1 className="text-sm font-bold text-slate-900 truncate sm:text-base lg:text-lg">
+                  {lang === 'en' ? currentNav?.labelEn : currentNav?.labelBn}
+                </h1>
+              </div>
             </div>
 
-            {currentUser.id > 0 ? (
-              <>
+            {/* Right Controls: Full desktop bar (lg+) + compact Row 1 controls (< lg) */}
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              {/* Desktop inline Month/Year/Lock/Sync controls */}
+              <div className="hidden lg:flex items-center gap-1.5">
+                {(activeTab !== 'backup' &&
+                  (activeTab !== 'settings' || settingsSubTab === 'monthly')) && (
+                  <>
+                    <Calendar className="h-4 w-4 text-slate-400" />
+                    <select
+                      aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
+                      value={selectedMonth}
+                      onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
+                    >
+                      {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
+                        <option key={mName} value={idx + 1}>
+                          {mName}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
+                      value={selectedYear}
+                      onChange={(e) => setSelectedYear(Number(e.target.value))}
+                      className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
+                    >
+                      {Array.from(
+                        new Set([
+                          ...Array.from({length: 101}, (_, i) => 2000 + i),
+                          selectedYear,
+                        ])
+                      )
+                        .sort((a, b) => a - b)
+                        .map((y) => (
+                          <option key={y} value={y}>
+                            {y}
+                          </option>
+                        ))}
+                    </select>
+
+                    {data?.monthConfig && (() => {
+                      const isMonthLocked = Boolean(data.monthConfig.isLocked);
+                      const canOpenMonthly =
+                        canAccessNavTab(currentUser, 'settings') &&
+                        canAccessSettingsTab(currentUser, 'monthly');
+                      return (
+                        <button
+                          type="button"
+                          disabled={!canOpenMonthly}
+                          onClick={() => {
+                            if (!canOpenMonthly) return;
+                            setActiveTab('settings');
+                            setSettingsSubTab('monthly');
+                          }}
+                          title={
+                            isMonthLocked
+                              ? isEn
+                                ? 'This month is locked. Click to manage in Monthly Settings.'
+                                : 'এই মাসটি লক করা আছে। মাসিক সেটিংসে দেখতে ক্লিক করুন।'
+                              : isEn
+                                ? 'This month is open for edits. Click to manage lock status.'
+                                : 'এই মাসটি সম্পাদনার জন্য খোলা আছে। লক অবস্থা পরিচালনা করতে ক্লিক করুন।'
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            isMonthLocked
+                              ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                              : 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
+                          } ${canOpenMonthly ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
+                        >
+                          {isMonthLocked ? (
+                            <Lock className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <LockOpen className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>
+                            {isMonthLocked
+                              ? isEn
+                                ? 'Locked'
+                                : 'লকড'
+                              : isEn
+                                ? 'Open'
+                                : 'খোলা'}
+                          </span>
+                        </button>
+                      );
+                    })()}
+                  </>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setSelfAccountModalOpen(true)}
+                  onClick={() => checkSyncRevision(true)}
+                  disabled={syncStatus === 'syncing'}
                   title={
-                    isEn
-                      ? 'Open your account, password, 2FA, and sessions'
-                      : 'আপনার অ্যাকাউন্ট, পাসওয়ার্ড, ২এফএ ও সেশন খুলুন'
+                    syncStatus === 'syncing'
+                      ? (isEn ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
+                      : syncStatus === 'offline'
+                        ? (isEn ? 'Offline / Reconnecting. Click to retry.' : 'অফলাইন। পুনরায় চেষ্টা করতে ক্লিক করুন।')
+                        : (isEn ? 'Live Synced. Click to refresh.' : 'লাইভ সিঙ্ক। রিফ্রেশ করতে ক্লিক করুন।')
                   }
-                  aria-label={
-                    isEn
-                      ? 'Open your account and security settings'
-                      : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
-                  }
-                  className="hidden md:inline-flex items-center gap-2 border-l border-slate-200 pl-3 pr-2 py-1 rounded-r-lg text-xs text-slate-600 whitespace-nowrap hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 focus:outline-none transition-colors"
+                  aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
                 >
-                  <User className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      syncStatus === 'syncing'
+                        ? 'animate-spin text-teal-600'
+                        : syncStatus === 'offline'
+                          ? 'text-amber-500'
+                          : 'text-slate-500'
+                    }`}
+                  />
+                  <span className="hidden xl:inline text-[11px] text-slate-500">
+                    {syncStatus === 'syncing'
+                      ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
+                      : syncStatus === 'offline'
+                        ? (isEn ? 'Offline' : 'অফলাইন')
+                        : (isEn ? 'Live' : 'লাইভ')}
+                  </span>
+                </button>
+              </div>
+
+              {/* Quick Language Toggle */}
+              <div
+                role="group"
+                aria-label={isEn ? 'Interface language' : 'ভাষা নির্বাচন'}
+                className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold shrink-0"
+              >
+                <button
+                  type="button"
+                  disabled={langSaving}
+                  aria-pressed={lang === 'en'}
+                  onClick={() => handleToggleLanguage('en')}
+                  className={`min-h-[30px] rounded-md px-2 py-1 leading-none transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                    lang === 'en'
+                      ? 'bg-white text-teal-800 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  disabled={langSaving}
+                  aria-pressed={lang === 'bn'}
+                  onClick={() => handleToggleLanguage('bn')}
+                  className={`min-h-[30px] rounded-md px-2 py-1 leading-none transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                    lang === 'bn'
+                      ? 'bg-white text-teal-800 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  বাংলা
+                </button>
+              </div>
+
+              {currentUser.id > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSelfAccountModalOpen(true)}
+                    title={
+                      isEn
+                        ? 'Open your account, password, 2FA, and sessions'
+                        : 'আপনার অ্যাকাউন্ট, পাসওয়ার্ড, ২এফএ ও সেশন খুলুন'
+                    }
+                    aria-label={
+                      isEn
+                        ? 'Open your account and security settings'
+                        : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
+                    }
+                    className="hidden lg:inline-flex items-center gap-2 border-l border-slate-200 pl-3 pr-2 py-1 rounded-r-lg text-xs text-slate-600 whitespace-nowrap hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+                  >
+                    <User className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                    <span className="font-semibold text-slate-800 max-w-[140px] truncate">
+                      {currentUser.displayName}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{roleLabel}</span>
+                    {deptScopeText && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-500">{deptScopeText}</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelfAccountModalOpen(true)}
+                    title={
+                      isEn
+                        ? `${currentUser.displayName} — Account & Security`
+                        : `${currentUser.displayName} — অ্যাকাউন্ট ও নিরাপত্তা`
+                    }
+                    aria-label={
+                      isEn
+                        ? 'Open your account and security settings'
+                        : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
+                    }
+                    className="inline-flex h-9 w-9 sm:w-auto lg:hidden items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white sm:px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+                  >
+                    <User className="h-4 w-4 shrink-0 text-teal-700" />
+                    <span className="hidden sm:inline max-w-[100px] truncate">
+                      {currentUser.displayName}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <div className="hidden lg:flex items-center gap-2 border-l border-slate-200 pl-3 text-xs text-slate-600 whitespace-nowrap">
                   <span className="font-semibold text-slate-800 max-w-[140px] truncate">
                     {currentUser.displayName}
                   </span>
@@ -1050,51 +1352,128 @@ export default function App() {
                       <span className="text-slate-500">{deptScopeText}</span>
                     </>
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelfAccountModalOpen(true)}
-                  title={
-                    isEn
-                      ? `${currentUser.displayName} — Account & Security`
-                      : `${currentUser.displayName} — অ্যাকাউন্ট ও নিরাপত্তা`
-                  }
-                  aria-label={
-                    isEn
-                      ? 'Open your account and security settings'
-                      : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
-                  }
-                  className="inline-flex md:hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => handleSignOut('user')}
+                aria-label={isEn ? 'Sign Out' : 'লগআউট'}
+                className="inline-flex h-9 w-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white sm:px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">{isEn ? 'Sign Out' : 'লগআউট'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile/Tablet Row 2: Contextual Month / Year / Lock / Live Sync */}
+          <div className="mt-2 flex items-center gap-1.5 border-t border-slate-100 pt-2 lg:hidden">
+            {(activeTab !== 'backup' &&
+              (activeTab !== 'settings' || settingsSubTab === 'monthly')) ? (
+              <>
+                <select
+                  aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                  className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
                 >
-                  <User className="h-3.5 w-3.5 shrink-0 text-teal-700" />
-                  <span className="hidden sm:inline max-w-[100px] truncate">
-                    {currentUser.displayName}
-                  </span>
-                </button>
+                  {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
+                    <option key={mName} value={idx + 1}>
+                      {mName}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  className="font-mono-num min-h-[38px] w-[88px] shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
+                >
+                  {Array.from(
+                    new Set([
+                      ...Array.from({length: 101}, (_, i) => 2000 + i),
+                      selectedYear,
+                    ])
+                  )
+                    .sort((a, b) => a - b)
+                    .map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                </select>
+
+                {data?.monthConfig && (() => {
+                  const isMonthLocked = Boolean(data.monthConfig.isLocked);
+                  const canOpenMonthly =
+                    canAccessNavTab(currentUser, 'settings') &&
+                    canAccessSettingsTab(currentUser, 'monthly');
+                  return (
+                    <button
+                      type="button"
+                      disabled={!canOpenMonthly}
+                      onClick={() => {
+                        if (!canOpenMonthly) return;
+                        setActiveTab('settings');
+                        setSettingsSubTab('monthly');
+                      }}
+                      aria-label={
+                        isMonthLocked
+                          ? isEn
+                            ? 'Locked month settings'
+                            : 'লকড মাসের সেটিংস'
+                          : isEn
+                            ? 'Open month settings'
+                            : 'খোলা মাসের সেটিংস'
+                      }
+                      className={`inline-flex h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap ${
+                        isMonthLocked
+                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                          : 'border-teal-200 bg-teal-50/70 text-teal-800'
+                      }`}
+                    >
+                      {isMonthLocked ? (
+                        <Lock className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <LockOpen className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {isMonthLocked ? (isEn ? 'Locked' : 'লকড') : (isEn ? 'Open' : 'খোলা')}
+                      </span>
+                    </button>
+                  );
+                })()}
               </>
             ) : (
-              <div className="hidden md:flex items-center gap-2 border-l border-slate-200 pl-3 text-xs text-slate-600 whitespace-nowrap">
-                <span className="font-semibold text-slate-800 max-w-[140px] truncate">
-                  {currentUser.displayName}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>{roleLabel}</span>
-                {deptScopeText && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-slate-500">{deptScopeText}</span>
-                  </>
-                )}
-              </div>
+              <span className="flex-1 text-xs text-slate-500 truncate">
+                {currentUser.displayName} · {roleLabel}
+              </span>
             )}
 
             <button
               type="button"
-              onClick={() => handleSignOut('user')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+              onClick={() => checkSyncRevision(true)}
+              disabled={syncStatus === 'syncing'}
+              aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
+              className="inline-flex h-[38px] w-[38px] sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 sm:px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{isEn ? 'Sign Out' : 'লগআউট'}</span>
+              <RefreshCw
+                className={`h-4 w-4 shrink-0 ${
+                  syncStatus === 'syncing'
+                    ? 'animate-spin text-teal-600'
+                    : syncStatus === 'offline'
+                      ? 'text-amber-500'
+                      : 'text-slate-500'
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {syncStatus === 'syncing'
+                  ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
+                  : syncStatus === 'offline'
+                    ? (isEn ? 'Offline' : 'অফলাইন')
+                    : (isEn ? 'Live' : 'লাইভ')}
+              </span>
             </button>
           </div>
         </header>
@@ -1155,7 +1534,7 @@ export default function App() {
               >
               {activeTab === 'dashboard' && canAccessNavTab(currentUser, 'dashboard') && (
                 <DashboardView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   monthConfig={data.monthConfig}
                   attendance={data.attendance}
@@ -1170,7 +1549,7 @@ export default function App() {
               )}
               {activeTab === 'employees' && canAccessNavTab(currentUser, 'employees') && (
                 <EmployeeManagementView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   departments={data.departments}
                   designations={data.designations || []}
                   salaryGrades={data.salaryGrades || []}
@@ -1210,12 +1589,14 @@ export default function App() {
               )}
               {activeTab === 'attendance' && canAccessNavTab(currentUser, 'attendance') && (
                 <AttendanceView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   monthConfig={data.monthConfig}
                   attendance={data.attendance}
                   shifts={data.shifts || []}
                   rosterEntries={data.rosterEntries || []}
+                  leaveRequests={data.leaveRequests || []}
+                  leaveTypes={data.leaveTypes || []}
                   salaryRows={salaryRows}
                   canManage={
                     currentUser.role === 'admin' ||
@@ -1235,11 +1616,16 @@ export default function App() {
                       ? () => handleSelectNav('leaves')
                       : undefined
                   }
+                  onOpenRoster={
+                    canAccessNavTab(currentUser, 'roster')
+                      ? () => handleNavigateModule({tab: 'roster', subTab: 'roster', employeeId: ''})
+                      : undefined
+                  }
                 />
               )}
               {activeTab === 'roster' && canAccessNavTab(currentUser, 'roster') && (
                 <RosterShiftModuleView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   departments={data.departments}
                   monthConfig={data.monthConfig}
@@ -1267,7 +1653,7 @@ export default function App() {
               )}
               {activeTab === 'leaves' && canAccessNavTab(currentUser, 'leaves') && (
                 <LeaveManagementView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   selectedYear={selectedYear}
                   quota={
@@ -1282,6 +1668,8 @@ export default function App() {
                   balances={data.leaveBalances || []}
                   leaveTypes={data.leaveTypes || []}
                   leaveCredits={data.leaveCredits || []}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
                   canManage={
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'leaves', 'manage')
@@ -1293,7 +1681,7 @@ export default function App() {
               )}
               {activeTab === 'ot' && canAccessNavTab(currentUser, 'ot') && (
                 <OtManagementView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   monthConfig={data.monthConfig}
                   salaryRows={salaryRows}
                   adjustments={data.adjustments}
@@ -1310,7 +1698,7 @@ export default function App() {
               )}
               {activeTab === 'bonus' && canAccessNavTab(currentUser, 'bonus') && (
                 <BonusManagementView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   monthConfig={data.monthConfig}
                   salaryRows={salaryRows}
                   adjustments={data.adjustments}
@@ -1327,7 +1715,7 @@ export default function App() {
               )}
               {activeTab === 'loans' && canAccessNavTab(currentUser, 'loans') && (
                 <LoanManagementView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   monthConfig={data.monthConfig}
                   loans={data.loans || []}
@@ -1342,7 +1730,7 @@ export default function App() {
               )}
               {activeTab === 'increments' && canAccessNavTab(currentUser, 'increments') && (
                 <IncrementManagementView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   departments={data.departments}
                   designations={data.designations}
@@ -1359,7 +1747,7 @@ export default function App() {
               )}
               {activeTab === 'adjustments' && canAccessNavTab(currentUser, 'adjustments') && (
                 <PayrollAdjustmentsModuleView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   monthConfig={data.monthConfig}
                   employees={data.employees}
                   salaryRows={salaryRows}
@@ -1379,7 +1767,7 @@ export default function App() {
               )}
               {activeTab === 'settlements' && canAccessNavTab(currentUser, 'settlements') && (
                 <SettlementManagementView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   settlements={data.settlements || []}
                   canManage={
@@ -1393,7 +1781,7 @@ export default function App() {
               )}
               {activeTab === 'salary-sheet' && canAccessNavTab(currentUser, 'salary-sheet') && (
                 <SalarySheetView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   monthConfig={data.monthConfig}
                   salaryRows={salaryRows}
                   employees={data.employees}
@@ -1415,6 +1803,7 @@ export default function App() {
                     (!currentUser.allowedDepartments || currentUser.allowedDepartments.length === 0)
                   }
                   deepLink={moduleDeepLink?.tab === 'salary-sheet' ? moduleDeepLink : null}
+                  onNavigateModule={handleNavigateModule}
                   onRefresh={fetchData}
                   onOpenPayslip={handleOpenPayslip}
                   onOpenEmployeeProfile={setProfileEmployeeId}
@@ -1422,7 +1811,7 @@ export default function App() {
               )}
               {activeTab === 'salary-slip' && canAccessNavTab(currentUser, 'salary-slip') && (
                 <SalarySlipView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   monthConfig={data.monthConfig}
                   salaryRows={salaryRows}
                   shifts={data.shifts || []}
@@ -1430,13 +1819,18 @@ export default function App() {
                   paymentMethods={data.paymentMethods || []}
                   companyPaymentAccounts={data.companyPaymentAccounts || []}
                   disbursements={data.disbursements || []}
+                  leaveBalances={data.leaveBalances || []}
+                  loans={data.loans || []}
+                  recurringItems={data.recurringItems || []}
+                  salaryArrears={data.salaryArrears || []}
+                  pfLedger={data.pfLedger || []}
                   initialEmployeeId={payslipEmpId}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
               )}
               {activeTab === 'disbursement' && canAccessNavTab(currentUser, 'disbursement') && (
                 <DisbursementModuleView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   monthConfig={data.monthConfig}
                   salaryRows={salaryRows}
                   shifts={data.shifts || []}
@@ -1462,7 +1856,7 @@ export default function App() {
               )}
               {activeTab === 'pf-tax' && canAccessNavTab(currentUser, 'pf-tax') && (
                 <PfTaxModuleView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   monthConfig={data.monthConfig}
                   employees={data.employees}
                   salaryRows={salaryRows}
@@ -1487,7 +1881,7 @@ export default function App() {
               )}
               {activeTab === 'reports' && canAccessNavTab(currentUser, 'reports') && (
                 <ReportsView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   employees={data.employees}
                   monthConfig={data.monthConfig}
                   salaryRows={salaryRows}
@@ -1521,7 +1915,7 @@ export default function App() {
               )}
               {activeTab === 'settings' && canAccessNavTab(currentUser, 'settings') && (
                 <SettingsView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   departments={data.departments}
                   designations={data.designations || []}
                   salaryGrades={data.salaryGrades || []}
@@ -1549,7 +1943,7 @@ export default function App() {
               )}
               {activeTab === 'backup' && canAccessNavTab(currentUser, 'backup') && (
                 <BackupRestoreView
-                  settings={data.settings}
+                  settings={effectiveSettings || data.settings}
                   auditLogs={data.auditLogs}
                   onRefresh={fetchData}
                 />
@@ -1564,7 +1958,7 @@ export default function App() {
       {data && (
         <GlobalEmployeeProfileOverlay
           employeeId={profileEmployeeId}
-          settings={data.settings}
+          settings={effectiveSettings || data.settings}
           employees={data.employees}
           departments={data.departments}
           designations={data.designations || []}
@@ -1689,6 +2083,7 @@ export default function App() {
         demoDbAvailable={Boolean(data?.onboarding?.demoDbAvailable)}
         onCompleted={async (_choice, msgText) => {
           setOnboardingBanner(msgText);
+          toast.success(msgText);
           await fetchData();
         }}
       />

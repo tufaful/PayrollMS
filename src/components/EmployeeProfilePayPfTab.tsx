@@ -1146,66 +1146,85 @@ export default function EmployeeProfilePayPfTab({
           </div>
 
           {showRecForm && canManagePayroll && (
-            <form onSubmit={handleAddRecurring} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={recForm.itemType}
-                  onChange={(e) => setRecForm({...recForm, itemType: e.target.value === 'deduction' ? 'deduction' : 'allowance'})}
-                  className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                >
-                  <option value="allowance">{isEn ? 'Allowance (+)' : 'ভাতা (+)'}</option>
-                  <option value="deduction">{isEn ? 'Deduction (-)' : 'কর্তন (-)'}</option>
-                </select>
-                <input
-                  type="text"
-                  value={recForm.name}
-                  onChange={(e) => setRecForm({...recForm, name: e.target.value})}
-                  placeholder={isEn ? 'Title (e.g., Tiffin)' : 'নাম (যেমন টিফিন)'}
-                  className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                />
-                <select
-                  value={recForm.calcMode}
-                  onChange={(e) => setRecForm({...recForm, calcMode: e.target.value === 'percent_basic' ? 'percent_basic' : 'fixed'})}
-                  className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                >
-                  <option value="fixed">{isEn ? `Fixed (${currSym})` : `নির্দিষ্ট (${currSym})`}</option>
-                  <option value="percent_basic">{isEn ? '% Basic' : '% বেসিক'}</option>
-                </select>
-                <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={recForm.amount}
-                  onChange={(e) => setRecForm({...recForm, amount: e.target.value})}
-                  placeholder={isEn ? 'Amount' : 'পরিমাণ'}
-                  className="font-mono-num rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                />
-                <input
-                  type="month"
-                  value={recForm.startMonthKey}
-                  onChange={(e) => setRecForm({...recForm, startMonthKey: e.target.value})}
-                  className="font-mono-num rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                />
-                <input
-                  type="month"
-                  value={recForm.endMonthKey}
-                  onChange={(e) => setRecForm({...recForm, endMonthKey: e.target.value})}
-                  placeholder={isEn ? 'End (optional)' : 'শেষ (ঐচ্ছিক)'}
-                  className="font-mono-num rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                />
+            <form onSubmit={handleAddRecurring} className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Type' : 'ধরন'}</label>
+                  <select
+                    value={recForm.itemType}
+                    onChange={(e) => setRecForm({...recForm, itemType: e.target.value === 'deduction' ? 'deduction' : 'allowance'})}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="allowance">{isEn ? 'Allowance (+)' : 'ভাতা (+)'}</option>
+                    <option value="deduction">{isEn ? 'Deduction (-)' : 'কর্তন (-)'}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Title' : 'বিবরণ'}</label>
+                  <input
+                    type="text"
+                    value={recForm.name}
+                    onChange={(e) => setRecForm({...recForm, name: e.target.value})}
+                    placeholder={isEn ? 'e.g., Tiffin' : 'যেমন টিফিন'}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Mode' : 'পদ্ধতি'}</label>
+                  <select
+                    value={recForm.calcMode}
+                    onChange={(e) => setRecForm({...recForm, calcMode: e.target.value === 'percent_basic' ? 'percent_basic' : 'fixed'})}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="fixed">{isEn ? `Fixed (${currSym})` : `নির্দিষ্ট (${currSym})`}</option>
+                    <option value="percent_basic">{isEn ? '% Basic' : '% বেসিক'}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                    {recForm.calcMode === 'percent_basic' ? (isEn ? 'Rate (%)' : 'হার (%)') : isEn ? `Amount (${currSym})` : `পরিমাণ (${currSym})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={recForm.amount}
+                    onChange={(e) => setRecForm({...recForm, amount: e.target.value})}
+                    placeholder="0.00"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Start Month' : 'শুরুর মাস'}</label>
+                  <input
+                    type="month"
+                    value={recForm.startMonthKey}
+                    onChange={(e) => setRecForm({...recForm, startMonthKey: e.target.value})}
+                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'End (optional)' : 'শেষ (ঐচ্ছিক)'}</label>
+                  <input
+                    type="month"
+                    value={recForm.endMonthKey}
+                    onChange={(e) => setRecForm({...recForm, endMonthKey: e.target.value})}
+                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowRecForm(false)}
-                  className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded bg-teal-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                  className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                 >
                   {isEn ? 'Save' : 'সংরক্ষণ'}
                 </button>
@@ -1287,43 +1306,52 @@ export default function EmployeeProfilePayPfTab({
           </div>
 
           {showArrForm && canManagePayroll && (
-            <form onSubmit={handleAddArrear} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2 text-xs">
-              <div className="grid grid-cols-2 gap-2">
+            <form onSubmit={handleAddArrear} className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Target Month' : 'বেতনের মাস'}</label>
+                  <input
+                    type="month"
+                    value={arrForm.targetMonthKey}
+                    onChange={(e) => setArrForm({...arrForm, targetMonthKey: e.target.value})}
+                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? `Amount (${currSym})` : `পরিমাণ (${currSym})`}</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={arrForm.amount}
+                    onChange={(e) => setArrForm({...arrForm, amount: e.target.value})}
+                    placeholder="0.00"
+                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">{isEn ? 'Reason / Reference' : 'কারণ / তথ্য'}</label>
                 <input
-                  type="month"
-                  value={arrForm.targetMonthKey}
-                  onChange={(e) => setArrForm({...arrForm, targetMonthKey: e.target.value})}
-                  className="font-mono-num rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                />
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={arrForm.amount}
-                  onChange={(e) => setArrForm({...arrForm, amount: e.target.value})}
-                  placeholder={isEn ? `Arrear Amount (${currSym})` : `বকেয়ার পরিমাণ (${currSym})`}
-                  className="font-mono-num rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                  type="text"
+                  value={arrForm.note}
+                  onChange={(e) => setArrForm({...arrForm, note: e.target.value})}
+                  placeholder={isEn ? 'e.g., Backdated increment' : 'যেমন আগের মাসের বকেয়া'}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
                 />
               </div>
-              <input
-                type="text"
-                value={arrForm.note}
-                onChange={(e) => setArrForm({...arrForm, note: e.target.value})}
-                placeholder={isEn ? 'Reason / reference (e.g., Backdated increment)' : 'কারণ (যেমন আগের মাসের বকেয়া)'}
-                className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-              />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowArrForm(false)}
-                  className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded bg-teal-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                  className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                 >
                   {isEn ? 'Save' : 'সংরক্ষণ'}
                 </button>

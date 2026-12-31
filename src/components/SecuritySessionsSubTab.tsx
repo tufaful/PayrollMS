@@ -79,6 +79,11 @@ function getLoginEventDisplay(
         label: isEn ? 'Signed Out' : 'লগআউট',
         toneClass: 'text-slate-600',
       };
+    case 'IDLE_LOGOUT':
+      return {
+        label: isEn ? 'Idle Auto-Logout' : 'নিষ্ক্রিয়তায় অটো-লগআউট',
+        toneClass: 'text-amber-700',
+      };
     case 'SESSION_REVOKED':
       return {
         label: isEn ? 'Session Revoked' : 'সেশন বাতিল',
@@ -88,6 +93,36 @@ function getLoginEventDisplay(
       return {
         label: isEn ? 'Password Changed' : 'পাসওয়ার্ড পরিবর্তন',
         toneClass: 'text-teal-700',
+      };
+    case 'TOTP_ENABLED':
+      return {
+        label: isEn ? '2FA Enabled' : '২এফএ চালু হয়েছে',
+        toneClass: 'text-teal-700',
+      };
+    case 'TOTP_DISABLED':
+      return {
+        label: isEn ? '2FA Disabled' : '২এফএ বন্ধ হয়েছে',
+        toneClass: 'text-amber-700',
+      };
+    case 'TOTP_RESET':
+      return {
+        label: isEn ? '2FA Reset by Admin' : 'অ্যাডমিন ২এফএ রিসেট',
+        toneClass: 'text-rose-700',
+      };
+    case 'TOTP_BACKUP_USED':
+      return {
+        label: isEn ? 'Backup Code Used' : 'ব্যাকআপ কোড ব্যবহৃত',
+        toneClass: 'text-teal-700',
+      };
+    case 'REAUTH_SUCCESS':
+      return {
+        label: isEn ? 'Action Re-verified' : 'সংবেদনশীল যাচাই সফল',
+        toneClass: 'text-emerald-700',
+      };
+    case 'REAUTH_FAILED':
+      return {
+        label: isEn ? 'Re-verify Failed' : 'সংবেদনশীল যাচাই ব্যর্থ',
+        toneClass: 'text-rose-700',
       };
     default:
       return {label: eventType, toneClass: 'text-slate-700'};
@@ -377,7 +412,14 @@ export default function SecuritySessionsSubTab({language}: SecuritySessionsSubTa
                 <option value="LOGIN_FAILED">{isEn ? 'Failed Attempts' : 'ব্যর্থ চেষ্টা'}</option>
                 <option value="ACCOUNT_LOCKED">{isEn ? 'Account Locked' : 'অ্যাকাউন্ট লক'}</option>
                 <option value="PASSWORD_CHANGED">{isEn ? 'Password Changed' : 'পাসওয়ার্ড পরিবর্তন'}</option>
+                <option value="TOTP_ENABLED">{isEn ? '2FA Enabled' : '২এফএ চালু'}</option>
+                <option value="TOTP_DISABLED">{isEn ? '2FA Disabled' : '২এফএ বন্ধ'}</option>
+                <option value="TOTP_RESET">{isEn ? '2FA Reset' : '২এফএ রিসেট'}</option>
+                <option value="TOTP_BACKUP_USED">{isEn ? 'Backup Code Used' : 'ব্যাকআপ কোড'}</option>
+                <option value="REAUTH_SUCCESS">{isEn ? 'Re-verify Success' : 'যাচাই সফল'}</option>
+                <option value="REAUTH_FAILED">{isEn ? 'Re-verify Failed' : 'যাচাই ব্যর্থ'}</option>
                 <option value="SESSION_REVOKED">{isEn ? 'Session Revoked' : 'সেশন বাতিল'}</option>
+                <option value="IDLE_LOGOUT">{isEn ? 'Idle Auto-Logout' : 'নিষ্ক্রিয়তায় লগআউট'}</option>
                 <option value="LOGOUT">{isEn ? 'Signed Out' : 'লগআউট'}</option>
               </select>
             ) : (

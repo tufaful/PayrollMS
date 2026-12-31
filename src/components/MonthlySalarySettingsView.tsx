@@ -188,18 +188,26 @@ export default function MonthlySalarySettingsView({
           lock: !monthConfig.isLocked,
         }),
       });
-      if (res.ok) {
-        setMessage(
-          !monthConfig.isLocked
-            ? isEn
-              ? 'This month payroll has been finalized and locked.'
-              : 'এই মাসের বেতন হিসাব চূড়ান্ত ও লক করা হয়েছে।'
-            : isEn
-              ? 'This month payroll has been unlocked for editing.'
-              : 'এই মাসের বেতন হিসাব সম্পাদনার জন্য আনলক করা হয়েছে।'
+      const data = (await res.json().catch(() => ({}))) as {error?: string};
+      if (!res.ok) {
+        setErrorMsg(
+          data.error ||
+            (isEn
+              ? 'Could not update month lock status. Identity verification may have been cancelled.'
+              : 'মাসের লক অবস্থা পরিবর্তন করা যায়নি।')
         );
-        await onRefresh();
+        return;
       }
+      setMessage(
+        !monthConfig.isLocked
+          ? isEn
+            ? 'This month payroll has been finalized and locked.'
+            : 'এই মাসের বেতন হিসাব চূড়ান্ত ও লক করা হয়েছে।'
+          : isEn
+            ? 'This month payroll has been unlocked for editing.'
+            : 'এই মাসের বেতন হিসাব সম্পাদনার জন্য আনলক করা হয়েছে।'
+      );
+      await onRefresh();
     } finally {
       setSaving(false);
     }
@@ -661,8 +669,12 @@ export default function MonthlySalarySettingsView({
 
       {/* Selective Cleanup Modal */}
       {cleanupModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-hidden no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-950">
                 {isEn ? 'Selective Monthly Record Reset' : 'সিলেক্টিভ মাসিক রেকর্ড রিসেট'} (
@@ -849,7 +861,7 @@ export default function MonthlySalarySettingsView({
               <div key={log.id} className="flex items-center justify-between py-2 gap-4">
                 <span className="text-slate-800">{log.details}</span>
                 <span className="font-mono-num shrink-0 text-slate-400">
-                  {new Date(log.createdAt).toLocaleString('en-GB')}
+                  {new Date(log.createdAt).toLocaleString(isEn ? 'en-US' : 'bn-BD')}
                 </span>
               </div>
             ))}

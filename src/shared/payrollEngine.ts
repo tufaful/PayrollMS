@@ -228,6 +228,9 @@ export interface AuthUser {
   failedLoginAttempts: number;
   lockedUntil: string | null;
   lastLoginAt: string | null;
+  totpEnabled?: boolean;
+  totpBackupCodesRemaining?: number;
+  totpEnabledAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -254,8 +257,15 @@ export type LoginEventType =
   | 'LOGIN_FAILED'
   | 'ACCOUNT_LOCKED'
   | 'LOGOUT'
+  | 'IDLE_LOGOUT'
   | 'SESSION_REVOKED'
-  | 'PASSWORD_CHANGED';
+  | 'PASSWORD_CHANGED'
+  | 'TOTP_ENABLED'
+  | 'TOTP_DISABLED'
+  | 'TOTP_RESET'
+  | 'TOTP_BACKUP_USED'
+  | 'REAUTH_SUCCESS'
+  | 'REAUTH_FAILED';
 
 export interface LoginHistoryEntry {
   id: number;
@@ -285,6 +295,8 @@ export interface BankAdviceSettings {
   defaultFooterNote?: string;
 }
 
+export const IDLE_TIMEOUT_OPTIONS = [0, 5, 10, 15, 30, 60] as const;
+
 export interface AppSettings {
   factoryName: string;
   factoryAddress: string;
@@ -303,6 +315,7 @@ export interface AppSettings {
   currency: string;
   currencySymbol?: string;
   language: AppLanguage;
+  idleTimeoutMinutes?: number;
   bankAdvice?: BankAdviceSettings;
 }
 

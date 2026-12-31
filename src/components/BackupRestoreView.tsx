@@ -458,7 +458,7 @@ export default function BackupRestoreView({
           setErrorMsg(
             isEn
               ? 'Invalid JSON backup file! Please select a valid Corporate Payroll JSON backup.'
-              : 'অবৈধ JSON ব্যাকআপ ফাইল! সঠিক Garments Payroll JSON ব্যাকআপ নির্বাচন করুন।'
+              : 'অবৈধ JSON ব্যাকআপ ফাইল! সঠিক Corporate Payroll JSON ব্যাকআপ নির্বাচন করুন।'
           );
           return;
         }
@@ -687,14 +687,14 @@ export default function BackupRestoreView({
                 ? 'Download a live SQLite database snapshot (.db) for exact server backups, or export a portable JSON backup file.'
                 : 'সার্ভারের সরাসরি SQLite ডাটাবেস ফাইল (.db) ডাউনলোড করুন অথবা পোর্টেবল JSON ব্যাকআপ সংরক্ষণ করুন।'}
             </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 pt-0.5">
               <button
                 type="button"
                 disabled={downloadingFormat !== null}
                 onClick={handleDownloadDbBackup}
-                className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
               >
-                <Database className="h-4 w-4" />
+                <Database className="h-4 w-4 shrink-0" />
                 {downloadingFormat === 'db'
                   ? isEn
                     ? 'Preparing (.db)...'
@@ -707,9 +707,9 @@ export default function BackupRestoreView({
                 type="button"
                 disabled={downloadingFormat !== null}
                 onClick={handleDownloadJsonBackup}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
                 {downloadingFormat === 'json'
                   ? isEn
                     ? 'Exporting...'
@@ -816,7 +816,7 @@ export default function BackupRestoreView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center shrink-0">
             <button
               type="button"
               onClick={() =>
@@ -829,7 +829,7 @@ export default function BackupRestoreView({
                   auditAndLocks: false,
                 })
               }
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              className="col-span-2 sm:col-span-1 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               {isEn ? 'Monthly Transactions Only' : 'শুধু মাসিক লেনদেন'}
             </button>
@@ -845,7 +845,7 @@ export default function BackupRestoreView({
                   auditAndLocks: true,
                 })
               }
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               {isEn ? 'Select All' : 'সব নির্বাচন করুন'}
             </button>
@@ -856,7 +856,7 @@ export default function BackupRestoreView({
                 setSelectedCats(INITIAL_RESET_CATEGORIES);
                 setScopeMonthKey('ALL');
               }}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
             >
               {isEn ? 'Clear Selection' : 'বাতিল করুন'}
             </button>
@@ -1038,7 +1038,7 @@ export default function BackupRestoreView({
                     <td className="font-mono-num px-3 py-2 text-slate-600">{log.action}</td>
                     <td className="px-3 py-2 text-slate-800">{log.details}</td>
                     <td className="font-mono-num px-3 py-2 text-right text-slate-400">
-                      {new Date(log.createdAt).toLocaleString('en-GB')}
+                      {new Date(log.createdAt).toLocaleString(isEn ? 'en-US' : 'bn-BD')}
                     </td>
                   </tr>
                 ))}

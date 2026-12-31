@@ -12,7 +12,9 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
@@ -445,6 +447,13 @@ export default function DailyInOutSheet({
       );
     });
   }, [computedRows, search, deptFilter, shiftFilter, lateFilter]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const inOutResetKey = `${monthConfig.monthKey}|${selectedDay}|${search}|${deptFilter}|${shiftFilter}|${lateFilter}`;
+  const inOutPagination = usePagination(filteredRows, {
+    resetKey: inOutResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const dayKpis = useMemo(() => {
     let presentCount = 0;
@@ -979,53 +988,52 @@ export default function DailyInOutSheet({
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+          <div ref={tableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[360px] print:max-h-none print:overflow-visible">
+            <table className="w-full border-separate border-spacing-0 text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
-                  <th className="sticky left-0 z-20 min-w-[190px] border-r border-slate-200 bg-slate-50 px-3 py-2.5">
+                <tr className="bg-slate-50 text-slate-600 font-semibold">
+                  <th className="sticky left-0 lg:top-0 z-30 min-w-[190px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5">
                     {isEn ? 'Employee (ID & Name)' : 'শ্রমিক (ID ও নাম)'}
                   </th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">
                     {isEn ? 'Assigned Shift & Grace' : 'নির্ধারিত শিফট ও গ্রেস'}
                   </th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'Status' : 'স্ট্যাটাস'}</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'IN Time' : 'ইন টাইম (IN)'}</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'OUT Time' : 'আউট টাইম (OUT)'}</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'Late' : 'বিলম্ব (Late)'}</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'Status' : 'স্ট্যাটাস'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'IN Time' : 'ইন টাইম (IN)'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'OUT Time' : 'আউট টাইম (OUT)'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'Late' : 'বিলম্ব (Late)'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap">
                     {isEn ? 'Net Work Hours' : 'নিট কর্মঘণ্টা'}
                   </th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">
                     {isEn ? 'Reg OT (hrs)' : 'Reg OT (ঘ.)'}
                   </th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">
                     {isEn ? 'Hol OT (hrs)' : 'Hol OT (ঘ.)'}
                   </th>
-                  <th className="px-2 py-2.5 text-center whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center whitespace-nowrap">
                     {isEn ? 'Clear' : 'মুছুন'}
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredRows.map(({emp, shift, isWeeklyOff, draft, metrics, isDirty}) => {
+              <tbody className="[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0">
+                {inOutPagination.pagedItems.map(({emp, shift, isWeeklyOff, draft, metrics, isDirty}) => {
                   const isAbsent = draft.status === 'A';
                   const hasBothTimes = Boolean(draft.inTime && draft.outTime);
                   const isLate = !isAbsent && metrics.lateMinutes > 0;
+                  const rowBg = isDirty
+                    ? 'bg-teal-50'
+                    : isAbsent
+                      ? 'bg-rose-50'
+                      : isLate
+                        ? 'bg-amber-50'
+                        : 'bg-white';
                   return (
                     <tr
                       key={emp.employeeId}
-                      className={`${
-                        isDirty
-                          ? 'bg-teal-50/35'
-                          : isAbsent
-                            ? 'bg-rose-50/30'
-                            : isLate
-                              ? 'bg-amber-50/35'
-                              : 'hover:bg-slate-50/70'
-                      }`}
+                      className={`group ${rowBg} hover:bg-slate-50`}
                     >
-                      <td className="sticky left-0 z-10 border-r border-slate-200 bg-white px-3 py-2">
+                      <td className={`sticky left-0 z-10 border-r border-slate-200 ${rowBg} group-hover:bg-slate-50 px-3 py-2`}>
                         <div className="flex items-center gap-1.5">
                           <ClickableWorkerTrigger
                             employeeId={emp.employeeId}
@@ -1212,6 +1220,22 @@ export default function DailyInOutSheet({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {filteredRows.length > 0 && (
+          <div className="px-3 pb-3 sm:px-4 print:hidden">
+            <TablePagination
+              page={inOutPagination.page}
+              pageSize={inOutPagination.pageSize}
+              totalItems={inOutPagination.totalItems}
+              totalPages={inOutPagination.totalPages}
+              startIndex={inOutPagination.startIndex}
+              endIndex={inOutPagination.endIndex}
+              onPageChange={inOutPagination.setPage}
+              onPageSizeChange={inOutPagination.setPageSize}
+              isEn={isEn}
+              className="mt-0"
+            />
           </div>
         )}
       </div>

@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import {formatMonthLabel} from '../shared/formatters';
 import {
   round2,
@@ -702,6 +702,7 @@ export async function generateOtTemplateXlsx(params: {
 
   const isEn = settings.language === 'en';
   const monthLabel = formatMonthLabel(monthConfig.year, monthConfig.month, settings.language);
+  const {default: ExcelJS} = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = settings.factoryName || 'Overtime Management';
   workbook.created = new Date();
@@ -912,6 +913,7 @@ export async function generateBonusTemplateXlsx(params: {
   const adjMap = new Map<string, MonthlyAdjustment>();
   adjustments.forEach((a) => adjMap.set(a.employeeId, a));
 
+  const {default: ExcelJS} = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = settings.factoryName || 'Bonus & Allowance Management';
   workbook.created = new Date();

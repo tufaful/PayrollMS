@@ -800,35 +800,35 @@ export default function DashboardView({
         <div
           role="tablist"
           aria-label={isEn ? 'Dashboard view mode' : 'ড্যাশবোর্ড মোড'}
-          className="inline-flex w-fit items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1"
+          className="grid w-full grid-cols-2 sm:inline-flex sm:w-fit items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1"
         >
           <button
             type="button"
             role="tab"
             aria-selected={dashboardMode === 'daily'}
             onClick={() => setDashboardMode('daily')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               dashboardMode === 'daily'
                 ? 'bg-white text-teal-800 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <CalendarDays className="h-3.5 w-3.5" />
-            {isEn ? 'Daily Overview' : 'দৈনিক ড্যাশবোর্ড'}
+            <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{isEn ? 'Daily Overview' : 'দৈনিক ড্যাশবোর্ড'}</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={dashboardMode === 'monthly'}
             onClick={() => setDashboardMode('monthly')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               dashboardMode === 'monthly'
                 ? 'bg-white text-teal-800 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Wallet className="h-3.5 w-3.5" />
-            {isEn ? 'Monthly Payroll' : 'মাসিক সারসংক্ষেপ'}
+            <Wallet className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{isEn ? 'Monthly Payroll' : 'মাসিক সারসংক্ষেপ'}</span>
           </button>
         </div>
 

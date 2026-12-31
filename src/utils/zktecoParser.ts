@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import {excelSerialToDateParts, readSpreadsheetWorkbook} from './spreadsheet';
 import type {Employee, RosterEntry, ShiftDefinition} from '../shared/payrollEngine';
 
 export type ZkDetectedFormat =
@@ -207,7 +207,7 @@ export function parseFlexibleDateTime(
 
   // Excel serial date (e.g., 46357 or 46357.345138889)
   if (typeof val === 'number' && Number.isFinite(val) && val > 25000 && val < 90000) {
-    const parsed = XLSX.SSF.parse_date_code(val);
+    const parsed = excelSerialToDateParts(val);
     if (parsed && isValidYmd(parsed.y, parsed.m, parsed.d)) {
       const date = formatYmd(parsed.y, parsed.m, parsed.d);
       const frac = val - Math.floor(val);
@@ -1000,7 +1000,7 @@ function summarizePunchEvents(
  * Main entry point: parses original ZKTeco `.dat` / `.txt` USB logs as well as
  * ZKBioTime / ZKTime.Net / Attendance Management `.xlsx`, `.xls`, `.csv`, `.tsv` files.
  */
-export function parseZktecoPunchFile(params: {
+export async function parseZktecoPunchFile(params: {
   fileName: string;
   buffer: ArrayBuffer;
   employees: Employee[];
@@ -1009,7 +1009,7 @@ export function parseZktecoPunchFile(params: {
   isEn?: boolean;
   shifts?: ShiftDefinition[];
   rosterEntries?: RosterEntry[];
-}): ZkParseResult {
+}): Promise<ZkParseResult> {
   const {
     fileName,
     buffer,
@@ -1087,23 +1087,21 @@ export function parseZktecoPunchFile(params: {
     }
   }
 
-  // 2. Tabular files (.xlsx, .xls, .csv, .tsv, or headered .txt) via SheetJS
+  // 2. Tabular files (.xlsx, .csv, .tsv, or headered .txt) via safe ExcelJS / pure-JS CSV parser
   let rows: unknown[][] = [];
   try {
-    const workbook = isBinaryExcel
-      ? XLSX.read(new Uint8Array(buffer), {type: 'array', cellDates: false})
-      : XLSX.read(decodeTextBuffer(buffer), {type: 'string', raw: true});
-    const firstSheetName = workbook.SheetNames[0];
+    const workbook = await readSpreadsheetWorkbook(buffer, fileName);
+    const firstSheetName = workbook.sheetNames[0];
     if (!firstSheetName) {
       throw new Error('Empty workbook');
     }
-    const worksheet = workbook.Sheets[firstSheetName];
-    rows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {header: 1, defval: ''});
-  } catch {
+    rows = workbook.sheets[firstSheetName] || [];
+  } catch (err) {
+    const isLegacyXls = err instanceof Error && err.message === 'LEGACY_XLS_UNSUPPORTED';
     return {
       detectedFormat: 'generic_csv_excel',
-      detectedFormatLabelBn: 'অজানা ফাইল ফরম্যাট',
-      detectedFormatLabelEn: 'Unknown File Format',
+      detectedFormatLabelBn: isLegacyXls ? 'পুরোনো .xls ফরম্যাট' : 'অজানা ফাইল ফরম্যাট',
+      detectedFormatLabelEn: isLegacyXls ? 'Legacy .xls Format' : 'Unknown File Format',
       totalRawLines: 0,
       validPunchEvents: 0,
       skippedSupersededCount: 0,
@@ -1112,9 +1110,13 @@ export function parseZktecoPunchFile(params: {
       otherMonthKeys: [],
       unmatchedIdentifiers: [],
       singlePunchCount: 0,
-      parseError: isEn
-        ? 'Could not read the file. Please upload a valid ZKTeco (.dat, .txt) or Excel/CSV (.xlsx, .xls, .csv) punch file.'
-        : 'ফাইলটি পড়া যায়নি। সঠিক ZKTeco (.dat, .txt) অথবা Excel/CSV (.xlsx, .xls, .csv) পাঞ্চ ফাইল আপলোড করুন।',
+      parseError: isLegacyXls
+        ? isEn
+          ? 'Legacy .xls format is disabled for security. Please re-save the file as .xlsx or .csv and upload again.'
+          : 'নিরাপত্তার জন্য পুরোনো .xls ফরম্যাট বন্ধ রাখা হয়েছে। ফাইলটি .xlsx বা .csv হিসেবে সেভ করে আবার আপলোড করুন।'
+        : isEn
+          ? 'Could not read the file. Please upload a valid ZKTeco (.dat, .txt) or Excel/CSV (.xlsx, .csv) punch file.'
+          : 'ফাইলটি পড়া যায়নি। সঠিক ZKTeco (.dat, .txt) অথবা Excel/CSV (.xlsx, .csv) পাঞ্চ ফাইল আপলোড করুন।',
     };
   }
 

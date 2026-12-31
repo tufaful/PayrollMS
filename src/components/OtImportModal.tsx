@@ -8,7 +8,10 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState, type ChangeEvent} from 'react';
-import * as XLSX from 'xlsx';
+import {
+  readSpreadsheetWorkbook,
+  type ParsedSpreadsheetWorkbook,
+} from '../utils/spreadsheet';
 import {apiFetch} from '../utils/authClient';
 import {formatHours, formatMonthLabel} from '../shared/formatters';
 import {
@@ -52,7 +55,7 @@ export default function OtImportModal({
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
 
   const [fileName, setFileName] = useState('');
-  const [workbookRef, setWorkbookRef] = useState<XLSX.WorkBook | null>(null);
+  const [workbookRef, setWorkbookRef] = useState<ParsedSpreadsheetWorkbook | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState('');
   const [rawMatrix, setRawMatrix] = useState<unknown[][]>([]);
@@ -120,13 +123,12 @@ export default function OtImportModal({
   const skippedExistingRows = validRows.filter((r) => r.isSkippedAll);
   const invalidRows = parseResult.rows.filter((r) => !r.isValid);
 
-  const loadSheetIntoState = (wb: XLSX.WorkBook, sheetName: string) => {
-    const ws = wb.Sheets[sheetName];
-    if (!ws) {
+  const loadSheetIntoState = (wb: ParsedSpreadsheetWorkbook, sheetName: string) => {
+    const matrix = wb.sheets[sheetName];
+    if (!matrix) {
       setRawMatrix([]);
       return;
     }
-    const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {header: 1, defval: ''});
     if (matrix.length < 2) {
       setRawMatrix([]);
       setErrorMsg(
@@ -197,24 +199,32 @@ export default function OtImportModal({
     setFileName(file.name);
 
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const buffer = ev.target?.result;
-        const wb = XLSX.read(buffer, {type: 'array'});
-        if (!wb.SheetNames || wb.SheetNames.length === 0) {
+        if (!(buffer instanceof ArrayBuffer)) {
+          throw new Error('Invalid buffer');
+        }
+        const wb = await readSpreadsheetWorkbook(buffer, file.name);
+        if (!wb.sheetNames || wb.sheetNames.length === 0) {
           setErrorMsg(
             isEn ? 'No sheets found in the uploaded file.' : 'ফাইলে কোনো শিট পাওয়া যায়নি।'
           );
           return;
         }
         setWorkbookRef(wb);
-        setSheetNames(wb.SheetNames);
-        loadSheetIntoState(wb, wb.SheetNames[0]);
-      } catch {
+        setSheetNames(wb.sheetNames);
+        loadSheetIntoState(wb, wb.sheetNames[0]);
+      } catch (err) {
+        const isLegacyXls = err instanceof Error && err.message === 'LEGACY_XLS_UNSUPPORTED';
         setErrorMsg(
-          isEn
-            ? 'Could not read the Excel/CSV file. Please upload a valid .xlsx, .xls, or .csv file.'
-            : 'Excel/CSV ফাইলটি পড়া যায়নি। সঠিক .xlsx, .xls বা .csv ফাইল আপলোড করুন।'
+          isLegacyXls
+            ? isEn
+              ? 'Legacy .xls format is disabled for security. Please re-save as .xlsx or .csv and upload again.'
+              : 'নিরাপত্তার জন্য পুরোনো .xls ফরম্যাট বন্ধ রাখা হয়েছে। ফাইলটি .xlsx বা .csv হিসেবে সেভ করে আবার আপলোড করুন।'
+            : isEn
+              ? 'Could not read the Excel/CSV file. Please upload a valid .xlsx or .csv file.'
+              : 'Excel/CSV ফাইলটি পড়া যায়নি। সঠিক .xlsx বা .csv ফাইল আপলোড করুন।'
         );
       }
     };
@@ -407,7 +417,7 @@ export default function OtImportModal({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.csv"
                 onChange={handleFileChange}
                 className="hidden"
               />

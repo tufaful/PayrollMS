@@ -662,7 +662,7 @@ export default function EmployeeFormModal({
                     ) : (
                       <label
                         htmlFor="worker-photo-file-input"
-                        className="flex h-28 w-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white hover:border-teal-600 hover:bg-teal-50/40 transition-colors p-2 text-center"
+                        className="group flex h-28 w-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white hover:border-teal-600 hover:bg-teal-50/40 transition-colors p-2 text-center"
                       >
                         <Camera className="h-7 w-7 text-slate-400 group-hover:text-teal-700 mb-1" />
                         <span className="text-[11px] font-semibold text-slate-700 group-hover:text-teal-800 leading-tight">
@@ -674,7 +674,7 @@ export default function EmployeeFormModal({
                               ? 'Upload Photo'
                               : 'ছবি আপলোড'}
                         </span>
-                        <span className="text-[9px] text-slate-400 mt-0.5">
+                        <span className="text-[10px] text-slate-400 mt-0.5">
                           {isEn ? 'Auto-compressed' : 'অটো-কম্প্রেসড'}
                         </span>
                         <input

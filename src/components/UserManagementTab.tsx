@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  ShieldOff,
   Trash2,
   Users,
   X,
@@ -25,6 +26,7 @@ import {
   fetchUsersAndRoles,
   forceUserPasswordReset,
   getRoleDisplayLabel,
+  resetUserTwoFactor,
   revokeUserSessions,
   toggleUserStatus,
   unlockUserAccount,
@@ -125,6 +127,8 @@ export default function UserManagementTab({
   const [deleting, setDeleting] = useState(false);
   const [revokeUserTarget, setRevokeUserTarget] = useState<AuthUser | null>(null);
   const [revokingUser, setRevokingUser] = useState(false);
+  const [reset2faTarget, setReset2faTarget] = useState<AuthUser | null>(null);
+  const [resetting2fa, setResetting2fa] = useState(false);
 
   const loadUsersAndRoles = useCallback(async () => {
     setLoading(true);
@@ -480,6 +484,34 @@ export default function UserManagementTab({
     }
   };
 
+  const handleConfirmReset2fa = async () => {
+    if (!reset2faTarget) return;
+    setResetting2fa(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const updated = await resetUserTwoFactor(reset2faTarget.id);
+      setUsers(updated);
+      setSuccessMsg(
+        isEn
+          ? `Two-factor authentication has been reset for "${reset2faTarget.username}".`
+          : `"${reset2faTarget.username}" অ্যাকাউন্টের ২এফএ (2FA) রিসেট করা হয়েছে।`
+      );
+      setReset2faTarget(null);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to reset 2FA.'
+            : '২এফএ রিসেট করা যায়নি।'
+      );
+      setReset2faTarget(null);
+    } finally {
+      setResetting2fa(false);
+    }
+  };
+
   const resolveRoleLabel = (u: AuthUser): string => {
     const def = roleMap.get(u.role);
     if (def) return isEn ? def.nameEn : def.nameBn;
@@ -504,7 +536,7 @@ export default function UserManagementTab({
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 self-start lg:self-auto">
+        <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-lg bg-slate-100 p-1 self-stretch lg:self-auto">
           <button
             type="button"
             onClick={() => {
@@ -512,13 +544,14 @@ export default function UserManagementTab({
               setErrorMsg('');
               setSuccessMsg('');
             }}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate ${
               subTab === 'users'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {isEn ? 'Users Directory' : 'ইউজার তালিকা'}
+            <span className="sm:hidden">{isEn ? 'Users' : 'ইউজার'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Users Directory' : 'ইউজার তালিকা'}</span>
           </button>
           <button
             type="button"
@@ -527,13 +560,14 @@ export default function UserManagementTab({
               setErrorMsg('');
               setSuccessMsg('');
             }}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate ${
               subTab === 'roles'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {isEn ? 'Roles & Permissions' : 'রোল ও পারমিশন'}
+            <span className="sm:hidden">{isEn ? 'Roles' : 'রোল'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Roles & Permissions' : 'রোল ও পারমিশন'}</span>
           </button>
           <button
             type="button"
@@ -542,13 +576,14 @@ export default function UserManagementTab({
               setErrorMsg('');
               setSuccessMsg('');
             }}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate ${
               subTab === 'security'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {isEn ? 'Sessions & Logs' : 'সেশন ও লগ'}
+            <span className="sm:hidden">{isEn ? 'Logs' : 'লগ'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Sessions & Logs' : 'সেশন ও লগ'}</span>
           </button>
         </div>
       </div>
@@ -771,6 +806,11 @@ export default function UserManagementTab({
                                 · {isEn ? 'Password reset pending' : 'পাসওয়ার্ড পরিবর্তন বাকি'}
                               </span>
                             )}
+                            {u.totpEnabled && (
+                              <span className="font-semibold text-teal-700">
+                                · {isEn ? '2FA On' : '২এফএ চালু'}
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -869,6 +909,21 @@ export default function UserManagementTab({
                                 {isEn ? 'Reset' : 'রিসেট'}
                               </button>
                             )}
+                            {!isSelf && u.totpEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => setReset2faTarget(u)}
+                                title={
+                                  isEn
+                                    ? 'Disable / reset 2FA if user lost their authenticator device'
+                                    : 'ডিভাইস হারিয়ে গেলে ইউজারের ২এফএ (2FA) রিসেট করুন'
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 whitespace-nowrap"
+                              >
+                                <ShieldOff className="h-3.5 w-3.5" />
+                                {isEn ? 'Reset 2FA' : '২এফএ রিসেট'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => setRevokeUserTarget(u)}
@@ -928,7 +983,7 @@ export default function UserManagementTab({
       {/* Add / Edit User Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 no-print"
           role="dialog"
           aria-modal="true"
           onClick={() => setModalOpen(false)}
@@ -1203,7 +1258,7 @@ export default function UserManagementTab({
       {/* Force Password Reset Modal */}
       {resetTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 no-print"
           role="dialog"
           aria-modal="true"
           onClick={() => setResetTarget(null)}
@@ -1340,6 +1395,25 @@ export default function UserManagementTab({
         loading={revokingUser}
         onCancel={() => setRevokeUserTarget(null)}
         onConfirm={handleConfirmRevokeUserSessions}
+      />
+
+      <ConfirmDialog
+        open={Boolean(reset2faTarget)}
+        title={isEn ? 'Reset Two-Factor Authentication' : '২এফএ (2FA) রিসেট করুন'}
+        message={
+          reset2faTarget
+            ? isEn
+              ? `Disable 2FA and remove recovery codes for "${reset2faTarget.username}"? They will be able to sign in with password only until they set up 2FA again.`
+              : `আপনি কি "${reset2faTarget.username}"-এর ২এফএ (2FA) এবং ব্যাকআপ কোড মুছে ফেলতে চান? এরপর তারা কেবল পাসওয়ার্ড দিয়ে লগইন করতে পারবেন।`
+            : ''
+        }
+        confirmLabel={isEn ? 'Reset 2FA' : '২এফএ রিসেট'}
+        cancelLabel={isEn ? 'Cancel' : 'বাতিল'}
+        language={language}
+        danger
+        loading={resetting2fa}
+        onCancel={() => setReset2faTarget(null)}
+        onConfirm={handleConfirmReset2fa}
       />
 
       <ConfirmDialog

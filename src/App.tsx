@@ -18,23 +18,27 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import AttendanceView from './components/AttendanceView';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import AuthGateView from './components/AuthGateView';
-import BackupRestoreView from './components/BackupRestoreView';
-import BonusManagementView from './components/BonusManagementView';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import CleanInstallOnboardingModal from './components/CleanInstallOnboardingModal';
-import DashboardView, {type NavTab} from './components/DashboardView';
-import EmployeeManagementView from './components/EmployeeManagementView';
+import {type NavTab} from './components/DashboardView';
 import GlobalEmployeeProfileOverlay, {
   type ProfileOverlaySubView,
 } from './components/GlobalEmployeeProfileOverlay';
-import OtManagementView from './components/OtManagementView';
-import ReportsView from './components/ReportsView';
-import SalarySheetView from './components/SalarySheetView';
-import SalarySlipView from './components/SalarySlipView';
-import SettingsView, {type SettingsTab} from './components/SettingsView';
+import ReauthModal from './components/ReauthModal';
+import {type SettingsTab} from './components/SettingsView';
+
+const DashboardView = lazy(() => import('./components/DashboardView'));
+const EmployeeManagementView = lazy(() => import('./components/EmployeeManagementView'));
+const AttendanceView = lazy(() => import('./components/AttendanceView'));
+const OtManagementView = lazy(() => import('./components/OtManagementView'));
+const BonusManagementView = lazy(() => import('./components/BonusManagementView'));
+const SalarySheetView = lazy(() => import('./components/SalarySheetView'));
+const SalarySlipView = lazy(() => import('./components/SalarySlipView'));
+const ReportsView = lazy(() => import('./components/ReportsView'));
+const SettingsView = lazy(() => import('./components/SettingsView'));
+const BackupRestoreView = lazy(() => import('./components/BackupRestoreView'));
 import {BENGALI_MONTHS, ENGLISH_MONTHS, setActiveCustomCurrencySymbol} from './shared/formatters';
 import {
   calculateEmployeeSalary,
@@ -64,6 +68,7 @@ import {
   getFirstAllowedSettingsTab,
   getRoleDisplayLabel,
   installApiAuthFetch,
+  installReauthPromptHandler,
   logoutCurrentSession,
   resolveEffectivePermissions,
   type AuthStatusResponse,
@@ -114,6 +119,16 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [logoutNotice, setLogoutNotice] = useState('');
+  const [reauthRequest, setReauthRequest] = useState<{
+    actionLabel?: string;
+    freshRequired?: boolean;
+    resolve: (res: {reauthToken: string; expiresAt: string} | null) => void;
+  } | null>(null);
+  const [idleCountdownSeconds, setIdleCountdownSeconds] = useState<number | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+  const inIdleWarningRef = useRef<boolean>(false);
+  const idleSigningOutRef = useRef<boolean>(false);
 
   const [data, setData] = useState<BootstrapResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -137,16 +152,38 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const cleanup = installApiAuthFetch(() => {
+    const cleanupAuth = installApiAuthFetch(() => {
       setCurrentUser(null);
       setData(null);
       setProfileEmployeeId(null);
       setChangePasswordOpen(false);
+      setIdleCountdownSeconds(null);
+      inIdleWarningRef.current = false;
+      setReauthRequest((prev) => {
+        prev?.resolve(null);
+        return null;
+      });
       lastRevisionRef.current = null;
       refreshAuthStatus();
     });
+    const cleanupReauth = installReauthPromptHandler(
+      (ctx) =>
+        new Promise((resolve) => {
+          setReauthRequest((prev) => {
+            if (prev) prev.resolve(null);
+            return {
+              actionLabel: ctx.actionLabel,
+              freshRequired: ctx.freshRequired,
+              resolve,
+            };
+          });
+        })
+    );
     refreshAuthStatus();
-    return cleanup;
+    return () => {
+      cleanupAuth();
+      cleanupReauth();
+    };
   }, [refreshAuthStatus]);
 
   const fetchData = useCallback(
@@ -355,13 +392,92 @@ export default function App() {
     setActiveTab('salary-slip');
   };
 
-  const handleSignOut = async () => {
-    await logoutCurrentSession();
-    setCurrentUser(null);
-    setData(null);
-    setProfileEmployeeId(null);
-    setChangePasswordOpen(false);
-    refreshAuthStatus();
+  const handleSignOut = useCallback(
+    async (reason: 'user' | 'idle' = 'user') => {
+      setReauthRequest((prev) => {
+        prev?.resolve(null);
+        return null;
+      });
+      setIdleCountdownSeconds(null);
+      inIdleWarningRef.current = false;
+      await logoutCurrentSession(reason);
+      if (reason === 'idle') {
+        const currentLang = data?.settings.language || authStatus.language || 'en';
+        setLogoutNotice(
+          currentLang === 'en'
+            ? 'You were automatically signed out due to inactivity.'
+            : 'দীর্ঘ সময় কোনো কার্যক্রম না থাকায় নিরাপত্তার স্বার্থে স্বয়ংক্রিয়ভাবে লগআউট করা হয়েছে।'
+        );
+      } else {
+        setLogoutNotice('');
+      }
+      setCurrentUser(null);
+      setData(null);
+      setProfileEmployeeId(null);
+      setChangePasswordOpen(false);
+      lastRevisionRef.current = null;
+      refreshAuthStatus();
+    },
+    [data?.settings.language, authStatus.language, refreshAuthStatus]
+  );
+
+  // Admin-configurable idle auto-logout monitor with 60-second countdown warning
+  const configuredIdleMinutes = data?.settings.idleTimeoutMinutes ?? 15;
+  useEffect(() => {
+    if (!currentUser || currentUser.mustChangePassword || configuredIdleMinutes <= 0) {
+      setIdleCountdownSeconds(null);
+      inIdleWarningRef.current = false;
+      return;
+    }
+
+    lastActivityRef.current = Date.now();
+    inIdleWarningRef.current = false;
+    idleSigningOutRef.current = false;
+    setIdleCountdownSeconds(null);
+
+    const totalIdleMs = configuredIdleMinutes * 60_000;
+    const warningMs = Math.max(0, totalIdleMs - 60_000);
+
+    let lastRecorded = 0;
+    const recordActivity = () => {
+      if (inIdleWarningRef.current || idleSigningOutRef.current) return;
+      const nowMs = Date.now();
+      if (nowMs - lastRecorded >= 500) {
+        lastRecorded = nowMs;
+        lastActivityRef.current = nowMs;
+      }
+    };
+
+    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'] as const;
+    for (const ev of activityEvents) {
+      window.addEventListener(ev, recordActivity, {passive: true});
+    }
+
+    const timer = window.setInterval(() => {
+      if (idleSigningOutRef.current) return;
+      const elapsed = Date.now() - lastActivityRef.current;
+      if (elapsed >= totalIdleMs) {
+        idleSigningOutRef.current = true;
+        handleSignOut('idle');
+      } else if (elapsed >= warningMs) {
+        const remaining = Math.max(1, Math.ceil((totalIdleMs - elapsed) / 1000));
+        inIdleWarningRef.current = true;
+        setIdleCountdownSeconds(remaining);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+      for (const ev of activityEvents) {
+        window.removeEventListener(ev, recordActivity);
+      }
+    };
+  }, [currentUser, configuredIdleMinutes, handleSignOut]);
+
+  const handleStaySignedIn = () => {
+    lastActivityRef.current = Date.now();
+    inIdleWarningRef.current = false;
+    setIdleCountdownSeconds(null);
   };
 
   if (authChecking) {
@@ -399,7 +515,9 @@ export default function App() {
         needsSetup={authStatus.needsSetup}
         factoryName={authStatus.factoryName}
         initialLanguage={authStatus.language}
+        noticeMessage={logoutNotice}
         onAuthenticated={(user) => {
+          setLogoutNotice('');
           setCurrentUser(user);
           setActiveTab(getFirstAllowedNavTab(user));
           setSettingsSubTab(getFirstAllowedSettingsTab(user));
@@ -415,6 +533,7 @@ export default function App() {
           open={true}
           forced={true}
           username={currentUser.username}
+          currentUser={currentUser}
           language={lang}
           onClose={() => {}}
           onPasswordChanged={(_newToken, updatedUser) => {
@@ -422,7 +541,10 @@ export default function App() {
             setActiveTab(getFirstAllowedNavTab(updatedUser));
             setSettingsSubTab(getFirstAllowedSettingsTab(updatedUser));
           }}
-          onSignOut={handleSignOut}
+          onUserUpdated={(updatedUser) => {
+            setCurrentUser(updatedUser);
+          }}
+          onSignOut={() => handleSignOut('user')}
         />
       </div>
     );
@@ -452,7 +574,7 @@ export default function App() {
 
       {/* Sidebar Navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 border-r border-slate-200 bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:z-20 lg:translate-x-0 no-print ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -533,81 +655,86 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Controls: Month/Year + Account Session */}
+          {/* Right Controls: Month/Year (contextual) + Account Session */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <div className="flex items-center gap-1.5">
-              <Calendar className="hidden h-4 w-4 text-slate-400 sm:block" />
-              <select
-                aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
-              >
-                {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
-                  <option key={mName} value={idx + 1}>
-                    {mName}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
-                value={selectedYear}
-                onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
-              >
-                {[2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030].map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-
-              {data?.monthConfig && (() => {
-                const isMonthLocked = Boolean(data.monthConfig.isLocked);
-                const canOpenMonthly =
-                  canAccessNavTab(currentUser, 'settings') &&
-                  canAccessSettingsTab(currentUser, 'monthly');
-                return (
-                  <button
-                    type="button"
-                    disabled={!canOpenMonthly}
-                    onClick={() => {
-                      if (!canOpenMonthly) return;
-                      setActiveTab('settings');
-                      setSettingsSubTab('monthly');
-                    }}
-                    title={
-                      isMonthLocked
-                        ? isEn
-                          ? 'This month is locked. Click to manage in Monthly Settings.'
-                          : 'এই মাসটি লক করা আছে। মাসিক সেটিংসে দেখতে ক্লিক করুন।'
-                        : isEn
-                          ? 'This month is open for edits. Click to manage lock status.'
-                          : 'এই মাসটি সম্পাদনার জন্য খোলা আছে। লক অবস্থা পরিচালনা করতে ক্লিক করুন।'
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      isMonthLocked
-                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                        : 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
-                    } ${canOpenMonthly ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
+              {(activeTab !== 'backup' &&
+                (activeTab !== 'settings' || settingsSubTab === 'monthly')) && (
+                <>
+                  <Calendar className="hidden h-4 w-4 text-slate-400 sm:block" />
+                  <select
+                    aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
                   >
-                    {isMonthLocked ? (
-                      <Lock className="h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <LockOpen className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {isMonthLocked
-                        ? isEn
-                          ? 'Locked'
-                          : 'লকড'
-                        : isEn
-                          ? 'Open'
-                          : 'খোলা'}
-                    </span>
-                  </button>
-                );
-              })()}
+                    {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
+                      <option key={mName} value={idx + 1}>
+                        {mName}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
+                    value={selectedYear}
+                    onChange={(e) => setSelectedYear(Number(e.target.value))}
+                    className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
+                  >
+                    {[2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030].map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+
+                  {data?.monthConfig && (() => {
+                    const isMonthLocked = Boolean(data.monthConfig.isLocked);
+                    const canOpenMonthly =
+                      canAccessNavTab(currentUser, 'settings') &&
+                      canAccessSettingsTab(currentUser, 'monthly');
+                    return (
+                      <button
+                        type="button"
+                        disabled={!canOpenMonthly}
+                        onClick={() => {
+                          if (!canOpenMonthly) return;
+                          setActiveTab('settings');
+                          setSettingsSubTab('monthly');
+                        }}
+                        title={
+                          isMonthLocked
+                            ? isEn
+                              ? 'This month is locked. Click to manage in Monthly Settings.'
+                              : 'এই মাসটি লক করা আছে। মাসিক সেটিংসে দেখতে ক্লিক করুন।'
+                            : isEn
+                              ? 'This month is open for edits. Click to manage lock status.'
+                              : 'এই মাসটি সম্পাদনার জন্য খোলা আছে। লক অবস্থা পরিচালনা করতে ক্লিক করুন।'
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          isMonthLocked
+                            ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            : 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
+                        } ${canOpenMonthly ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
+                      >
+                        {isMonthLocked ? (
+                          <Lock className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <LockOpen className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {isMonthLocked
+                            ? isEn
+                              ? 'Locked'
+                              : 'লকড'
+                            : isEn
+                              ? 'Open'
+                              : 'খোলা'}
+                        </span>
+                      </button>
+                    );
+                  })()}
+                </>
+              )}
 
               {/* Multi-User Live Sync Status & Trigger */}
               <button
@@ -661,8 +788,16 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setChangePasswordOpen(true)}
-                title={isEn ? 'Change Password' : 'পাসওয়ার্ড পরিবর্তন'}
-                aria-label={isEn ? 'Change Password' : 'পাসওয়ার্ড পরিবর্তন'}
+                title={
+                  isEn
+                    ? 'Account Security (Password & 2FA)'
+                    : 'অ্যাকাউন্ট নিরাপত্তা (পাসওয়ার্ড ও ২এফএ)'
+                }
+                aria-label={
+                  isEn
+                    ? 'Account Security (Password & 2FA)'
+                    : 'অ্যাকাউন্ট নিরাপত্তা (পাসওয়ার্ড ও ২এফএ)'
+                }
                 className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
               >
                 <KeyRound className="h-4 w-4" />
@@ -671,7 +806,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={() => handleSignOut('user')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -723,6 +858,16 @@ export default function App() {
                   </button>
                 </div>
               )}
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[320px] items-center justify-center rounded-xl border border-slate-200 bg-white">
+                    <div className="flex items-center gap-2.5 text-sm font-medium text-slate-600">
+                      <RefreshCw className="h-4 w-4 animate-spin text-teal-700" />
+                      <span>{isEn ? 'Loading module...' : 'পেজ লোড হচ্ছে...'}</span>
+                    </div>
+                  </div>
+                }
+              >
               {activeTab === 'dashboard' && canAccessNavTab(currentUser, 'dashboard') && (
                 <DashboardView
                   settings={data.settings}
@@ -894,6 +1039,7 @@ export default function App() {
                   onRefresh={fetchData}
                 />
               )}
+              </Suspense>
             </>
           ) : null}
         </main>
@@ -925,11 +1071,85 @@ export default function App() {
         open={changePasswordOpen}
         language={lang}
         username={currentUser.username}
+        currentUser={currentUser}
         onClose={() => setChangePasswordOpen(false)}
         onPasswordChanged={(_newToken, updatedUser) => {
           setCurrentUser(updatedUser);
         }}
+        onUserUpdated={(updatedUser) => {
+          setCurrentUser(updatedUser);
+        }}
       />
+
+      <ReauthModal
+        open={Boolean(reauthRequest)}
+        language={lang}
+        username={currentUser.username}
+        requires2fa={Boolean(currentUser.totpEnabled)}
+        freshRequired={Boolean(reauthRequest?.freshRequired)}
+        actionLabel={reauthRequest?.actionLabel}
+        onCancel={() => {
+          if (reauthRequest) {
+            reauthRequest.resolve(null);
+            setReauthRequest(null);
+          }
+        }}
+        onVerified={(result) => {
+          if (reauthRequest) {
+            reauthRequest.resolve(result);
+            setReauthRequest(null);
+          }
+        }}
+      />
+
+      {idleCountdownSeconds !== null && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/60 p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {isEn ? 'Session Timeout Warning' : 'অটো-লগআউট সতর্কতা'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {isEn
+                    ? 'You have been inactive for a while.'
+                    : 'আপনি বেশ কিছুক্ষণ কোনো কাজ করেননি।'}
+                </p>
+              </div>
+              <div className="font-mono-num text-xl font-bold text-amber-700 tabular-nums">
+                00:{String(idleCountdownSeconds).padStart(2, '0')}
+              </div>
+            </div>
+
+            <p className="text-xs leading-relaxed text-slate-600">
+              {isEn
+                ? `For account security, you will be automatically signed out in ${idleCountdownSeconds} second(s). Click "Stay Signed In" to continue working.`
+                : `নিরাপত্তার স্বার্থে আর ${idleCountdownSeconds} সেকেন্ড পর আপনাকে স্বয়ংক্রিয়ভাবে লগআউট করা হবে। কাজ চালিয়ে যেতে "সক্রিয় থাকুন" বাটনে ক্লিক করুন।`}
+            </p>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => handleSignOut('idle')}
+                className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {isEn ? 'Sign Out Now' : 'এখনই লগআউট'}
+              </button>
+              <button
+                type="button"
+                onClick={handleStaySignedIn}
+                className="min-h-[40px] rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+              >
+                {isEn ? 'Stay Signed In' : 'সক্রিয় থাকুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CleanInstallOnboardingModal
         open={Boolean(data?.onboarding?.needsOnboardingChoice)}

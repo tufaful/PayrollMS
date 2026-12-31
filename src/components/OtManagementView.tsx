@@ -9,7 +9,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useMemo, useState, type FormEvent} from 'react';
+import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {formatBDT, formatHours, formatMonthLabel, getCurrencySymbol} from '../shared/formatters';
 import {
@@ -127,6 +129,13 @@ export default function OtManagementView({
       return true;
     });
   }, [salaryRows, filters, rosterShiftMap]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const otResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}`;
+  const otPagination = usePagination(filtered, {
+    resetKey: otResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const adjustmentByEmp = useMemo(() => {
     const map = new Map<string, MonthlyAdjustment>();
@@ -406,7 +415,9 @@ export default function OtManagementView({
               type="button"
               onClick={handleExportCsv}
               disabled={filtered.length === 0}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
+              className={`${
+                !canManage ? 'col-span-2 sm:col-span-1' : ''
+              } inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors`}
             >
               <Download className="h-4 w-4 text-slate-600" />
               <span>CSV</span>
@@ -586,7 +597,7 @@ export default function OtManagementView({
             {/* Responsive Card View (Mobile / Tablet default) */}
             {viewMode === 'card' && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 p-4 no-print bg-slate-50/50">
-                {filtered.map((row) => (
+                {otPagination.pagedItems.map((row) => (
                   <div
                     key={row.employee.id}
                     className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3 hover:border-slate-300 transition-colors"
@@ -720,55 +731,57 @@ export default function OtManagementView({
             )}
 
             {/* Desktop Table View (Always available in print mode) */}
-            <div className={(viewMode === 'card' || viewMode === 'cards') ? 'hidden print:block overflow-x-auto' : 'overflow-x-auto'}>
-              <table className="w-full text-left text-xs print-wide-table">
-                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+            <div ref={tableScrollRef} className={(viewMode === 'card' || viewMode === 'cards') ? 'hidden print:block overflow-x-auto print:overflow-visible' : 'overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[360px] print:max-h-none print:overflow-visible'}>
+              <table className="w-full border-separate border-spacing-0 text-left text-xs print-wide-table">
+                <thead className="bg-slate-50 text-slate-600 font-semibold">
                   <tr>
-                    <th className="px-3 py-3">{isEn ? 'Employee' : 'শ্রমিক'}</th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="border-b border-slate-200 bg-slate-50 px-3 py-3 whitespace-nowrap md:sticky md:left-0 lg:sticky lg:top-0 md:border-r md:border-r-slate-200 z-30">
+                      {isEn ? 'Employee' : 'শ্রমিক'}
+                    </th>
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Daily Reg. OT' : 'দৈনিক Reg. OT'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Extra Reg. OT' : 'অতিরিক্ত Reg. OT'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Total Reg. h' : 'মোট Reg. ঘ.'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Reg. Rate' : 'Reg. রেট'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Regular OT Pay' : 'Regular OT টাকা'}
                     </th>
-                    <th className="px-3 py-3 text-right border-l border-slate-200">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Daily Hol. OT' : 'দৈনিক Hol. OT'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Extra Hol. OT' : 'অতিরিক্ত Hol. OT'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Total Hol. h' : 'মোট Hol. ঘ.'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Hol. Rate' : 'Hol. রেট'}
                     </th>
-                    <th className="px-3 py-3 text-right">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Holiday OT Pay' : 'Holiday OT টাকা'}
                     </th>
-                    <th className="px-3 py-3 text-right border-l border-slate-200">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">
                       {isEn ? 'Total OT Pay' : 'মোট OT টাকা'}
                     </th>
                     {canManage && (
-                      <th className="px-3 py-3 text-right no-print">
+                      <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap no-print">
                         {isEn ? 'Edit' : 'সম্পাদনা'}
                       </th>
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filtered.map((row) => (
-                    <tr key={row.employee.id} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5">
+                <tbody>
+                  {otPagination.pagedItems.map((row) => (
+                    <tr key={row.employee.id} className="group bg-white hover:bg-slate-50">
+                      <td className="border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10">
                         <div className="flex items-center flex-wrap">
                           <ClickableWorkerTrigger
                             employeeId={row.employee.employeeId}
@@ -795,41 +808,41 @@ export default function OtManagementView({
                           />
                         </div>
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right text-slate-700">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right text-slate-700">
                         {formatHours(row.dailyRegularOtHours)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right text-slate-700">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right text-slate-700">
                         {formatHours(row.extraRegularOtHours)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900">
                         {formatHours(row.totalRegularOtHours)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right text-slate-500">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right text-slate-500 whitespace-nowrap">
                         {formatBDT(row.regularOtRate, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
                         {formatBDT(row.regularOtAmount, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right border-l border-slate-200 text-sky-700">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right border-l border-l-slate-200 text-sky-700 whitespace-nowrap">
                         {formatHours(row.dailyHolidayOtHours)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right text-sky-700">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right text-sky-700 whitespace-nowrap">
                         {formatHours(row.extraHolidayOtHours)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-sky-900">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right font-semibold text-sky-900 whitespace-nowrap">
                         {formatHours(row.totalHolidayOtHours)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right text-slate-500">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right text-slate-500 whitespace-nowrap">
                         {formatBDT(row.holidayOtRate, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-sky-900">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right font-semibold text-sky-900 whitespace-nowrap">
                         {formatBDT(row.holidayOtAmount, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right border-l border-slate-200 font-bold text-teal-700">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right border-l border-l-slate-200 font-bold text-teal-700 whitespace-nowrap">
                         {formatBDT(row.totalOtAmount, settings.currency)}
                       </td>
                       {canManage && (
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap no-print">
+                        <td className="sticky right-0 z-10 border-b border-l border-b-slate-100 group-last:border-b-0 border-l-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
@@ -865,44 +878,60 @@ export default function OtManagementView({
                     </tr>
                   ))}
                 </tbody>
-                <tfoot className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-900">
+                <tfoot className="bg-slate-50 font-semibold text-slate-900">
                   <tr>
-                    <td className="px-3 py-2.5">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10">
                       {isEn ? `Total (${filtered.length} staff)` : `সর্বমোট (${filtered.length} জন)`}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right">
                       {formatHours(totalDailyRegHours)}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right">
                       {formatHours(totalExtraRegHours)}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right">
                       {formatHours(totalRegHours)}
                     </td>
-                    <td className="px-3 py-2.5 text-right text-slate-400">—</td>
-                    <td className="font-mono-num px-3 py-2.5 text-right">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 text-right text-slate-400">—</td>
+                    <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                       {formatBDT(totalRegAmount, settings.currency)}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right border-l border-slate-200 text-sky-800">
+                    <td className="border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right text-sky-800 whitespace-nowrap">
                       {formatHours(totalDailyHolHours)}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right text-sky-800">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right text-sky-800 whitespace-nowrap">
                       {formatHours(totalExtraHolHours)}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right text-sky-900">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right text-sky-900 whitespace-nowrap">
                       {formatHours(totalHolHours)}
                     </td>
-                    <td className="px-3 py-2.5 text-right text-slate-400">—</td>
-                    <td className="font-mono-num px-3 py-2.5 text-right text-sky-900">
+                    <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 text-right text-slate-400">—</td>
+                    <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right text-sky-900 whitespace-nowrap">
                       {formatBDT(totalHolAmount, settings.currency)}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right border-l border-slate-200 font-bold text-teal-800">
+                    <td className="border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right font-bold text-teal-800 whitespace-nowrap">
                       {formatBDT(grandTotalOtAmount, settings.currency)}
                     </td>
-                    <td className="px-3 py-2.5 no-print" />
+                    {canManage && (
+                      <td className="sticky right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 px-3 py-2.5 no-print" />
+                    )}
                   </tr>
                 </tfoot>
               </table>
+            </div>
+            <div className="px-3 pb-3 sm:px-4 print:hidden">
+              <TablePagination
+                page={otPagination.page}
+                pageSize={otPagination.pageSize}
+                totalItems={otPagination.totalItems}
+                totalPages={otPagination.totalPages}
+                startIndex={otPagination.startIndex}
+                endIndex={otPagination.endIndex}
+                onPageChange={otPagination.setPage}
+                onPageSizeChange={otPagination.setPageSize}
+                isEn={isEn}
+                className="mt-0"
+              />
             </div>
           </>
         )}

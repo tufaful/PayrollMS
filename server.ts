@@ -1,22 +1,39 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express, {type NextFunction, type Response} from 'express';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer as createViteServer} from 'vite';
 import {
+  buildOtpAuthUri,
+  decryptTotpSecret,
+  encryptTotpSecret,
   extractClientMeta,
+  generateBackupCodes,
+  generateTotpSecret,
   getAllowedDepartmentSet,
   getConfiguredAdminPasscode,
+  hashBackupCodes,
   hashPassword,
   isDepartmentAllowed,
   issueTrackedSession,
+  LOGIN_CHALLENGE_TTL_MS,
   LOGIN_LOCKOUT_MS,
   MAX_FAILED_LOGIN_ATTEMPTS,
+  REAUTH_DESTRUCTIVE_TTL_MS,
   requireAnyPermission,
   requireAuth,
+  requireReauth,
+  signLoginChallengeToken,
+  signReauthToken,
+  signTotpSetupToken,
   validatePasswordStrength,
+  verifyAndConsumeBackupCode,
   verifyConstantTimePasscode,
+  verifyLoginChallengeToken,
   verifyPassword,
+  verifyTotpCode,
+  verifyTotpSetupToken,
   type AuthenticatedRequest,
 } from './server/auth.ts';
 import {
@@ -25,9 +42,11 @@ import {
   bumpDataRevision,
   clearFutureAttendance,
   computeMonthDataHash,
+  consumeLoginChallenge,
   countActiveAdmins,
   countUsers,
   countUsersWithRole,
+  createLoginChallenge,
   db,
   ensureDepartmentsInitialized,
   ensureDesignationsInitialized,
@@ -35,6 +54,7 @@ import {
   ensureShiftsInitialized,
   executeCustomReset,
   exportDatabaseSnapshotBuffer,
+  findActiveLoginChallenge,
   findRoleById,
   findRoleBySlug,
   findUserById,
@@ -49,6 +69,7 @@ import {
   getPaymentMethodById,
   getSettings,
   getCurrentDataRevision,
+  incrementLoginChallengeFailure,
   listActiveSessions,
   listCompanyPaymentAccounts,
   listDepartments,
@@ -63,6 +84,7 @@ import {
   listUsers,
   loadDemoDatabase,
   markOnboardingChoice,
+  normalizeIdleTimeoutMinutes,
   normalizeRolePermissions,
   normalizeShiftColor,
   parseAllowedDepartments,
@@ -485,65 +507,105 @@ app.post('/api/auth/login', (req, res) => {
 
     const envPasscode = getConfiguredAdminPasscode();
     if (envPasscode && username.toLowerCase() === 'admin') {
-      if (!verifyConstantTimePasscode(password, envPasscode)) {
-        recordAuthFailure(rateKey);
+      const existingAdmin = findUserByUsername('admin');
+      const matchesEnvPasscode = verifyConstantTimePasscode(password, envPasscode);
+      const matchesDbPassword = existingAdmin
+        ? verifyPassword(password, existingAdmin.passwordHash)
+        : false;
+
+      if (existingAdmin && existingAdmin.lockedUntil && !matchesEnvPasscode) {
+        const lockExpiry = Date.parse(existingAdmin.lockedUntil);
+        if (Number.isFinite(lockExpiry) && lockExpiry > Date.now()) {
+          const remainingMins = Math.max(1, Math.ceil((lockExpiry - Date.now()) / 60_000));
+          res.status(423).json({
+            error: msg(
+              `অতিরিক্ত ভুল পাসওয়ার্ডের কারণে অ্যাকাউন্টটি সাময়িকভাবে লক করা আছে। ${remainingMins} মিনিট পর চেষ্টা করুন।`,
+              `Account temporarily locked due to too many failed attempts. Try again in ${remainingMins} minute(s).`
+            ),
+          });
+          return;
+        }
+      }
+
+      if (matchesEnvPasscode || (matchesDbPassword && existingAdmin?.isActive)) {
+        clearAuthFailures(rateKey);
+        const now = new Date().toISOString();
+        if (existingAdmin && existingAdmin.totpEnabled && existingAdmin.totpSecretEnc) {
+          const challengeId = crypto.randomUUID();
+          createLoginChallenge({
+            id: challengeId,
+            userId: existingAdmin.id,
+            username: existingAdmin.username,
+            isEnvAdmin: false,
+            expiresAt: new Date(Date.now() + LOGIN_CHALLENGE_TTL_MS).toISOString(),
+          });
+          res.json({
+            requires2fa: true,
+            challengeToken: signLoginChallengeToken(challengeId, existingAdmin.id),
+            username: existingAdmin.username,
+            backupCodesRemaining: existingAdmin.totpBackupCodesHash.length,
+          });
+          return;
+        }
+        if (existingAdmin) {
+          db.prepare('UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, lastLoginAt = ? WHERE id = ?').run(
+            now,
+            existingAdmin.id
+          );
+        }
+        const refreshedAdmin = existingAdmin ? findUserById(existingAdmin.id) : null;
+        const authUser: AuthUser = refreshedAdmin
+          ? toAuthUser(refreshedAdmin)
+          : {
+              id: 0,
+              username: 'admin',
+              displayName: 'System Admin',
+              role: 'admin',
+              roleNameEn: 'Admin',
+              roleNameBn: 'অ্যাডমিন',
+              permissions: {...FULL_ADMIN_PERMISSIONS},
+              allowedDepartments: [],
+              mustChangePassword: false,
+              isActive: true,
+              failedLoginAttempts: 0,
+              lockedUntil: null,
+              lastLoginAt: now,
+              totpEnabled: false,
+              totpBackupCodesRemaining: 0,
+              totpEnabledAt: null,
+              createdAt: now,
+              updatedAt: now,
+            };
+        const {token} = issueTrackedSession({
+          user: authUser,
+          tokenVersion: refreshedAdmin?.tokenVersion ?? 1,
+          req,
+          isEnvAdmin: !refreshedAdmin,
+        });
         recordLoginHistory({
-          userId: null,
-          username,
-          eventType: 'LOGIN_FAILED',
-          details: 'Invalid server admin passcode',
+          userId: authUser.id || null,
+          username: authUser.username,
+          eventType: 'LOGIN_SUCCESS',
+          details: matchesDbPassword ? 'Signed in with Password' : 'Signed in via server ADMIN_PASSCODE',
           ipAddress: meta.ipAddress,
           userAgent: meta.userAgent,
         });
-        res.status(401).json({
-          error: msg('ইউজারনেম বা পাসওয়ার্ড সঠিক নয়।', 'Invalid username or password.'),
-        });
+        res.json({token, user: authUser});
         return;
       }
-      clearAuthFailures(rateKey);
-      const existingAdmin = findUserByUsername('admin');
-      const now = new Date().toISOString();
-      if (existingAdmin) {
-        db.prepare('UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, lastLoginAt = ? WHERE id = ?').run(
-          now,
-          existingAdmin.id
-        );
-      }
-      const refreshedAdmin = existingAdmin ? findUserById(existingAdmin.id) : null;
-      const authUser: AuthUser = refreshedAdmin
-        ? toAuthUser(refreshedAdmin)
-        : {
-            id: 0,
-            username: 'admin',
-            displayName: 'System Admin',
-            role: 'admin',
-            roleNameEn: 'Admin',
-            roleNameBn: 'অ্যাডমিন',
-            permissions: {...FULL_ADMIN_PERMISSIONS},
-            allowedDepartments: [],
-            mustChangePassword: false,
-            isActive: true,
-            failedLoginAttempts: 0,
-            lockedUntil: null,
-            lastLoginAt: now,
-            createdAt: now,
-            updatedAt: now,
-          };
-      const {token} = issueTrackedSession({
-        user: authUser,
-        tokenVersion: refreshedAdmin?.tokenVersion ?? 1,
-        req,
-        isEnvAdmin: !refreshedAdmin,
-      });
+
+      recordAuthFailure(rateKey);
       recordLoginHistory({
-        userId: authUser.id || null,
-        username: authUser.username,
-        eventType: 'LOGIN_SUCCESS',
-        details: 'Signed in via server ADMIN_PASSCODE',
+        userId: existingAdmin?.id || null,
+        username,
+        eventType: 'LOGIN_FAILED',
+        details: 'Invalid admin password or passcode',
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      res.json({token, user: authUser});
+      res.status(401).json({
+        error: msg('ইউজারনেম বা পাসওয়ার্ড সঠিক নয়।', 'Invalid username or password.'),
+      });
       return;
     }
 
@@ -657,6 +719,26 @@ app.post('/api/auth/login', (req, res) => {
       return;
     }
 
+    clearAuthFailures(rateKey);
+
+    if (userRow.totpEnabled && userRow.totpSecretEnc) {
+      const challengeId = crypto.randomUUID();
+      createLoginChallenge({
+        id: challengeId,
+        userId: userRow.id,
+        username: userRow.username,
+        isEnvAdmin: false,
+        expiresAt: new Date(Date.now() + LOGIN_CHALLENGE_TTL_MS).toISOString(),
+      });
+      res.json({
+        requires2fa: true,
+        challengeToken: signLoginChallengeToken(challengeId, userRow.id),
+        username: userRow.username,
+        backupCodesRemaining: userRow.totpBackupCodesHash.length,
+      });
+      return;
+    }
+
     const now = new Date().toISOString();
     db.prepare(
       'UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, lastLoginAt = ? WHERE id = ?'
@@ -686,6 +768,192 @@ app.post('/api/auth/login', (req, res) => {
   }
 });
 
+app.post('/api/auth/login/2fa', (req, res) => {
+  try {
+    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken.trim() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const isRecoveryMode = Boolean(req.body?.isRecoveryCode);
+    const meta = extractClientMeta(req);
+
+    if (!challengeToken || !code) {
+      res.status(400).json({
+        error: msg('যাচাইকরণ কোড লিখুন।', 'Enter your verification code.'),
+      });
+      return;
+    }
+
+    const rateKey = `${meta.ipAddress || 'unknown'}`;
+    const rateStatus = isAuthRateLimited(rateKey);
+    if (rateStatus.limited) {
+      res.status(429).json({
+        error: msg(
+          `অতিরিক্ত ভুল চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। ${rateStatus.remainingMins} মিনিট পর আবার চেষ্টা করুন।`,
+          `Too many failed attempts. Please wait ${rateStatus.remainingMins} minute(s) and try again.`
+        ),
+      });
+      return;
+    }
+
+    const payload = verifyLoginChallengeToken(challengeToken);
+    const challenge = payload ? findActiveLoginChallenge(payload.cid) : null;
+    if (!payload || !challenge || challenge.userId !== payload.sub) {
+      res.status(401).json({
+        error: msg(
+          '২-ধাপের সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে পুনরায় পাসওয়ার্ড দিয়ে লগইন করুন।',
+          'Two-factor challenge expired or invalid. Please sign in again with your password.'
+        ),
+      });
+      return;
+    }
+
+    const userRow = findUserById(challenge.userId);
+    if (!userRow || !userRow.isActive || !userRow.totpEnabled || !userRow.totpSecretEnc) {
+      res.status(401).json({
+        error: msg('অ্যাকাউন্ট সক্রিয় নয় বা ২এফএ কনফিগার করা নেই।', 'Account unavailable or 2FA not configured.'),
+      });
+      return;
+    }
+
+    if (userRow.lockedUntil) {
+      const lockExpiry = Date.parse(userRow.lockedUntil);
+      if (Number.isFinite(lockExpiry) && lockExpiry > Date.now()) {
+        const remainingMins = Math.max(1, Math.ceil((lockExpiry - Date.now()) / 60_000));
+        res.status(423).json({
+          error: msg(
+            `অ্যাকাউন্টটি সাময়িকভাবে লক করা আছে। ${remainingMins} মিনিট পর চেষ্টা করুন।`,
+            `Account temporarily locked. Try again in ${remainingMins} minute(s).`
+          ),
+        });
+        return;
+      }
+    }
+
+    const secret = decryptTotpSecret(userRow.totpSecretEnc);
+    if (!secret) {
+      res.status(500).json({error: msg('২এফএ সিক্রেট পাঠ করা যায়নি।', 'Could not verify 2FA configuration.')});
+      return;
+    }
+
+    const cleanDigits = code.replace(/\s|-/g, '');
+    let verifiedViaTotp = false;
+    let verifiedViaBackup = false;
+    let nextBackupHashes = userRow.totpBackupCodesHash;
+
+    if (!isRecoveryMode && /^\d{6}$/.test(cleanDigits)) {
+      verifiedViaTotp = verifyTotpCode(secret, cleanDigits, 1);
+    } else {
+      const backupRes = verifyAndConsumeBackupCode(code, userRow.totpBackupCodesHash);
+      verifiedViaBackup = backupRes.matched;
+      nextBackupHashes = backupRes.remainingHashes;
+    }
+
+    if (!verifiedViaTotp && !verifiedViaBackup) {
+      recordAuthFailure(rateKey);
+      incrementLoginChallengeFailure(challenge.id);
+
+      const nextAttempts =
+        userRow.lockedUntil && Date.parse(userRow.lockedUntil) <= Date.now()
+          ? 1
+          : userRow.failedLoginAttempts + 1;
+
+      if (nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+        const lockedUntil = new Date(Date.now() + LOGIN_LOCKOUT_MS).toISOString();
+        db.prepare('UPDATE users SET failedLoginAttempts = ?, lockedUntil = ? WHERE id = ?').run(
+          nextAttempts,
+          lockedUntil,
+          userRow.id
+        );
+        recordLoginHistory({
+          userId: userRow.id,
+          username: userRow.username,
+          eventType: 'ACCOUNT_LOCKED',
+          details: `Locked for 15 minutes after ${nextAttempts} failed 2FA attempts`,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        res.status(423).json({
+          error: msg(
+            'পরপর ৫ বার ভুল কোড দেওয়ার কারণে অ্যাকাউন্টটি ১৫ মিনিটের জন্য লক করা হয়েছে।',
+            'Account locked for 15 minutes after 5 consecutive failed verification attempts.'
+          ),
+        });
+        return;
+      }
+
+      db.prepare('UPDATE users SET failedLoginAttempts = ?, lockedUntil = NULL WHERE id = ?').run(
+        nextAttempts,
+        userRow.id
+      );
+      recordLoginHistory({
+        userId: userRow.id,
+        username: userRow.username,
+        eventType: 'LOGIN_FAILED',
+        details: `Invalid 2FA code (attempt ${nextAttempts} of ${MAX_FAILED_LOGIN_ATTEMPTS})`,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      res.status(401).json({
+        error: isRecoveryMode
+          ? msg('ব্যাকআপ রিকভারি কোড সঠিক নয় বা ইতিমধ্যে ব্যবহৃত হয়েছে।', 'Invalid or already used backup recovery code.')
+          : msg('৬-ডিজিটের Authenticator কোড সঠিক নয়।', 'Invalid 6-digit authenticator code.'),
+      });
+      return;
+    }
+
+    if (!consumeLoginChallenge(challenge.id)) {
+      res.status(401).json({
+        error: msg(
+          'এই যাচাইকরণ সেশনটি ইতিমধ্যে ব্যবহৃত বা বাতিল হয়েছে। আবার লগইন করুন।',
+          'This 2FA challenge has already been used or expired. Please sign in again.'
+        ),
+      });
+      return;
+    }
+
+    clearAuthFailures(rateKey);
+    const now = new Date().toISOString();
+    if (verifiedViaBackup) {
+      db.prepare(
+        'UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, lastLoginAt = ?, totpBackupCodesHash = ?, updatedAt = ? WHERE id = ?'
+      ).run(now, JSON.stringify(nextBackupHashes), now, userRow.id);
+      recordLoginHistory({
+        userId: userRow.id,
+        username: userRow.username,
+        eventType: 'TOTP_BACKUP_USED',
+        details: `Signed in using backup recovery code (${nextBackupHashes.length} remaining)`,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+    } else {
+      db.prepare(
+        'UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, lastLoginAt = ? WHERE id = ?'
+      ).run(now, userRow.id);
+    }
+
+    const freshUser = findUserById(userRow.id) || userRow;
+    const authUser = toAuthUser(freshUser);
+    const {token} = issueTrackedSession({
+      user: authUser,
+      tokenVersion: freshUser.tokenVersion,
+      req,
+      isEnvAdmin: false,
+    });
+    recordLoginHistory({
+      userId: authUser.id,
+      username: authUser.username,
+      eventType: 'LOGIN_SUCCESS',
+      details: verifiedViaBackup
+        ? 'Signed in with Password + Backup Recovery Code'
+        : 'Signed in with Password + 2FA Authenticator',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    res.json({token, user: authUser, usedRecoveryCode: verifiedViaBackup});
+  } catch {
+    res.status(500).json({error: msg('২-ধাপের যাচাই সম্পন্ন করা যায়নি।', 'Failed to complete 2FA verification.')});
+  }
+});
+
 // Centralized Authentication & Dynamic Module-Based RBAC for all /api/* routes
 function getRequiredChecksForRoute(
   method: string,
@@ -698,6 +966,8 @@ function getRequiredChecksForRoute(
     p === '/auth/me' ||
     p === '/auth/logout' ||
     p === '/auth/change-password' ||
+    p === '/auth/reauthenticate' ||
+    p.startsWith('/auth/2fa/') ||
     p === '/sync/revision' ||
     (p === '/bootstrap' && m === 'GET')
   ) {
@@ -905,6 +1175,7 @@ app.get('/api/auth/me', (req: AuthenticatedRequest, res) => {
 app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
   try {
     const meta = extractClientMeta(req);
+    const isIdle = req.body?.reason === 'idle';
     if (req.authSessionJti) {
       revokeSessionByJti(req.authSessionJti);
     }
@@ -912,8 +1183,10 @@ app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
       recordLoginHistory({
         userId: req.authUser.id || null,
         username: req.authUser.username,
-        eventType: 'LOGOUT',
-        details: 'Signed out by user',
+        eventType: isIdle ? 'IDLE_LOGOUT' : 'LOGOUT',
+        details: isIdle
+          ? 'Signed out automatically due to inactivity timeout'
+          : 'Signed out by user',
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
@@ -921,6 +1194,384 @@ app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
     res.json({success: true});
   } catch {
     res.json({success: true});
+  }
+});
+
+app.post('/api/auth/reauthenticate', (req: AuthenticatedRequest, res) => {
+  try {
+    const authUser = req.authUser;
+    const sessionJti = req.authSessionJti;
+    if (!authUser || !sessionJti) {
+      res.status(401).json({error: msg('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.')});
+      return;
+    }
+
+    const meta = extractClientMeta(req);
+    const rateKey = `reauth:${meta.ipAddress || 'unknown'}:${authUser.username}`;
+    const rateStatus = isAuthRateLimited(rateKey);
+    if (rateStatus.limited) {
+      res.status(429).json({
+        error: msg(
+          `অতিরিক্ত ভুল যাচাই চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। ${rateStatus.remainingMins} মিনিট পর চেষ্টা করুন।`,
+          `Too many failed verification attempts. Wait ${rateStatus.remainingMins} minute(s).`
+        ),
+      });
+      return;
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!password) {
+      res.status(400).json({error: msg('বর্তমান পাসওয়ার্ড লিখুন।', 'Enter your current password.')});
+      return;
+    }
+
+    const envPasscode = getConfiguredAdminPasscode();
+    const userRow = authUser.id > 0 ? findUserById(authUser.id) : null;
+
+    let passwordOk = false;
+    if (req.isEnvAdmin) {
+      passwordOk = Boolean(envPasscode) && verifyConstantTimePasscode(password, envPasscode);
+    } else if (userRow) {
+      passwordOk =
+        verifyPassword(password, userRow.passwordHash) ||
+        (Boolean(envPasscode) &&
+          userRow.username.toLowerCase() === 'admin' &&
+          verifyConstantTimePasscode(password, envPasscode));
+    }
+
+    if (!passwordOk) {
+      recordAuthFailure(rateKey);
+      recordLoginHistory({
+        userId: authUser.id || null,
+        username: authUser.username,
+        eventType: 'REAUTH_FAILED',
+        details: 'Incorrect password during sensitive action verification',
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      res.status(400).json({
+        error: msg('বর্তমান পাসওয়ার্ড সঠিক নয়।', 'Current password is incorrect.'),
+      });
+      return;
+    }
+
+    if (userRow?.totpEnabled && userRow.totpSecretEnc) {
+      if (!code) {
+        res.status(400).json({
+          requires2fa: true,
+          error: msg(
+            '৬-ডিজিটের Authenticator কোড বা ব্যাকআপ কোড লিখুন।',
+            'Enter your 6-digit authenticator or backup code.'
+          ),
+        });
+        return;
+      }
+      const secret = decryptTotpSecret(userRow.totpSecretEnc);
+      const cleanDigits = code.replace(/\s|-/g, '');
+      let totpOk = false;
+      let backupUsed = false;
+      let nextBackupHashes = userRow.totpBackupCodesHash;
+      if (secret && /^\d{6}$/.test(cleanDigits)) {
+        totpOk = verifyTotpCode(secret, cleanDigits, 1);
+      }
+      if (!totpOk) {
+        const backupRes = verifyAndConsumeBackupCode(code, userRow.totpBackupCodesHash);
+        if (backupRes.matched) {
+          totpOk = true;
+          backupUsed = true;
+          nextBackupHashes = backupRes.remainingHashes;
+        }
+      }
+      if (!totpOk) {
+        recordAuthFailure(rateKey);
+        recordLoginHistory({
+          userId: userRow.id,
+          username: userRow.username,
+          eventType: 'REAUTH_FAILED',
+          details: 'Invalid 2FA code during sensitive action verification',
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        res.status(400).json({
+          requires2fa: true,
+          error: msg('২এফএ (Authenticator) কোড সঠিক নয়।', 'Invalid 2FA verification code.'),
+        });
+        return;
+      }
+      if (backupUsed) {
+        db.prepare('UPDATE users SET totpBackupCodesHash = ?, updatedAt = ? WHERE id = ?').run(
+          JSON.stringify(nextBackupHashes),
+          new Date().toISOString(),
+          userRow.id
+        );
+        recordLoginHistory({
+          userId: userRow.id,
+          username: userRow.username,
+          eventType: 'TOTP_BACKUP_USED',
+          details: `Used backup recovery code during re-authentication (${nextBackupHashes.length} remaining)`,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+      }
+    }
+
+    clearAuthFailures(rateKey);
+    const issued = signReauthToken({sessionJti, userId: authUser.id});
+    recordLoginHistory({
+      userId: authUser.id || null,
+      username: authUser.username,
+      eventType: 'REAUTH_SUCCESS',
+      details: 'Verified identity for sensitive action',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    res.json(issued);
+  } catch {
+    res.status(500).json({error: msg('পুনরায় যাচাই করা যায়নি।', 'Failed to re-authenticate.')});
+  }
+});
+
+app.post('/api/auth/2fa/setup', (req: AuthenticatedRequest, res) => {
+  try {
+    const authUser = req.authUser;
+    if (!authUser) {
+      res.status(401).json({error: msg('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.')});
+      return;
+    }
+    if (req.isEnvAdmin || authUser.id <= 0) {
+      res.status(400).json({
+        error: msg(
+          'সার্ভার এনভায়রনমেন্ট-ভিত্তিক অস্থায়ী অ্যাডমিনের জন্য ২এফএ সেটআপ করতে ডাটাবেসে একটি "admin" ইউজার থাকা প্রয়োজন।',
+          'Database user account is required to enable persistent 2FA.'
+        ),
+      });
+      return;
+    }
+    const settings = getSettings();
+    const secret = generateTotpSecret();
+    const issuer = settings.factoryName || 'Corporate HR & Payroll';
+    const otpauthUri = buildOtpAuthUri({
+      secret,
+      username: authUser.username,
+      issuer,
+    });
+    const setupToken = signTotpSetupToken(authUser.id, secret);
+    res.json({secret, otpauthUri, setupToken});
+  } catch {
+    res.status(500).json({error: msg('২এফএ সেটআপ শুরু করা যায়নি।', 'Failed to initialize 2FA setup.')});
+  }
+});
+
+app.post('/api/auth/2fa/verify-enable', (req: AuthenticatedRequest, res) => {
+  try {
+    const authUser = req.authUser;
+    if (!authUser || req.isEnvAdmin || authUser.id <= 0) {
+      res.status(401).json({error: msg('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.')});
+      return;
+    }
+
+    const setupToken = typeof req.body?.setupToken === 'string' ? req.body.setupToken.trim() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+
+    const userRow = findUserById(authUser.id);
+    if (!userRow) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+
+    const envPasscode = getConfiguredAdminPasscode();
+    const passwordOk =
+      verifyPassword(currentPassword, userRow.passwordHash) ||
+      (Boolean(envPasscode) &&
+        userRow.username.toLowerCase() === 'admin' &&
+        verifyConstantTimePasscode(currentPassword, envPasscode));
+    if (!passwordOk) {
+      res.status(400).json({error: msg('বর্তমান পাসওয়ার্ড সঠিক নয়।', 'Current password is incorrect.')});
+      return;
+    }
+
+    const secret = verifyTotpSetupToken(setupToken, authUser.id);
+    if (!secret) {
+      res.status(400).json({
+        error: msg(
+          '২এফএ সেটআপ সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে নতুন QR কোড তৈরি করুন।',
+          '2FA setup session expired. Please generate a new QR code.'
+        ),
+      });
+      return;
+    }
+
+    if (!verifyTotpCode(secret, code, 1)) {
+      res.status(400).json({
+        error: msg(
+          'Authenticator অ্যাপের ৬-ডিজিট কোডটি সঠিক নয়। অনুগ্রহ করে আবার দেখে লিখুন।',
+          'Invalid 6-digit code from your authenticator app. Please check the time sync and try again.'
+        ),
+      });
+      return;
+    }
+
+    const backupCodes = generateBackupCodes(8);
+    const backupHashes = hashBackupCodes(backupCodes);
+    const secretEnc = encryptTotpSecret(secret);
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `UPDATE users
+       SET totpEnabled = 1, totpSecretEnc = ?, totpBackupCodesHash = ?, totpEnabledAt = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(secretEnc, JSON.stringify(backupHashes), now, now, userRow.id);
+
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: userRow.id,
+      username: userRow.username,
+      eventType: 'TOTP_ENABLED',
+      details: 'Two-Factor Authentication (Authenticator) enabled',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_2FA_ENABLED',
+      msg(`${userRow.username} অ্যাকাউন্টে ২এফএ (2FA) চালু করেছেন`, `${userRow.username} enabled 2FA`),
+      userRow.username,
+      userRow.username
+    );
+
+    const updated = findUserById(userRow.id)!;
+    res.json({success: true, user: toAuthUser(updated), backupCodes});
+  } catch {
+    res.status(500).json({error: msg('২এফএ চালু করা যায়নি।', 'Failed to enable 2FA.')});
+  }
+});
+
+app.post('/api/auth/2fa/disable', (req: AuthenticatedRequest, res) => {
+  try {
+    const authUser = req.authUser;
+    if (!authUser || req.isEnvAdmin || authUser.id <= 0) {
+      res.status(401).json({error: msg('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.')});
+      return;
+    }
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+
+    const userRow = findUserById(authUser.id);
+    if (!userRow || !userRow.totpEnabled || !userRow.totpSecretEnc) {
+      res.status(400).json({error: msg('এই অ্যাকাউন্টে ২এফএ চালু নেই।', '2FA is not currently enabled.')});
+      return;
+    }
+
+    const envPasscode = getConfiguredAdminPasscode();
+    const passwordOk =
+      verifyPassword(currentPassword, userRow.passwordHash) ||
+      (Boolean(envPasscode) &&
+        userRow.username.toLowerCase() === 'admin' &&
+        verifyConstantTimePasscode(currentPassword, envPasscode));
+    if (!passwordOk) {
+      res.status(400).json({error: msg('বর্তমান পাসওয়ার্ড সঠিক নয়।', 'Current password is incorrect.')});
+      return;
+    }
+
+    const secret = decryptTotpSecret(userRow.totpSecretEnc);
+    const cleanDigits = code.replace(/\s|-/g, '');
+    const totpOk =
+      (secret && /^\d{6}$/.test(cleanDigits) && verifyTotpCode(secret, cleanDigits, 1)) ||
+      verifyAndConsumeBackupCode(code, userRow.totpBackupCodesHash).matched;
+    if (!totpOk) {
+      res.status(400).json({
+        error: msg(
+          '২এফএ বন্ধ করতে সঠিক ৬-ডিজিট কোড বা ব্যাকআপ কোড দিন।',
+          'Provide a valid 6-digit authenticator or backup code to disable 2FA.'
+        ),
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE users
+       SET totpEnabled = 0, totpSecretEnc = NULL, totpBackupCodesHash = '[]', totpEnabledAt = NULL, updatedAt = ?
+       WHERE id = ?`
+    ).run(now, userRow.id);
+
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: userRow.id,
+      username: userRow.username,
+      eventType: 'TOTP_DISABLED',
+      details: 'Two-Factor Authentication disabled by account owner',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_2FA_DISABLED',
+      msg(`${userRow.username} অ্যাকাউন্ট থেকে ২এফএ (2FA) বন্ধ করেছেন`, `${userRow.username} disabled 2FA`),
+      userRow.username,
+      userRow.username
+    );
+
+    const updated = findUserById(userRow.id)!;
+    res.json({success: true, user: toAuthUser(updated)});
+  } catch {
+    res.status(500).json({error: msg('২এফএ বন্ধ করা যায়নি।', 'Failed to disable 2FA.')});
+  }
+});
+
+app.post('/api/auth/2fa/regenerate-codes', (req: AuthenticatedRequest, res) => {
+  try {
+    const authUser = req.authUser;
+    if (!authUser || req.isEnvAdmin || authUser.id <= 0) {
+      res.status(401).json({error: msg('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.')});
+      return;
+    }
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+
+    const userRow = findUserById(authUser.id);
+    if (!userRow || !userRow.totpEnabled || !userRow.totpSecretEnc) {
+      res.status(400).json({error: msg('আগে ২এফএ (2FA) চালু করুন।', 'Enable 2FA first.')});
+      return;
+    }
+
+    const envPasscode = getConfiguredAdminPasscode();
+    const passwordOk =
+      verifyPassword(currentPassword, userRow.passwordHash) ||
+      (Boolean(envPasscode) &&
+        userRow.username.toLowerCase() === 'admin' &&
+        verifyConstantTimePasscode(currentPassword, envPasscode));
+    if (!passwordOk) {
+      res.status(400).json({error: msg('বর্তমান পাসওয়ার্ড সঠিক নয়।', 'Current password is incorrect.')});
+      return;
+    }
+
+    const secret = decryptTotpSecret(userRow.totpSecretEnc);
+    if (!secret || !verifyTotpCode(secret, code, 1)) {
+      res.status(400).json({
+        error: msg(
+          'নতুন ব্যাকআপ কোড তৈরি করতে Authenticator অ্যাপের ৬-ডিজিট কোড দিন।',
+          'Enter a valid 6-digit authenticator code to regenerate backup codes.'
+        ),
+      });
+      return;
+    }
+
+    const backupCodes = generateBackupCodes(8);
+    const backupHashes = hashBackupCodes(backupCodes);
+    const now = new Date().toISOString();
+    db.prepare('UPDATE users SET totpBackupCodesHash = ?, updatedAt = ? WHERE id = ?').run(
+      JSON.stringify(backupHashes),
+      now,
+      userRow.id
+    );
+
+    const updated = findUserById(userRow.id)!;
+    res.json({success: true, user: toAuthUser(updated), backupCodes});
+  } catch {
+    res.status(500).json({error: msg('নতুন ব্যাকআপ কোড তৈরি করা যায়নি।', 'Failed to regenerate backup codes.')});
   }
 });
 
@@ -1020,7 +1671,7 @@ app.get('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]
   }
 });
 
-app.post('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.post('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const nameEn = sanitizeString(req.body?.nameEn, 60);
     const nameBn = sanitizeString(req.body?.nameBn, 60) || nameEn;
@@ -1076,7 +1727,7 @@ app.post('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}
   }
 });
 
-app.put('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.put('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1123,7 +1774,7 @@ app.put('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manag
   }
 });
 
-app.delete('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.delete('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1178,7 +1829,7 @@ app.get('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]
   }
 });
 
-app.post('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.post('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const username = sanitizeString(req.body?.username, 40);
     const displayName = sanitizeString(req.body?.displayName, 100);
@@ -1262,7 +1913,7 @@ app.post('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}
   }
 });
 
-app.put('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.put('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1374,7 +2025,7 @@ app.put('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manag
   }
 });
 
-app.post('/api/users/:id/toggle-status', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/toggle-status', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1428,7 +2079,7 @@ app.post('/api/users/:id/toggle-status', requireAnyPermission([{module: 'system'
   }
 });
 
-app.post('/api/users/:id/unlock', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/unlock', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
@@ -1455,7 +2106,7 @@ app.post('/api/users/:id/unlock', requireAnyPermission([{module: 'system', level
   }
 });
 
-app.post('/api/users/:id/force-password-reset', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/force-password-reset', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
@@ -1509,7 +2160,57 @@ app.post('/api/users/:id/force-password-reset', requireAnyPermission([{module: '
   }
 });
 
-app.post('/api/users/:id/revoke-sessions', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/reset-2fa', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
+    if (!current) {
+      res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+      return;
+    }
+    if (!current.totpEnabled) {
+      res.status(400).json({error: msg('এই ইউজারের অ্যাকাউন্টে ২এফএ চালু নেই।', '2FA is not enabled for this user.')});
+      return;
+    }
+
+    const nextVersion = current.tokenVersion + 1;
+    db.prepare(
+      `UPDATE users
+       SET totpEnabled = 0, totpSecretEnc = NULL, totpBackupCodesHash = '[]', totpEnabledAt = NULL, tokenVersion = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(nextVersion, new Date().toISOString(), id);
+
+    if (req.authUser?.id !== id) {
+      revokeAllSessionsForUser(id);
+    }
+
+    const meta = extractClientMeta(req);
+    recordLoginHistory({
+      userId: current.id,
+      username: current.username,
+      eventType: 'TOTP_RESET',
+      details: `2FA reset by admin (${req.authUser?.username || 'admin'})`,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_2FA_RESET',
+      msg(
+        `${req.authUser?.username || 'admin'} ইউজার ${current.username}-এর ২এফএ (2FA) রিসেট করেছেন`,
+        `${req.authUser?.username || 'admin'} reset 2FA for user ${current.username}`
+      ),
+      req.authUser?.username || 'admin',
+      current.username
+    );
+
+    res.json({users: listUsers()});
+  } catch {
+    res.status(500).json({error: msg('২এফএ রিসেট করা যায়নি।', 'Failed to reset user 2FA.')});
+  }
+});
+
+app.post('/api/users/:id/revoke-sessions', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
@@ -1547,7 +2248,7 @@ app.post('/api/users/:id/revoke-sessions', requireAnyPermission([{module: 'syste
   }
 });
 
-app.delete('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.delete('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -3562,6 +4263,11 @@ app.put('/api/settings', (req, res) => {
       currency: sanitizeString(body.currency, 10) || 'BDT',
       currencySymbol: sanitizeString(body.currencySymbol, 12),
       language: body.language === 'bn' ? 'bn' : 'en',
+      idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
+        body.idleTimeoutMinutes !== undefined
+          ? body.idleTimeoutMinutes
+          : currentSettings.idleTimeoutMinutes
+      ),
       bankAdvice: body.bankAdvice
         ? {
             preparedByName: sanitizeString(body.bankAdvice.preparedByName, 100),
@@ -3957,7 +4663,7 @@ app.delete('/api/company-payment-accounts/:id', (req: AuthenticatedRequest, res)
 });
 
 // 3d. Bank Advice Signatory Settings (accessible to payroll:manage and system:manage)
-app.put('/api/bank-advice-settings', (req: AuthenticatedRequest, res) => {
+app.put('/api/bank-advice-settings', requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body as Partial<BankAdviceSettings>;
     const current = getSettings();
@@ -4008,7 +4714,7 @@ app.get('/api/disbursements', (req: AuthenticatedRequest, res) => {
   }
 });
 
-app.put('/api/disbursements/batch', (req: AuthenticatedRequest, res) => {
+app.put('/api/disbursements/batch', requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body as {
       monthKey?: string;
@@ -4199,7 +4905,7 @@ app.put('/api/month-config', (req, res) => {
   }
 });
 
-app.post('/api/month-config/toggle-lock', (req, res) => {
+app.post('/api/month-config/toggle-lock', requireReauth(), (req, res) => {
   try {
     const year = Number(req.body.year);
     const month = Number(req.body.month);
@@ -6263,7 +6969,7 @@ app.get('/api/reports/attendance', (req: AuthenticatedRequest, res) => {
 });
 
 // 8. Backup & Restore
-app.get('/api/backup', (_req, res) => {
+app.get('/api/backup', requireReauth(), (_req, res) => {
   try {
     const settings = getSettings();
     const departments = db.prepare('SELECT * FROM departments ORDER BY id ASC').all();
@@ -6306,7 +7012,7 @@ app.get('/api/backup', (_req, res) => {
   }
 });
 
-app.get('/api/backup/db', async (_req, res) => {
+app.get('/api/backup/db', requireReauth(), async (_req, res) => {
   try {
     const dbBuffer = await exportDatabaseSnapshotBuffer();
     const dateStamp = new Date().toISOString().slice(0, 10);
@@ -6330,6 +7036,7 @@ app.get('/api/backup/db', async (_req, res) => {
 
 app.post(
   '/api/restore/db',
+  requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
   express.raw({
     type: ['application/octet-stream', 'application/vnd.sqlite3', 'application/x-sqlite3'],
     limit: '100mb',
@@ -6381,72 +7088,80 @@ app.post(
   }
 );
 
-app.post('/api/restore', (req: AuthenticatedRequest, res) => {
-  try {
-    const payload = req.body as {
-      mode?: RestoreMode;
-      data?: PayrollBackupData;
-    };
+app.post(
+  '/api/restore',
+  requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
+  (req: AuthenticatedRequest, res) => {
+    try {
+      const payload = req.body as {
+        mode?: RestoreMode;
+        data?: PayrollBackupData;
+      };
 
-    if (!payload?.data || !Array.isArray(payload.data.employees)) {
-      res.status(400).json({
-        error: msg(
-          'অবৈধ ব্যাকআপ ফাইল! অনুগ্রহ করে সঠিক JSON ব্যাকআপ ফাইল দিন।',
-          'Invalid backup file! Please provide a valid JSON backup file.'
+      if (!payload?.data || !Array.isArray(payload.data.employees)) {
+        res.status(400).json({
+          error: msg(
+            'অবৈধ ব্যাকআপ ফাইল! অনুগ্রহ করে সঠিক JSON ব্যাকআপ ফাইল দিন।',
+            'Invalid backup file! Please provide a valid JSON backup file.'
+          ),
+        });
+        return;
+      }
+
+      const mode: RestoreMode =
+        payload.mode === 'merge' || req.query.mode === 'merge' ? 'merge' : 'replace';
+
+      const result = restorePayrollDataPayload(payload.data, {
+        mode,
+        format: 'JSON',
+        actorUsername: req.authUser?.username || '',
+      });
+
+      res.json({
+        success: true,
+        ...result,
+        message: msg(
+          mode === 'merge'
+            ? 'JSON ব্যাকআপ সফলভাবে মার্জ ও রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।'
+            : 'JSON ব্যাকআপ থেকে সম্পূর্ণ পেরোল ডাটা রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।',
+          mode === 'merge'
+            ? 'JSON backup merged and restored successfully (current user accounts preserved).'
+            : 'Payroll data restored from JSON backup successfully (current user accounts preserved).'
         ),
       });
-      return;
+    } catch (err) {
+      console.error('Restore error:', err);
+      res.status(400).json({
+        error: msg(
+          'ডাটা রিস্টোর করতে ব্যর্থ হয়েছে। ফাইলের ফরম্যাট পরীক্ষা করুন।',
+          'Failed to restore data. Please verify the backup file format.'
+        ),
+      });
     }
-
-    const mode: RestoreMode =
-      payload.mode === 'merge' || req.query.mode === 'merge' ? 'merge' : 'replace';
-
-    const result = restorePayrollDataPayload(payload.data, {
-      mode,
-      format: 'JSON',
-      actorUsername: req.authUser?.username || '',
-    });
-
-    res.json({
-      success: true,
-      ...result,
-      message: msg(
-        mode === 'merge'
-          ? 'JSON ব্যাকআপ সফলভাবে মার্জ ও রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।'
-          : 'JSON ব্যাকআপ থেকে সম্পূর্ণ পেরোল ডাটা রিস্টোর করা হয়েছে (বর্তমান ইউজার অ্যাকাউন্ট অপরিবর্তিত আছে)।',
-        mode === 'merge'
-          ? 'JSON backup merged and restored successfully (current user accounts preserved).'
-          : 'Payroll data restored from JSON backup successfully (current user accounts preserved).'
-      ),
-    });
-  } catch (err) {
-    console.error('Restore error:', err);
-    res.status(400).json({
-      error: msg(
-        'ডাটা রিস্টোর করতে ব্যর্থ হয়েছে। ফাইলের ফরম্যাট পরীক্ষা করুন।',
-        'Failed to restore data. Please verify the backup file format.'
-      ),
-    });
   }
-});
+);
 
 // 8B. Factory Data Reset (Purges all database records and re-seeds clean default state)
-app.post('/api/system/reset-all', (_req, res) => {
-  try {
-    resetAllApplicationData();
-    res.json({
-      success: true,
-      summary: getDatabaseResetSummary(),
-      message: msg(
-        'অ্যাপ্লিকেশনের সকল ডাটা সফলভাবে রিসেট করে ডিফল্ট অবস্থায় আনা হয়েছে।',
-        'All application data has been reset to factory defaults.'
-      ),
-    });
-  } catch (err) {
-    console.error('Factory reset error:', err);
-    res.status(500).json({error: msg('ডাটা রিসেট করতে ব্যর্থ হয়েছে।', 'Failed to reset application data.')});
+app.post(
+  '/api/system/reset-all',
+  requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
+  (_req, res) => {
+    try {
+      resetAllApplicationData();
+      res.json({
+        success: true,
+        summary: getDatabaseResetSummary(),
+        message: msg(
+          'অ্যাপ্লিকেশনের সকল ডাটা সফলভাবে রিসেট করে ডিফল্ট অবস্থায় আনা হয়েছে।',
+          'All application data has been reset to factory defaults.'
+        ),
+      });
+    } catch (err) {
+      console.error('Factory reset error:', err);
+      res.status(500).json({error: msg('ডাটা রিসেট করতে ব্যর্থ হয়েছে।', 'Failed to reset application data.')});
+    }
   }
-});
+);
 
 // 8B-2. Clean Install Onboarding & Standalone demo.db Showcase Loader
 app.post('/api/system/onboarding/load-demo', (req: AuthenticatedRequest, res) => {
@@ -6503,7 +7218,10 @@ app.get('/api/system/reset-summary', (_req, res) => {
   }
 });
 
-app.post('/api/system/custom-reset', (req, res) => {
+app.post(
+  '/api/system/custom-reset',
+  requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
+  (req, res) => {
   try {
     const rawCats = (req.body?.categories || {}) as Partial<CustomResetCategories>;
     const categories: CustomResetCategories = {

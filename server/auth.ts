@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import type {NextFunction, Request, Response} from 'express';
 import {
+  consumeDestructiveReauthNonce,
   createUserSession,
   findActiveSessionByJti,
   findUserById,
+  getOrCreateDbMetaSecret,
   getSettings,
   toAuthUser,
   touchUserSession,
@@ -17,12 +19,24 @@ import {
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 export const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+export const LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+export const TOTP_SETUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const REAUTH_TTL_MS = 5 * 60 * 1000; // 5 minutes
+export const REAUTH_DESTRUCTIVE_TTL_MS = 90 * 1000; // 90 seconds for restore/reset
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 function getSigningSecret(): string {
   const configured = (process.env.SESSION_SECRET || '').trim();
   return configured || EPHEMERAL_SECRET;
+}
+
+function getTotpEncryptionKey(): Buffer {
+  const configured = (process.env.SESSION_SECRET || '').trim();
+  const material =
+    configured ||
+    getOrCreateDbMetaSecret('totp_master_key_v1', () => crypto.randomBytes(32).toString('hex'));
+  return crypto.createHash('sha256').update(`payroll-totp-aes:${material}`).digest();
 }
 
 export function getConfiguredAdminPasscode(): string {
@@ -373,4 +387,368 @@ export function isDepartmentAllowed(user: AuthUser | undefined | null, departmen
   const allowed = getAllowedDepartmentSet(user);
   if (!allowed) return true;
   return allowed.has(department.trim().toLowerCase());
+}
+
+// ==========================================
+// Two-Factor Authentication (RFC 6238 TOTP)
+// ==========================================
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const BACKUP_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function base32Encode(buf: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return out;
+}
+
+function base32Decode(input: string): Buffer {
+  const clean = input.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+export function generateTotpSecret(): string {
+  return base32Encode(crypto.randomBytes(20));
+}
+
+export function buildOtpAuthUri(params: {
+  secret: string;
+  username: string;
+  issuer: string;
+}): string {
+  const safeIssuer = (params.issuer || 'Corporate Payroll').replace(/:/g, ' ').trim();
+  const safeAccount = (params.username || 'user').replace(/:/g, '_').trim();
+  const label = `${encodeURIComponent(safeIssuer)}:${encodeURIComponent(safeAccount)}`;
+  return `otpauth://totp/${label}?secret=${encodeURIComponent(params.secret)}&issuer=${encodeURIComponent(safeIssuer)}&algorithm=SHA1&digits=6&period=30`;
+}
+
+function computeTotpAtStep(secretBase32: string, counter: number): string {
+  const key = base32Decode(secretBase32);
+  const msgBuf = Buffer.alloc(8);
+  const high = Math.floor(counter / 0x100000000);
+  const low = counter >>> 0;
+  msgBuf.writeUInt32BE(high, 0);
+  msgBuf.writeUInt32BE(low, 4);
+  const hmac = crypto.createHmac('sha1', key).update(msgBuf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+export function verifyTotpCode(secretBase32: string, rawCode: string, windowSteps = 1): boolean {
+  const cleanCode = String(rawCode || '').replace(/\s|-/g, '');
+  if (!/^\d{6}$/.test(cleanCode)) return false;
+  const currentStep = Math.floor(Date.now() / 1000 / 30);
+  const providedBuf = Buffer.from(cleanCode, 'utf8');
+  let matched = false;
+  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
+    const candidate = computeTotpAtStep(secretBase32, currentStep + delta);
+    const candidateBuf = Buffer.from(candidate, 'utf8');
+    if (
+      candidateBuf.length === providedBuf.length &&
+      crypto.timingSafeEqual(candidateBuf, providedBuf)
+    ) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+export function encryptTotpSecret(secretBase32: string): string {
+  const key = getTotpEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(secretBase32, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+export function decryptTotpSecret(payload: string | null | undefined): string | null {
+  if (!payload || typeof payload !== 'string') return null;
+  const parts = payload.split('.');
+  if (parts.length !== 3) return null;
+  const [ivB64, tagB64, encB64] = parts;
+  try {
+    const key = getTotpEncryptionKey();
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const enc = Buffer.from(encB64, 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function generateBackupCodes(count = 8): string[] {
+  const codes: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const raw = crypto.randomBytes(8);
+    let chars = '';
+    for (let j = 0; j < 8; j++) {
+      chars += BACKUP_CODE_ALPHABET[raw[j] % BACKUP_CODE_ALPHABET.length];
+    }
+    codes.push(`${chars.slice(0, 4)}-${chars.slice(4, 8)}`);
+  }
+  return codes;
+}
+
+export function normalizeBackupCode(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+export function hashBackupCodes(codes: string[]): string[] {
+  return codes.map((c) => hashPassword(normalizeBackupCode(c)));
+}
+
+export function verifyAndConsumeBackupCode(
+  rawInput: string,
+  storedHashes: string[]
+): {matched: boolean; remainingHashes: string[]} {
+  const clean = normalizeBackupCode(rawInput);
+  if (clean.length !== 8 || !Array.isArray(storedHashes) || storedHashes.length === 0) {
+    return {matched: false, remainingHashes: storedHashes || []};
+  }
+  let matchedIdx = -1;
+  for (let i = 0; i < storedHashes.length; i++) {
+    if (matchedIdx === -1 && verifyPassword(clean, storedHashes[i])) {
+      matchedIdx = i;
+    }
+  }
+  if (matchedIdx === -1) {
+    return {matched: false, remainingHashes: storedHashes};
+  }
+  return {
+    matched: true,
+    remainingHashes: storedHashes.filter((_, idx) => idx !== matchedIdx),
+  };
+}
+
+function signScopedPayload(payload: object): string {
+  const body = toBase64Url(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(body)
+    .digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifyScopedPayload<T extends {exp: number}>(token: string): T | null {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return null;
+  const [body, providedSig] = parts;
+  if (!body || !providedSig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(body)
+    .digest('base64url');
+  const a = Buffer.from(providedSig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T;
+    if (!decoded || typeof decoded.exp !== 'number' || Date.now() > decoded.exp) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+interface LoginChallengePayload {
+  kind: 'login_2fa';
+  cid: string;
+  sub: number;
+  iat: number;
+  exp: number;
+}
+
+export function signLoginChallengeToken(cid: string, userId: number): string {
+  const now = Date.now();
+  const payload: LoginChallengePayload = {
+    kind: 'login_2fa',
+    cid,
+    sub: userId,
+    iat: now,
+    exp: now + LOGIN_CHALLENGE_TTL_MS,
+  };
+  return signScopedPayload(payload);
+}
+
+export function verifyLoginChallengeToken(token: string): LoginChallengePayload | null {
+  const decoded = verifyScopedPayload<LoginChallengePayload>(token);
+  if (!decoded || decoded.kind !== 'login_2fa' || !decoded.cid) return null;
+  return decoded;
+}
+
+interface TotpSetupPayload {
+  kind: 'totp_setup';
+  sub: number;
+  secretEnc: string;
+  iat: number;
+  exp: number;
+}
+
+export function signTotpSetupToken(userId: number, secretBase32: string): string {
+  const now = Date.now();
+  const payload: TotpSetupPayload = {
+    kind: 'totp_setup',
+    sub: userId,
+    secretEnc: encryptTotpSecret(secretBase32),
+    iat: now,
+    exp: now + TOTP_SETUP_TTL_MS,
+  };
+  return signScopedPayload(payload);
+}
+
+export function verifyTotpSetupToken(token: string, expectedUserId: number): string | null {
+  const decoded = verifyScopedPayload<TotpSetupPayload>(token);
+  if (!decoded || decoded.kind !== 'totp_setup' || decoded.sub !== expectedUserId) return null;
+  return decryptTotpSecret(decoded.secretEnc);
+}
+
+// ==========================================
+// Sensitive Action Re-Authentication Tokens
+// ==========================================
+
+interface ReauthTokenPayload {
+  kind: 'reauth';
+  rid: string;
+  jti: string;
+  sub: number;
+  iat: number;
+  exp: number;
+}
+
+export function signReauthToken(params: {
+  sessionJti: string;
+  userId: number;
+}): {reauthToken: string; expiresAt: string; ttlMs: number} {
+  const now = Date.now();
+  const exp = now + REAUTH_TTL_MS;
+  const payload: ReauthTokenPayload = {
+    kind: 'reauth',
+    rid: crypto.randomUUID(),
+    jti: params.sessionJti,
+    sub: params.userId,
+    iat: now,
+    exp,
+  };
+  return {
+    reauthToken: signScopedPayload(payload),
+    expiresAt: new Date(exp).toISOString(),
+    ttlMs: REAUTH_TTL_MS,
+  };
+}
+
+export function verifyReauthToken(
+  token: string,
+  expectedSessionJti: string,
+  expectedUserId: number
+): ReauthTokenPayload | null {
+  const decoded = verifyScopedPayload<ReauthTokenPayload>(token);
+  if (
+    !decoded ||
+    decoded.kind !== 'reauth' ||
+    !decoded.rid ||
+    decoded.jti !== expectedSessionJti ||
+    decoded.sub !== expectedUserId
+  ) {
+    return null;
+  }
+  return decoded;
+}
+
+export function requireReauth(options?: {freshWithinMs?: number; consumeDestructive?: boolean}) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const authUser = req.authUser;
+    const sessionJti = req.authSessionJti;
+    if (!authUser || !sessionJti) {
+      res.status(401).json({
+        error: authMessage('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required.'),
+      });
+      return;
+    }
+
+    const rawHeader = req.headers['x-reauth-token'];
+    const token = Array.isArray(rawHeader) ? rawHeader[0] : typeof rawHeader === 'string' ? rawHeader : '';
+    const payload = verifyReauthToken(token.trim(), sessionJti, authUser.id);
+    if (!payload) {
+      res.status(403).json({
+        code: 'REAUTH_REQUIRED',
+        freshRequired: Boolean(options?.consumeDestructive),
+        error: authMessage(
+          'এই স্পর্শকাতর কাজটি করার জন্য পুনরায় পাসওয়ার্ড যাচাই প্রয়োজন।',
+          'Password re-verification is required for this sensitive action.'
+        ),
+      });
+      return;
+    }
+
+    if (options?.freshWithinMs && Date.now() - payload.iat > options.freshWithinMs) {
+      res.status(403).json({
+        code: 'REAUTH_REQUIRED',
+        freshRequired: true,
+        error: authMessage(
+          'নিরাপত্তার স্বার্থে এই গুরুত্বপূর্ণ কাজটির আগে অনুগ্রহ করে নতুন করে পাসওয়ার্ড যাচাই করুন।',
+          'Please re-verify your password immediately before performing this destructive action.'
+        ),
+      });
+      return;
+    }
+
+    if (options?.consumeDestructive) {
+      const consumed = consumeDestructiveReauthNonce(
+        payload.rid,
+        new Date(payload.exp).toISOString()
+      );
+      if (!consumed) {
+        res.status(403).json({
+          code: 'REAUTH_REQUIRED',
+          freshRequired: true,
+          error: authMessage(
+            'এই যাচাই টোকেনটি ইতিমধ্যে ব্যবহৃত হয়েছে। অনুগ্রহ করে পুনরায় পাসওয়ার্ড দিন।',
+            'This verification token has already been used. Please re-verify your password.'
+          ),
+        });
+        return;
+      }
+    }
+
+    next();
+  };
 }

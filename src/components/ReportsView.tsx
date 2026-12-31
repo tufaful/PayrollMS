@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch, resolveEffectivePermissions} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
@@ -1918,6 +1920,13 @@ export default function ReportsView({
     [buildDatasetForTab, activeTab]
   );
 
+  const reportTableScrollRef = useRef<HTMLDivElement>(null);
+  const reportsResetKey = `${activeTab}|${monthConfig.monthKey}|${search}|${deptFilter}|${attendanceMode}|${attendanceSingleDate}|${attendanceStartDate}|${attendanceEndDate}|${historyEmpId}`;
+  const reportsPagination = usePagination(activeDataset.rows, {
+    resetKey: reportsResetKey,
+    scrollContainerRef: reportTableScrollRef,
+  });
+
   const activeExportBaseName = useMemo(() => {
     if (activeTab === 'attendance') {
       if (attendanceMode === 'single') {
@@ -2889,7 +2898,21 @@ export default function ReportsView({
               />
             ) : (
               <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 font-bold text-teal-800 text-sm shrink-0">
-                GP
+                {(() => {
+                  const words = (settings.factoryName || '')
+                    .trim()
+                    .split(/\s+/)
+                    .filter((w) => w && !/^[&—–-]+$/.test(w));
+                  if (words.length >= 2) {
+                    const first = Array.from(words[0])[0] || '';
+                    const second = Array.from(words[1])[0] || '';
+                    return `${first}${second}`.toUpperCase();
+                  }
+                  if (words.length === 1) {
+                    return Array.from(words[0]).slice(0, 2).join('').toUpperCase();
+                  }
+                  return 'CP';
+                })()}
               </div>
             )}
             <div>
@@ -3064,26 +3087,26 @@ export default function ReportsView({
                       <tr>
                         <th className="px-3 py-2">{isEn ? 'Department' : 'ডিপার্টমেন্ট'}</th>
                         <th className="px-3 py-2 text-right">{isEn ? 'Staff' : 'কর্মী'}</th>
-                        <th className="px-3 py-2 text-right">Gross</th>
-                        <th className="px-3 py-2 text-right">{isEn ? 'OT + Bonus' : 'OT + বোনাস'}</th>
-                        <th className="px-3 py-2 text-right">{isEn ? 'Net Payable' : 'নিট প্রদেয়'}</th>
+                        <th className="px-3 py-2 text-right whitespace-nowrap">{isEn ? 'Gross' : 'গ্রস বেতন'}</th>
+                        <th className="px-3 py-2 text-right whitespace-nowrap">{isEn ? 'OT + Bonus' : 'OT + বোনাস'}</th>
+                        <th className="px-3 py-2 text-right whitespace-nowrap">{isEn ? 'Net Payable' : 'নিট প্রদেয়'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {deptData.map((d) => (
                         <tr key={d.department}>
-                          <td className="px-3 py-2 font-medium text-slate-900">{d.department}</td>
-                          <td className="font-mono-num px-3 py-2 text-right">{d.workers}</td>
-                          <td className="font-mono-num px-3 py-2 text-right">
+                          <td className="px-3 py-2 font-medium text-slate-900 whitespace-nowrap">{d.department}</td>
+                          <td className="font-mono-num px-3 py-2 text-right whitespace-nowrap">{d.workers}</td>
+                          <td className="font-mono-num px-3 py-2 text-right whitespace-nowrap">
                             {formatBDT(d.gross, settings.currency)}
                           </td>
-                          <td className="font-mono-num px-3 py-2 text-right">
+                          <td className="font-mono-num px-3 py-2 text-right whitespace-nowrap">
                             {formatBDT(
                               round2(d.regOtAmt + d.holOtAmt + d.totalBonus),
                               settings.currency
                             )}
                           </td>
-                          <td className="font-mono-num px-3 py-2 text-right font-semibold text-teal-800">
+                          <td className="font-mono-num px-3 py-2 text-right font-semibold text-teal-800 whitespace-nowrap">
                             {formatBDT(d.net, settings.currency)}
                           </td>
                         </tr>
@@ -3213,15 +3236,20 @@ export default function ReportsView({
               : 'নির্বাচিত ফিল্টার বা মাসের জন্য কোনো রিপোর্ট ডাটা পাওয়া যায়নি।'}
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+          <>
+          <div ref={reportTableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[380px] print:max-h-none print:overflow-visible rounded-lg border border-slate-200">
+            <table className="w-full border-separate border-spacing-0 text-left text-xs">
+              <thead className="bg-slate-50 text-slate-700 font-semibold">
                 <tr>
-                  {activeDataset.columns.map((col) => (
+                  {activeDataset.columns.map((col, cIdx) => (
                     <th
                       key={col.label}
-                      className={`px-3.5 py-2.5 whitespace-nowrap ${
+                      className={`border-b border-slate-200 bg-slate-50 px-3.5 py-2.5 whitespace-nowrap lg:sticky lg:top-0 ${
                         col.format !== 'text' ? 'text-right' : ''
+                      } ${
+                        cIdx === 0
+                          ? 'sticky left-0 z-30 border-r border-slate-200 print:static'
+                          : 'z-20'
                       }`}
                     >
                       {col.label}
@@ -3229,22 +3257,23 @@ export default function ReportsView({
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {activeDataset.rows.map((row, idx) => {
+              <tbody className="[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0">
+                {reportsPagination.pagedItems.map((row, idx) => {
+                  const globalIdx = reportsPagination.startIndex + idx;
                   const isComplianceFlagRow =
                     activeTab === 'compliance' &&
                     typeof row[7] === 'string' &&
                     row[7] !== (isEn ? 'Compliance Complete' : 'কমপ্লায়েন্স সম্পূর্ণ');
                   const singleStatusCode =
                     activeTab === 'attendance' && attendanceMode === 'single'
-                      ? (filteredSingleDayRows[idx]?.status as AttendanceStatus | undefined)
+                      ? (filteredSingleDayRows[globalIdx]?.status as AttendanceStatus | undefined)
                       : undefined;
                   return (
                     <tr
-                      key={idx}
-                      className={
-                        isComplianceFlagRow ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-slate-50/70'
-                      }
+                      key={globalIdx}
+                      className={`group ${
+                        isComplianceFlagRow ? 'bg-amber-50 hover:bg-amber-100' : 'bg-white hover:bg-slate-50'
+                      }`}
                     >
                       {row.map((cell, cIdx) => {
                         const fmt = activeDataset.columns[cIdx].format;
@@ -3260,7 +3289,7 @@ export default function ReportsView({
                           cIdx === 8 &&
                           typeof cell === 'number' &&
                           cell > 0;
-                        const rowEmpId = activeDataset.rowEmployeeIds?.[idx];
+                        const rowEmpId = activeDataset.rowEmployeeIds?.[globalIdx];
                         const isClickableWorkerCell = Boolean(
                           rowEmpId &&
                             onOpenEmployeeProfile &&
@@ -3271,6 +3300,14 @@ export default function ReportsView({
                           <td
                             key={cIdx}
                             className={`px-3.5 py-2.5 whitespace-nowrap ${
+                              cIdx === 0
+                                ? `sticky left-0 z-10 border-r border-slate-200 print:static ${
+                                    isComplianceFlagRow
+                                      ? 'bg-amber-50 group-hover:bg-amber-100'
+                                      : 'bg-white group-hover:bg-slate-50'
+                                  }`
+                                : ''
+                            } ${
                               fmt !== 'text' ? 'font-mono-num text-right' : ''
                             } ${
                               activeTab === 'compliance' && isLastCol
@@ -3328,13 +3365,17 @@ export default function ReportsView({
               </tbody>
               {activeDataset.totalsRow && (
                 <tfoot>
-                  <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+                  <tr className="bg-slate-50 font-bold text-slate-900">
                     {activeDataset.totalsRow.map((cell, cIdx) => {
                       const fmt = activeDataset.columns[cIdx].format;
                       return (
                         <td
                           key={cIdx}
-                          className={`px-3.5 py-2.5 whitespace-nowrap ${
+                          className={`border-t-2 border-slate-200 bg-slate-50 px-3.5 py-2.5 whitespace-nowrap ${
+                            cIdx === 0
+                              ? 'sticky left-0 z-10 border-r border-r-slate-200 print:static'
+                              : ''
+                          } ${
                             fmt !== 'text' ? 'font-mono-num text-right' : ''
                           }`}
                         >
@@ -3347,6 +3388,18 @@ export default function ReportsView({
               )}
             </table>
           </div>
+          <TablePagination
+            page={reportsPagination.page}
+            pageSize={reportsPagination.pageSize}
+            totalItems={reportsPagination.totalItems}
+            totalPages={reportsPagination.totalPages}
+            startIndex={reportsPagination.startIndex}
+            endIndex={reportsPagination.endIndex}
+            onPageChange={reportsPagination.setPage}
+            onPageSizeChange={reportsPagination.setPageSize}
+            isEn={isEn}
+          />
+          </>
         )}
 
         {/* Official Management Signature Blocks (Shown on Print / PDF) */}

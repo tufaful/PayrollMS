@@ -12,8 +12,10 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import {useMemo, useState, type FormEvent} from 'react';
-import {apiFetch} from '../utils/authClient';
+import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
+import {apiFetch, ensureReauthenticated} from '../utils/authClient';
 import {formatBDT, formatMonthLabel} from '../shared/formatters';
 import {
   maskAccountValue,
@@ -27,7 +29,7 @@ import {
   type PaymentMethodDefinition,
   type SalaryDisbursement,
 } from '../shared/payrollEngine';
-import {exportToExcel} from '../utils/exportUtils';
+import {exportToExcel, triggerPrintPdf} from '../utils/exportUtils';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 
 interface BankDisbursementPanelProps {
@@ -89,12 +91,16 @@ export default function BankDisbursementPanel({
   );
   const [adviceSubject, setAdviceSubject] = useState<string>(
     settings.bankAdvice?.defaultSubject ||
-      `Request for Salary Disbursement — ${monthLabel}`
+      (isEn
+        ? `Request for Salary Disbursement — ${monthLabel}`
+        : `বেতন প্রদানের অনুরোধ — ${monthLabel}`)
   );
   const [adviceRecipient, setAdviceRecipient] = useState<string>('');
   const [adviceNote, setAdviceNote] = useState<string>(
     settings.bankAdvice?.defaultFooterNote ||
-      'Please debit our company account and credit the respective employee accounts as listed below.'
+      (isEn
+        ? 'Please debit our company account and credit the respective employee accounts as listed below.'
+        : 'অনুগ্রহ করে আমাদের কোম্পানির হিসাব থেকে ডেবিট করে নিচের তালিকা অনুযায়ী কর্মীদের নিজ নিজ হিসাবে বেতন জমা দিন।')
   );
 
   const disbMap = useMemo(() => {
@@ -172,6 +178,13 @@ export default function BankDisbursementPanel({
       return true;
     });
   }, [enrichedRows, channelFilter, statusFilter]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const bankResetKey = `${monthConfig.monthKey}|${channelFilter}|${statusFilter}`;
+  const bankPagination = usePagination(filteredRows, {
+    resetKey: bankResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const adviceRows = useMemo(() => {
     if (selectedIds.size > 0) {
@@ -347,7 +360,22 @@ export default function BankDisbursementPanel({
     );
   };
 
-  const openBankAdviceModal = () => {
+  const openBankAdviceModal = async () => {
+    setActionError('');
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn
+        ? 'Generate / Print Bank Advice Letter'
+        : 'ব্যাংক অ্যাডভাইস লেটার তৈরি ও প্রিন্ট করা',
+    });
+    if (!verified) {
+      setActionError(
+        isEn
+          ? 'Identity verification cancelled. Bank Advice preview was not opened.'
+          : 'নিরাপত্তা যাচাই বাতিল করা হয়েছে। ব্যাংক অ্যাডভাইস খোলা হয়নি।'
+      );
+      return;
+    }
+
     const channelLabel =
       channelFilter === 'ALL'
         ? isEn
@@ -364,13 +392,19 @@ export default function BankDisbursementPanel({
     setAdviceSourceId(pickedSource ? String(pickedSource.id) : '');
     setAdviceRecipient(
       pickedSource
-        ? `The Manager, ${pickedSource.bankOrProviderName || channelLabel}${pickedSource.branchName ? `, ${pickedSource.branchName}` : ''}`
-        : `The Manager / Corporate Team, ${channelLabel}`
+        ? isEn
+          ? `The Manager, ${pickedSource.bankOrProviderName || channelLabel}${pickedSource.branchName ? `, ${pickedSource.branchName}` : ''}`
+          : `ব্যবস্থাপক, ${pickedSource.bankOrProviderName || channelLabel}${pickedSource.branchName ? `, ${pickedSource.branchName}` : ''}`
+        : isEn
+          ? `The Manager / Corporate Team, ${channelLabel}`
+          : `ব্যবস্থাপক / কর্পোরেট টিম, ${channelLabel}`
     );
     setAdviceSubject(
       settings.bankAdvice?.defaultSubject
         ? `${settings.bankAdvice.defaultSubject} (${monthLabel})`
-        : `Request for Salary Disbursement for ${monthLabel}`
+        : isEn
+          ? `Request for Salary Disbursement for ${monthLabel}`
+          : `${monthLabel} মাসের বেতন প্রদানের অনুরোধ`
     );
     setAdviceOpen(true);
   };
@@ -481,11 +515,13 @@ export default function BankDisbursementPanel({
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
         {/* Channel & Status Filter Bar */}
         <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 no-print">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setChannelFilter('ALL')}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`${
+                activeMethodsList.length % 2 === 1 ? 'col-span-2 sm:col-span-1' : ''
+              } min-w-0 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium truncate transition-colors ${
                 channelFilter === 'ALL'
                   ? 'border-teal-700 bg-teal-700 text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -496,7 +532,7 @@ export default function BankDisbursementPanel({
             <button
               type="button"
               onClick={() => setChannelFilter('MFS')}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-w-0 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium truncate transition-colors ${
                 channelFilter === 'MFS'
                   ? 'border-teal-700 bg-teal-700 text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -511,7 +547,7 @@ export default function BankDisbursementPanel({
                   key={m.id}
                   type="button"
                   onClick={() => setChannelFilter(m.code)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`min-w-0 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium truncate transition-colors ${
                     channelFilter === m.code
                       ? 'border-teal-700 bg-teal-700 text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -618,12 +654,12 @@ export default function BankDisbursementPanel({
         )}
 
         {/* Disbursement Table */}
-        <div className="overflow-x-auto rounded-lg border border-slate-200">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+        <div ref={tableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[360px] print:max-h-none print:overflow-visible rounded-lg border border-slate-200">
+          <table className="w-full border-separate border-spacing-0 text-left text-xs">
+            <thead className="bg-slate-50 font-semibold text-slate-700">
               <tr>
                 {canManage && (
-                  <th className="w-9 px-3 py-2.5 text-center no-print">
+                  <th className="w-[40px] min-w-[40px] max-w-[40px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-center md:sticky md:left-0 lg:sticky lg:top-0 z-30 no-print">
                     <input
                       type="checkbox"
                       checked={allVisibleSelected}
@@ -632,21 +668,33 @@ export default function BankDisbursementPanel({
                     />
                   </th>
                 )}
-                <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'ID' : 'আইডি'}</th>
-                <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'Employee' : 'কর্মীর নাম'}</th>
-                <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'Method & Provider' : 'মাধ্যম ও ব্যাংক'}</th>
-                <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'Account / Wallet No.' : 'অ্যাকাউন্ট / ওয়ালেট'}</th>
-                <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'Branch / Routing' : 'শাখা / রাউটিং'}</th>
-                <th className="px-3 py-2.5 text-right whitespace-nowrap">{isEn ? 'Net Payable' : 'নিট প্রদেয়'}</th>
-                <th className="px-3 py-2.5 whitespace-nowrap">{isEn ? 'Status & Ref' : 'স্ট্যাটাস ও রেফারেন্স'}</th>
+                <th
+                  className={`w-[96px] min-w-[96px] max-w-[96px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky ${
+                    canManage ? 'md:left-[40px]' : 'md:left-0'
+                  } lg:sticky lg:top-0 z-30`}
+                >
+                  {isEn ? 'ID' : 'আইডি'}
+                </th>
+                <th
+                  className={`min-w-[175px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky ${
+                    canManage ? 'md:left-[136px]' : 'md:left-[96px]'
+                  } md:border-r md:border-r-slate-200 lg:sticky lg:top-0 z-30`}
+                >
+                  {isEn ? 'Employee' : 'কর্মীর নাম'}
+                </th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'Method & Provider' : 'মাধ্যম ও ব্যাংক'}</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'Account / Wallet No.' : 'অ্যাকাউন্ট / ওয়ালেট'}</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'Branch / Routing' : 'শাখা / রাউটিং'}</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap">{isEn ? 'Net Payable' : 'নিট প্রদেয়'}</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap">{isEn ? 'Status & Ref' : 'স্ট্যাটাস ও রেফারেন্স'}</th>
                 {canManage && (
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap no-print">
+                  <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
                     {isEn ? 'Action' : 'অ্যাকশন'}
                   </th>
                 )}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
                   <td
@@ -659,17 +707,20 @@ export default function BankDisbursementPanel({
                   </td>
                 </tr>
               ) : (
-                filteredRows.map(({row, payment, disb, isPaid}) => {
+                bankPagination.pagedItems.map(({row, payment, disb, isPaid}) => {
                   const empId = row.employee.employeeId;
                   const checked = selectedIds.has(empId);
                   const srcAcc = disb?.companyAccountId ? accountMap.get(disb.companyAccountId) : undefined;
+                  const rowBg = checked ? 'bg-teal-50' : 'bg-white';
                   return (
                     <tr
                       key={empId}
-                      className={`hover:bg-slate-50/80 ${checked ? 'bg-teal-50/40' : ''}`}
+                      className={`group ${rowBg} hover:bg-slate-50`}
                     >
                       {canManage && (
-                        <td className="px-3 py-2.5 text-center no-print">
+                        <td
+                          className={`w-[40px] min-w-[40px] max-w-[40px] border-b border-slate-100 group-last:border-b-0 ${rowBg} group-hover:bg-slate-50 px-3 py-2.5 text-center md:sticky md:left-0 z-10 no-print`}
+                        >
                           <input
                             type="checkbox"
                             checked={checked}
@@ -678,7 +729,11 @@ export default function BankDisbursementPanel({
                           />
                         </td>
                       )}
-                      <td className="px-3 py-2.5 whitespace-nowrap">
+                      <td
+                        className={`w-[96px] min-w-[96px] max-w-[96px] border-b border-slate-100 group-last:border-b-0 ${rowBg} group-hover:bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky ${
+                          canManage ? 'md:left-[40px]' : 'md:left-0'
+                        } z-10`}
+                      >
                         <ClickableWorkerTrigger
                           employeeId={empId}
                           label={empId}
@@ -687,7 +742,11 @@ export default function BankDisbursementPanel({
                           language={settings.language}
                         />
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td
+                        className={`min-w-[175px] border-b border-slate-100 group-last:border-b-0 ${rowBg} group-hover:bg-slate-50 px-3 py-2.5 md:sticky ${
+                          canManage ? 'md:left-[136px]' : 'md:left-[96px]'
+                        } md:border-r md:border-r-slate-200 z-10`}
+                      >
                         <ClickableWorkerTrigger
                           employeeId={empId}
                           label={row.employee.name}
@@ -695,11 +754,11 @@ export default function BankDisbursementPanel({
                           onOpenProfile={onOpenEmployeeProfile}
                           language={settings.language}
                         />
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-[11px] text-slate-500 whitespace-nowrap">
                           {row.employee.department} · {row.employee.designation}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 whitespace-nowrap">
                         <div className="font-semibold text-slate-800">
                           {isEn ? payment.labelEn : payment.labelBn}
                         </div>
@@ -707,7 +766,7 @@ export default function BankDisbursementPanel({
                           <div className="text-[11px] text-slate-500">{payment.bankOrProvider}</div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 font-mono-num whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 font-mono-num whitespace-nowrap">
                         {payment.category === 'cash' ? (
                           <span className="text-slate-500">
                             {isEn ? 'Cash in Hand' : 'হাতে নগদ'}
@@ -723,7 +782,7 @@ export default function BankDisbursementPanel({
                           </span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 text-slate-600 whitespace-nowrap">
                         <div>{payment.branchName || '—'}</div>
                         {payment.routingNumber && (
                           <div className="font-mono-num text-[11px] text-slate-400">
@@ -731,10 +790,10 @@ export default function BankDisbursementPanel({
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
                         {formatBDT(row.netSalary, settings.currency)}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 whitespace-nowrap">
                         {isPaid ? (
                           <div>
                             <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
@@ -757,7 +816,9 @@ export default function BankDisbursementPanel({
                         )}
                       </td>
                       {canManage && (
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap no-print">
+                        <td
+                          className={`sticky right-0 z-10 border-b border-l border-b-slate-100 group-last:border-b-0 border-l-slate-200 px-3 py-2.5 text-right whitespace-nowrap no-print ${rowBg} group-hover:bg-slate-50`}
+                        >
                           {isPaid ? (
                             <button
                               type="button"
@@ -784,24 +845,40 @@ export default function BankDisbursementPanel({
             </tbody>
             {filteredRows.length > 0 && (
               <tfoot>
-                <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
-                  <td colSpan={canManage ? 6 : 5} className="px-3 py-2.5 text-right">
+                <tr className="bg-slate-50 font-bold text-slate-900">
+                  <td colSpan={canManage ? 6 : 5} className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 text-right">
                     {isEn
                       ? `Total (${filteredRows.length} employees):`
                       : `সর্বমোট (${filteredRows.length} জন কর্মী):`}
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono-num">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-mono-num whitespace-nowrap">
                     {formatBDT(
                       round2(filteredRows.reduce((s, item) => s + item.row.netSalary, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td colSpan={canManage ? 2 : 1} />
+                  <td className="border-t-2 border-slate-200 bg-slate-50" />
+                  {canManage && (
+                    <td className="sticky right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 no-print" />
+                  )}
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
+        {filteredRows.length > 0 && (
+          <TablePagination
+            page={bankPagination.page}
+            pageSize={bankPagination.pageSize}
+            totalItems={bankPagination.totalItems}
+            totalPages={bankPagination.totalPages}
+            startIndex={bankPagination.startIndex}
+            endIndex={bankPagination.endIndex}
+            onPageChange={bankPagination.setPage}
+            onPageSizeChange={bankPagination.setPageSize}
+            isEn={isEn}
+          />
+        )}
       </div>
 
       {/* Mark Paid / Revert Unpaid Modal */}
@@ -955,7 +1032,7 @@ export default function BankDisbursementPanel({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={triggerPrintPdf}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
                 >
                   <Printer className="h-3.5 w-3.5" />

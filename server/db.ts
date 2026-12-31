@@ -267,8 +267,29 @@ db.exec(`
     lockedUntil TEXT DEFAULT NULL,
     lastLoginAt TEXT DEFAULT NULL,
     tokenVersion INTEGER NOT NULL DEFAULT 1,
+    totpEnabled INTEGER NOT NULL DEFAULT 0,
+    totpSecretEnc TEXT DEFAULT NULL,
+    totpBackupCodesHash TEXT DEFAULT '[]',
+    totpEnabledAt TEXT DEFAULT NULL,
     createdAt TEXT NOT NULL,
     updatedAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS login_challenges (
+    id TEXT PRIMARY KEY,
+    userId INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    isEnvAdmin INTEGER NOT NULL DEFAULT 0,
+    failedAttempts INTEGER NOT NULL DEFAULT 0,
+    expiresAt TEXT NOT NULL,
+    consumedAt TEXT DEFAULT NULL,
+    createdAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS consumed_reauth_nonces (
+    rid TEXT PRIMARY KEY,
+    expiresAt TEXT NOT NULL,
+    consumedAt TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS user_sessions (
@@ -637,6 +658,18 @@ function ensureUsersAndRolesSchema(): void {
   }
   if (!userColSet.has('tokenVersion')) {
     db.exec('ALTER TABLE users ADD COLUMN tokenVersion INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!userColSet.has('totpEnabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN totpEnabled INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColSet.has('totpSecretEnc')) {
+    db.exec('ALTER TABLE users ADD COLUMN totpSecretEnc TEXT DEFAULT NULL');
+  }
+  if (!userColSet.has('totpBackupCodesHash')) {
+    db.exec("ALTER TABLE users ADD COLUMN totpBackupCodesHash TEXT DEFAULT '[]'");
+  }
+  if (!userColSet.has('totpEnabledAt')) {
+    db.exec('ALTER TABLE users ADD COLUMN totpEnabledAt TEXT DEFAULT NULL');
   }
 
   const auditCols = db.prepare('PRAGMA table_info(audit_logs)').all() as {name: string}[];
@@ -1414,6 +1447,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   currency: 'BDT',
   currencySymbol: '',
   language: 'en',
+  idleTimeoutMinutes: 15,
   bankAdvice: {
     preparedByName: '',
     preparedByTitle: 'HR & Payroll Officer',
@@ -1425,6 +1459,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
     defaultFooterNote: 'Please debit our company account and credit the respective employee accounts as listed above.',
   },
 };
+
+export function normalizeIdleTimeoutMinutes(value: unknown): number {
+  const num = Number(value);
+  if (num === 0 || num === 5 || num === 10 || num === 15 || num === 30 || num === 60) {
+    return num;
+  }
+  return 15;
+}
 
 export function getSettings(): AppSettings {
   const row = db.prepare('SELECT data FROM settings WHERE id = 1').get() as {data: string} | undefined;
@@ -1440,7 +1482,12 @@ export function getSettings(): AppSettings {
       .prepare("SELECT value FROM meta WHERE key = 'default_lang_en_v1'")
       .get();
     if (!langMigrated) {
-      const merged = {...DEFAULT_SETTINGS, ...parsed, language: 'en' as const};
+      const merged = {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        language: 'en' as const,
+        idleTimeoutMinutes: normalizeIdleTimeoutMinutes(parsed.idleTimeoutMinutes),
+      };
       db.prepare(
         'INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data'
       ).run(JSON.stringify(merged));
@@ -1451,6 +1498,7 @@ export function getSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       language: parsed.language === 'bn' ? 'bn' : 'en',
+      idleTimeoutMinutes: normalizeIdleTimeoutMinutes(parsed.idleTimeoutMinutes),
     };
   } catch {
     return {...DEFAULT_SETTINGS, language: 'en'};
@@ -1464,6 +1512,7 @@ export function saveSettings(next: AppSettings): AppSettings {
     language: next.language === 'bn' ? 'bn' : 'en',
     currency: (next.currency || 'BDT').trim().toUpperCase() || 'BDT',
     currencySymbol: (next.currencySymbol || '').trim(),
+    idleTimeoutMinutes: normalizeIdleTimeoutMinutes(next.idleTimeoutMinutes),
   };
   db.prepare(
     'INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data'
@@ -2925,6 +2974,23 @@ export function parseAllowedDepartments(raw: unknown): string[] {
 export interface DbUserRow extends AuthUser {
   passwordHash: string;
   tokenVersion: number;
+  totpEnabled: boolean;
+  totpSecretEnc: string | null;
+  totpBackupCodesHash: string[];
+  totpEnabledAt: string | null;
+}
+
+function parseBackupCodeHashes(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x || '')).filter(Boolean);
+  }
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.map((x) => String(x || '')).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
 }
 
 function resolveUserRoleMeta(roleSlug: string): {
@@ -2966,6 +3032,8 @@ function mapUserRow(row: Record<string, unknown>): DbUserRow {
   const roleMeta = resolveUserRoleMeta(rawRole);
   const allowedDepartments =
     roleMeta.slug === 'admin' ? [] : parseAllowedDepartments(row.allowedDepartments);
+  const backupHashes = parseBackupCodeHashes(row.totpBackupCodesHash);
+  const totpEnabled = Boolean(row.totpEnabled) && Boolean(row.totpSecretEnc);
   return {
     id: Number(row.id),
     username: String(row.username),
@@ -2982,6 +3050,11 @@ function mapUserRow(row: Record<string, unknown>): DbUserRow {
     lastLoginAt: row.lastLoginAt ? String(row.lastLoginAt) : null,
     tokenVersion: Math.max(1, Number(row.tokenVersion || 1)),
     passwordHash: String(row.passwordHash || ''),
+    totpEnabled,
+    totpSecretEnc: row.totpSecretEnc ? String(row.totpSecretEnc) : null,
+    totpBackupCodesHash: backupHashes,
+    totpEnabledAt: row.totpEnabledAt ? String(row.totpEnabledAt) : null,
+    totpBackupCodesRemaining: backupHashes.length,
     createdAt: String(row.createdAt || ''),
     updatedAt: String(row.updatedAt || ''),
   };
@@ -3002,6 +3075,9 @@ export function toAuthUser(row: DbUserRow): AuthUser {
     failedLoginAttempts: row.failedLoginAttempts,
     lockedUntil: row.lockedUntil,
     lastLoginAt: row.lastLoginAt,
+    totpEnabled: Boolean(row.totpEnabled),
+    totpBackupCodesRemaining: row.totpBackupCodesHash.length,
+    totpEnabledAt: row.totpEnabledAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -3025,7 +3101,9 @@ export function listUsers(): AuthUser[] {
     .prepare(
       `SELECT id, username, displayName, role, passwordHash, isActive,
               allowedDepartments, mustChangePassword, failedLoginAttempts,
-              lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
+              lockedUntil, lastLoginAt, tokenVersion,
+              totpEnabled, totpSecretEnc, totpBackupCodesHash, totpEnabledAt,
+              createdAt, updatedAt
        FROM users
        ORDER BY id ASC`
     )
@@ -3039,7 +3117,9 @@ export function findUserByUsername(username: string): DbUserRow | null {
     .prepare(
       `SELECT id, username, displayName, role, passwordHash, isActive,
               allowedDepartments, mustChangePassword, failedLoginAttempts,
-              lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
+              lockedUntil, lastLoginAt, tokenVersion,
+              totpEnabled, totpSecretEnc, totpBackupCodesHash, totpEnabledAt,
+              createdAt, updatedAt
        FROM users
        WHERE LOWER(username) = LOWER(?)`
     )
@@ -3053,12 +3133,105 @@ export function findUserById(id: number): DbUserRow | null {
     .prepare(
       `SELECT id, username, displayName, role, passwordHash, isActive,
               allowedDepartments, mustChangePassword, failedLoginAttempts,
-              lockedUntil, lastLoginAt, tokenVersion, createdAt, updatedAt
+              lockedUntil, lastLoginAt, tokenVersion,
+              totpEnabled, totpSecretEnc, totpBackupCodesHash, totpEnabledAt,
+              createdAt, updatedAt
        FROM users
        WHERE id = ?`
     )
     .get(id) as Record<string, unknown> | undefined;
   return row ? mapUserRow(row) : null;
+}
+
+export function getOrCreateDbMetaSecret(key: string, generator: () => string): string {
+  const existing = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as {value: string} | undefined;
+  if (existing?.value && existing.value.trim()) {
+    return existing.value.trim();
+  }
+  const fresh = generator();
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, fresh);
+  return fresh;
+}
+
+export interface DbLoginChallengeRow {
+  id: string;
+  userId: number;
+  username: string;
+  isEnvAdmin: boolean;
+  failedAttempts: number;
+  expiresAt: string;
+  consumedAt: string | null;
+  createdAt: string;
+}
+
+export function createLoginChallenge(params: {
+  id: string;
+  userId: number;
+  username: string;
+  isEnvAdmin?: boolean;
+  expiresAt: string;
+}): void {
+  const now = new Date().toISOString();
+  db.prepare('DELETE FROM login_challenges WHERE expiresAt <= ? OR consumedAt IS NOT NULL').run(now);
+  db.prepare(
+    `INSERT INTO login_challenges (id, userId, username, isEnvAdmin, failedAttempts, expiresAt, consumedAt, createdAt)
+     VALUES (?, ?, ?, ?, 0, ?, NULL, ?)`
+  ).run(params.id, params.userId, params.username, params.isEnvAdmin ? 1 : 0, params.expiresAt, now);
+}
+
+export function findActiveLoginChallenge(id: string): DbLoginChallengeRow | null {
+  const row = db.prepare('SELECT * FROM login_challenges WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!row || row.consumedAt) return null;
+  const expiresAt = String(row.expiresAt || '');
+  if (!expiresAt || Date.parse(expiresAt) <= Date.now()) return null;
+  return {
+    id: String(row.id),
+    userId: Number(row.userId),
+    username: String(row.username),
+    isEnvAdmin: Boolean(row.isEnvAdmin),
+    failedAttempts: Number(row.failedAttempts || 0),
+    expiresAt,
+    consumedAt: null,
+    createdAt: String(row.createdAt || ''),
+  };
+}
+
+export function incrementLoginChallengeFailure(id: string): number {
+  const row = db.prepare('SELECT failedAttempts FROM login_challenges WHERE id = ?').get(id) as {failedAttempts: number} | undefined;
+  const next = Number(row?.failedAttempts || 0) + 1;
+  if (next >= 5) {
+    db.prepare('UPDATE login_challenges SET failedAttempts = ?, consumedAt = ? WHERE id = ?').run(
+      next,
+      new Date().toISOString(),
+      id
+    );
+  } else {
+    db.prepare('UPDATE login_challenges SET failedAttempts = ? WHERE id = ?').run(next, id);
+  }
+  return next;
+}
+
+export function consumeLoginChallenge(id: string): boolean {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare('UPDATE login_challenges SET consumedAt = ? WHERE id = ? AND consumedAt IS NULL')
+    .run(now, id);
+  return Number(info.changes) > 0;
+}
+
+export function consumeDestructiveReauthNonce(rid: string, expiresAtIso: string): boolean {
+  const now = new Date().toISOString();
+  db.prepare('DELETE FROM consumed_reauth_nonces WHERE expiresAt <= ?').run(now);
+  try {
+    db.prepare('INSERT INTO consumed_reauth_nonces (rid, expiresAt, consumedAt) VALUES (?, ?, ?)').run(
+      rid,
+      expiresAtIso,
+      now
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface DbSessionRow {

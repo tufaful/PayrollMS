@@ -404,103 +404,106 @@ export default function SettingsBankingTab({
           </span>
         </div>
 
-        <form onSubmit={handleAddPaymentMethod} className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="lg:col-span-1">
-            <label className="block text-[11px] font-semibold text-slate-600">
-              {isEn ? 'Name (EN) *' : 'নাম (ইংরেজি) *'}
-            </label>
-            <input
-              type="text"
-              value={pmNameEn}
-              onChange={(e) => setPmNameEn(e.target.value)}
-              placeholder="e.g., Upay"
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-            />
+        <form onSubmit={handleAddPaymentMethod} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600">
+                {isEn ? 'Name (EN) *' : 'নাম (ইংরেজি) *'}
+              </label>
+              <input
+                type="text"
+                value={pmNameEn}
+                onChange={(e) => setPmNameEn(e.target.value)}
+                placeholder="e.g., Upay"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600">
+                {isEn ? 'Name (BN)' : 'নাম (বাংলা)'}
+              </label>
+              <input
+                type="text"
+                value={pmNameBn}
+                onChange={(e) => setPmNameBn(e.target.value)}
+                placeholder="যেমন: উপায় (Upay)"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600">
+                {isEn ? 'Short Code' : 'শর্ট কোড'}
+              </label>
+              <input
+                type="text"
+                value={pmCode}
+                onChange={(e) => setPmCode(e.target.value)}
+                placeholder="upay"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600">
+                {isEn ? 'Category' : 'ধরন'}
+              </label>
+              <select
+                value={pmCategory}
+                onChange={(e) => {
+                  const cat = e.target.value as PaymentMethodCategory;
+                  setPmCategory(cat);
+                  if (cat === 'cash') {
+                    setPmReqAccount(false);
+                    setPmReqBank(false);
+                  } else if (cat === 'bank') {
+                    setPmReqAccount(true);
+                    setPmReqBank(true);
+                  } else {
+                    setPmReqAccount(true);
+                    setPmReqBank(false);
+                  }
+                }}
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+              >
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {isEn ? opt.labelEn : opt.labelBn}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className="lg:col-span-1">
-            <label className="block text-[11px] font-semibold text-slate-600">
-              {isEn ? 'Name (BN)' : 'নাম (বাংলা)'}
-            </label>
-            <input
-              type="text"
-              value={pmNameBn}
-              onChange={(e) => setPmNameBn(e.target.value)}
-              placeholder="যেমন: উপায় (Upay)"
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-            />
-          </div>
-          <div className="lg:col-span-1">
-            <label className="block text-[11px] font-semibold text-slate-600">
-              {isEn ? 'Short Code' : 'শর্ট কোড'}
-            </label>
-            <input
-              type="text"
-              value={pmCode}
-              onChange={(e) => setPmCode(e.target.value)}
-              placeholder="upay"
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm focus:border-teal-600 focus:outline-none"
-            />
-          </div>
-          <div className="lg:col-span-1">
-            <label className="block text-[11px] font-semibold text-slate-600">
-              {isEn ? 'Category' : 'ধরন'}
-            </label>
-            <select
-              value={pmCategory}
-              onChange={(e) => {
-                const cat = e.target.value as PaymentMethodCategory;
-                setPmCategory(cat);
-                if (cat === 'cash') {
-                  setPmReqAccount(false);
-                  setPmReqBank(false);
-                } else if (cat === 'bank') {
-                  setPmReqAccount(true);
-                  setPmReqBank(true);
-                } else {
-                  setPmReqAccount(true);
-                  setPmReqBank(false);
-                }
-              }}
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-            >
-              {CATEGORY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {isEn ? opt.labelEn : opt.labelBn}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-col justify-end gap-1.5 pb-1 lg:col-span-1">
-            {pmCategory !== 'cash' && (
-              <>
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={pmReqAccount}
-                    onChange={(e) => setPmReqAccount(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
-                  />
-                  {isEn ? 'Account/Wallet No.' : 'অ্যাকাউন্ট/ওয়ালেট নম্বর'}
-                </label>
-                {pmCategory !== 'bank' && (
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-4">
+              {pmCategory !== 'cash' && (
+                <>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer whitespace-nowrap">
                     <input
                       type="checkbox"
-                      checked={pmReqBank}
-                      onChange={(e) => setPmReqBank(e.target.checked)}
+                      checked={pmReqAccount}
+                      onChange={(e) => setPmReqAccount(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
                     />
-                    {isEn ? 'Branch & Routing' : 'শাখা ও রাউটিং'}
+                    {isEn ? 'Account/Wallet No.' : 'অ্যাকাউন্ট/ওয়ালেট নম্বর'}
                   </label>
-                )}
-              </>
-            )}
-          </div>
-          <div className="flex items-end lg:col-span-1">
+                  {pmCategory !== 'bank' && (
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={pmReqBank}
+                        onChange={(e) => setPmReqBank(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                      />
+                      {isEn ? 'Branch & Routing' : 'শাখা ও রাউটিং'}
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
             <button
               type="submit"
               disabled={pmSaving}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-5 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4" />
               {pmSaving ? (isEn ? 'Adding...' : 'যোগ হচ্ছে...') : isEn ? 'Add Method' : 'যোগ করুন'}

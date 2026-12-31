@@ -8,7 +8,10 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState, type ChangeEvent} from 'react';
-import * as XLSX from 'xlsx';
+import {
+  readSpreadsheetWorkbook,
+  type ParsedSpreadsheetWorkbook,
+} from '../utils/spreadsheet';
 import {apiFetch} from '../utils/authClient';
 import {formatHours, formatMonthLabel} from '../shared/formatters';
 import {
@@ -80,7 +83,7 @@ export default function AttendanceImportModal({
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
 
   const [fileName, setFileName] = useState('');
-  const [workbookRef, setWorkbookRef] = useState<XLSX.WorkBook | null>(null);
+  const [workbookRef, setWorkbookRef] = useState<ParsedSpreadsheetWorkbook | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState('');
   const [rawMatrix, setRawMatrix] = useState<unknown[][]>([]);
@@ -190,16 +193,12 @@ export default function AttendanceImportModal({
   const validRows = parseResult.rows.filter((r) => r.isValid && r.matchedEmployee && r.status);
   const invalidRows = parseResult.rows.filter((r) => !r.isValid);
 
-  const loadSheetIntoState = (wb: XLSX.WorkBook, sheetName: string) => {
-    const ws = wb.Sheets[sheetName];
-    if (!ws) {
+  const loadSheetIntoState = (wb: ParsedSpreadsheetWorkbook, sheetName: string) => {
+    const matrix = wb.sheets[sheetName];
+    if (!matrix) {
       setRawMatrix([]);
       return;
     }
-    const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
-      header: 1,
-      defval: '',
-    });
     if (matrix.length < 2) {
       setRawMatrix([]);
       setErrorMsg(
@@ -285,24 +284,32 @@ export default function AttendanceImportModal({
     setFileName(file.name);
 
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const buffer = ev.target?.result;
-        const wb = XLSX.read(buffer, {type: 'array'});
-        if (!wb.SheetNames || wb.SheetNames.length === 0) {
+        if (!(buffer instanceof ArrayBuffer)) {
+          throw new Error('Invalid buffer');
+        }
+        const wb = await readSpreadsheetWorkbook(buffer, file.name);
+        if (!wb.sheetNames || wb.sheetNames.length === 0) {
           setErrorMsg(
             isEn ? 'No sheets found in the uploaded file.' : 'ফাইলে কোনো শিট পাওয়া যায়নি।'
           );
           return;
         }
         setWorkbookRef(wb);
-        setSheetNames(wb.SheetNames);
-        loadSheetIntoState(wb, wb.SheetNames[0]);
-      } catch {
+        setSheetNames(wb.sheetNames);
+        loadSheetIntoState(wb, wb.sheetNames[0]);
+      } catch (err) {
+        const isLegacyXls = err instanceof Error && err.message === 'LEGACY_XLS_UNSUPPORTED';
         setErrorMsg(
-          isEn
-            ? 'Could not read the Excel/CSV file. Please upload a valid .xlsx, .xls, or .csv file.'
-            : 'Excel/CSV ফাইলটি পড়া যায়নি। সঠিক .xlsx, .xls বা .csv ফাইল আপলোড করুন।'
+          isLegacyXls
+            ? isEn
+              ? 'Legacy .xls format is disabled for security. Please re-save as .xlsx or .csv and upload again.'
+              : 'নিরাপত্তার জন্য পুরোনো .xls ফরম্যাট বন্ধ রাখা হয়েছে। ফাইলটি .xlsx বা .csv হিসেবে সেভ করে আবার আপলোড করুন।'
+            : isEn
+              ? 'Could not read the Excel/CSV file. Please upload a valid .xlsx or .csv file.'
+              : 'Excel/CSV ফাইলটি পড়া যায়নি। সঠিক .xlsx বা .csv ফাইল আপলোড করুন।'
         );
       }
     };
@@ -439,27 +446,42 @@ export default function AttendanceImportModal({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
                 {(['row_per_day', 'monthly_matrix', 'punch_log'] as UniversalImportFormat[]).map(
-                  (fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      onClick={() => setTemplateFormat(fmt)}
-                      className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        templateFormat === fmt
-                          ? 'bg-white text-teal-800 shadow-xs font-semibold'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {formatLabels[fmt]}
-                    </button>
-                  )
+                  (fmt) => {
+                    const shortLabel =
+                      fmt === 'row_per_day'
+                        ? isEn
+                          ? 'Row/Day'
+                          : 'রো/দিন'
+                        : fmt === 'monthly_matrix'
+                          ? isEn
+                            ? 'Matrix'
+                            : 'ম্যাট্রিক্স'
+                          : isEn
+                            ? 'Punch'
+                            : 'পাঞ্চ লগ';
+                    return (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() => setTemplateFormat(fmt)}
+                        className={`min-w-0 rounded-md px-2 sm:px-3 py-1.5 text-xs font-medium transition-colors truncate ${
+                          templateFormat === fmt
+                            ? 'bg-white text-teal-800 shadow-xs font-semibold'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <span className="sm:hidden">{shortLabel}</span>
+                        <span className="hidden sm:inline">{formatLabels[fmt]}</span>
+                      </button>
+                    );
+                  }
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-col gap-2 w-full sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
                 <span className="text-[11px] text-slate-500">
                   {isEn
                     ? 'Includes Instructions sheet & dropdown validation'
@@ -469,9 +491,9 @@ export default function AttendanceImportModal({
                   type="button"
                   disabled={downloadingTemplate || visibleEmployees.length === 0}
                   onClick={handleDownloadTemplate}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
-                  <Download className="h-3.5 w-3.5 text-teal-700" />
+                  <Download className="h-3.5 w-3.5 text-teal-700 shrink-0" />
                   {downloadingTemplate
                     ? isEn
                       ? 'Generating...'
@@ -509,7 +531,7 @@ export default function AttendanceImportModal({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.csv"
                 onChange={handleFileChange}
                 className="hidden"
               />

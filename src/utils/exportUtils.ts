@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import type ExcelJS from 'exceljs';
 
 export interface MultiSheetExcelInput {
   sheetName: string;
@@ -18,47 +18,72 @@ function neutralizeFormulaCell(val: string | number): string | number {
   return val;
 }
 
-function buildWorksheet(headers: string[], rows: (string | number)[][]): XLSX.WorkSheet {
-  const safeHeaders = headers.map((h) => String(neutralizeFormulaCell(h)));
-  const safeRows = rows.map((row) => row.map(neutralizeFormulaCell));
-  const worksheetData = [safeHeaders, ...safeRows];
-  const worksheet = XLSX.utils.aoa_to_sheet(worksheetData);
-
-  worksheet['!cols'] = headers.map((header, colIdx) => {
-    const maxLen = Math.max(
-      header.length,
-      ...rows.map((r) => String(r[colIdx] ?? '').length)
-    );
-    return {wch: Math.min(38, Math.max(12, maxLen + 3))};
-  });
-
-  return worksheet;
-}
-
 function sanitizeFilename(filename: string, ext: string): string {
   const cleaned = filename.replace(/[<>:"/\\|?*]/g, '_').trim() || `export${ext}`;
   return cleaned.endsWith(ext) ? cleaned : `${cleaned}${ext}`;
 }
 
-export function exportToExcel(
+function populateWorksheet(
+  worksheet: ExcelJS.Worksheet,
+  headers: string[],
+  rows: (string | number)[][]
+): void {
+  const safeHeaders = headers.map((h) => String(neutralizeFormulaCell(h)));
+  const headerRow = worksheet.addRow(safeHeaders);
+  headerRow.font = {bold: true};
+
+  rows.forEach((row) => {
+    worksheet.addRow(row.map(neutralizeFormulaCell));
+  });
+
+  worksheet.columns = headers.map((header, colIdx) => {
+    const maxLen = Math.max(
+      header.length,
+      ...rows.map((r) => String(r[colIdx] ?? '').length)
+    );
+    return {width: Math.min(38, Math.max(12, maxLen + 3))};
+  });
+}
+
+async function triggerExcelDownload(
+  workbook: ExcelJS.Workbook,
+  filename: string
+): Promise<void> {
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', sanitizeFilename(filename, '.xlsx'));
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export async function exportToExcel(
   filename: string,
   sheetName: string,
   headers: string[],
   rows: (string | number)[][]
-): void {
-  const worksheet = buildWorksheet(headers, rows);
-  const workbook = XLSX.utils.book_new();
+): Promise<void> {
+  const {default: ExcelJS} = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
   const safeName = sheetName.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) || 'Sheet1';
-  XLSX.utils.book_append_sheet(workbook, worksheet, safeName);
-  XLSX.writeFile(workbook, sanitizeFilename(filename, '.xlsx'));
+  const worksheet = workbook.addWorksheet(safeName);
+  populateWorksheet(worksheet, headers, rows);
+  await triggerExcelDownload(workbook, filename);
 }
 
-export function exportMultiSheetExcel(
+export async function exportMultiSheetExcel(
   filename: string,
   sheets: MultiSheetExcelInput[]
-): void {
+): Promise<void> {
   if (sheets.length === 0) return;
-  const workbook = XLSX.utils.book_new();
+  const {default: ExcelJS} = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
   const usedNames = new Set<string>();
 
   sheets.forEach((sheet, idx) => {
@@ -73,11 +98,11 @@ export function exportMultiSheetExcel(
     }
     usedNames.add(candidate.toLowerCase());
 
-    const worksheet = buildWorksheet(sheet.headers, sheet.rows);
-    XLSX.utils.book_append_sheet(workbook, worksheet, candidate);
+    const worksheet = workbook.addWorksheet(candidate);
+    populateWorksheet(worksheet, sheet.headers, sheet.rows);
   });
 
-  XLSX.writeFile(workbook, sanitizeFilename(filename, '.xlsx'));
+  await triggerExcelDownload(workbook, filename);
 }
 
 export function exportToCSV(
@@ -98,18 +123,17 @@ export function exportToCSV(
     ...rows.map((row) => row.map(escapeCsvCell).join(',')),
   ];
 
-  // UTF-8 BOM ensures Excel opens Bengali Unicode characters properly
+  // UTF-8 BOM ensures Excel opens Bengali characters properly
   const csvContent = '\uFEFF' + lines.join('\r\n');
   const blob = new Blob([csvContent], {type: 'text/csv;charset=utf-8;'});
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = sanitizeFilename(filename, '.csv');
-  link.style.display = 'none';
+  link.setAttribute('download', sanitizeFilename(filename, '.csv'));
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  URL.revokeObjectURL(url);
 }
 
 export function triggerPrintPdf(): void {

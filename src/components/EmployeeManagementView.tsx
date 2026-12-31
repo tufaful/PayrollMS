@@ -16,7 +16,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {useMemo, useRef, useState} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {
   BENGALI_WEEKDAYS_SHORT,
@@ -187,6 +189,13 @@ export default function EmployeeManagementView({
     });
   }, [employees, search, categoryFilter, deptFilter, shiftFilter, statusFilter, gradeById, shiftById]);
 
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const empResetKey = `${search}|${categoryFilter}|${deptFilter}|${shiftFilter}|${statusFilter}`;
+  const empPagination = usePagination(filtered, {
+    resetKey: empResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
+
   const handleExportWorkersExcel = () => {
     exportToExcel(
       `workers_directory_${new Date().toISOString().slice(0, 10)}.xlsx`,
@@ -233,7 +242,7 @@ export default function EmployeeManagementView({
             ? e.defaultOffDays
                 .map((d) => (isEn ? ENGLISH_WEEKDAYS_SHORT[d] : BENGALI_WEEKDAYS_SHORT[d]))
                 .join(', ')
-            : 'Factory Default';
+            : 'Company Default';
         const emergencyStr = e.emergencyContactMobile
           ? `${e.emergencyContactName || ''} (${e.emergencyContactRelation || ''}) - ${e.emergencyContactMobile}`
           : '-';
@@ -423,7 +432,7 @@ export default function EmployeeManagementView({
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">
-              {isEn ? 'All Categories (Worker/Staff/Officer)' : 'সকল বিভাগ (শ্রমিক/কর্মচারী/কর্মকর্তা)'}
+              {isEn ? 'All Categories' : 'সকল বিভাগ'}
             </option>
             <option value="worker">
               {isEn ? STAFF_CATEGORY_LABELS.worker.enFull : 'শ্রমিক বিভাগ (তফসিল ‘ক’)'}
@@ -468,7 +477,7 @@ export default function EmployeeManagementView({
             onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'Active' | 'Inactive')}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
-            <option value="ALL">{isEn ? 'All Status (Active/Inactive)' : 'সকল অবস্থা (Active/Inactive)'}</option>
+            <option value="ALL">{isEn ? 'All Status' : 'সকল অবস্থা'}</option>
             <option value="Active">{isEn ? 'Active Only' : 'শুধু Active শ্রমিক'}</option>
             <option value="Inactive">{isEn ? 'Inactive Only' : 'শুধু Inactive শ্রমিক'}</option>
           </select>
@@ -494,7 +503,7 @@ export default function EmployeeManagementView({
         </div>
       ) : viewMode === 'card' || viewMode === 'cards' ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((emp) => {
+          {empPagination.pagedItems.map((emp) => {
             const gross = calculateGrossSalary(emp);
             const empCat = normalizeStaffCategory(emp.staffCategory);
             const gradeName = emp.salaryGradeId ? gradeById.get(emp.salaryGradeId)?.gradeName || '' : '';
@@ -669,111 +678,114 @@ export default function EmployeeManagementView({
         </div>
       ) : (
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+          <div ref={tableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-220px)] lg:min-h-[380px]">
+            <table className="w-full border-separate border-spacing-0 text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">{isEn ? 'ID & Photo' : 'আইডি ও ছবি'}</th>
-                  <th className="px-4 py-3">{isEn ? 'Employee Name & Info' : 'শ্রমিকের নাম ও পরিচয়'}</th>
-                  <th className="px-4 py-3">{isEn ? 'Department & Role' : 'ডিপার্টমেন্ট ও পদবি'}</th>
-                  <th className="px-4 py-3">{isEn ? 'NID & Emergency Contact' : 'এনআইডি ও জরুরি যোগাযোগ'}</th>
-                  <th className="px-4 py-3">{isEn ? 'Mobile & Payment' : 'মোবাইল ও পেমেন্ট'}</th>
-                  <th className="px-4 py-3 text-right">{isEn ? 'Basic Salary' : 'মূল বেতন'}</th>
-                  <th className="px-4 py-3 text-right">{isEn ? 'Gross Salary' : 'মোট বেতন (Gross)'}</th>
-                  <th className="px-4 py-3">{isEn ? 'Status' : 'অবস্থা'}</th>
-                  <th className="px-4 py-3 text-right">{isEn ? 'Actions' : 'কার্যক্রম'}</th>
+                  <th className="w-[152px] min-w-[152px] max-w-[152px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky md:left-0 lg:sticky lg:top-0 z-30">
+                    {isEn ? 'ID & Photo' : 'আইডি ও ছবি'}
+                  </th>
+                  <th className="min-w-[175px] border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky md:left-[152px] md:border-r md:border-slate-200 lg:sticky lg:top-0 z-30">
+                    {isEn ? 'Employee' : 'শ্রমিকের নাম'}
+                  </th>
+                  <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap lg:sticky lg:top-0 z-20">
+                    {isEn ? 'Dept & Role' : 'ডিপার্টমেন্ট ও পদবি'}
+                  </th>
+                  <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap lg:sticky lg:top-0 z-20">
+                    {isEn ? 'NID & Contact' : 'এনআইডি ও যোগাযোগ'}
+                  </th>
+                  <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap lg:sticky lg:top-0 z-20">
+                    {isEn ? 'Mobile & Payment' : 'মোবাইল ও পেমেন্ট'}
+                  </th>
+                  <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap lg:sticky lg:top-0 z-20">
+                    {isEn ? 'Basic' : 'মূল বেতন'}
+                  </th>
+                  <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap lg:sticky lg:top-0 z-20">
+                    {isEn ? 'Gross' : 'মোট বেতন'}
+                  </th>
+                  <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 whitespace-nowrap lg:sticky lg:top-0 z-20">
+                    {isEn ? 'Status' : 'অবস্থা'}
+                  </th>
+                  <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap">
+                    {isEn ? 'Actions' : 'কার্যক্রম'}
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((emp) => {
+              <tbody>
+                {empPagination.pagedItems.map((emp) => {
                   const gross = calculateGrossSalary(emp);
                   return (
-                    <tr key={emp.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-2.5">
+                    <tr key={emp.id} className="group bg-white hover:bg-slate-50">
+                      <td className="w-[152px] min-w-[152px] max-w-[152px] border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 whitespace-nowrap md:sticky md:left-0 z-10">
+                        <div className="flex items-center gap-2 min-w-0">
                           {emp.photo ? (
                             <img
                               src={emp.photo}
                               alt={emp.name}
-                              className="h-9 w-9 rounded-lg object-cover border border-slate-200 shrink-0 shadow-xs"
+                              className="h-8 w-8 rounded-lg object-cover border border-slate-200 shrink-0 shadow-xs"
                             />
                           ) : (
-                            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 text-teal-800 font-bold border border-teal-200 shrink-0 text-xs">
+                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-800 font-bold border border-teal-200 shrink-0 text-[11px]">
                               {emp.name.trim().charAt(0) || (isEn ? 'E' : 'শ')}
                             </div>
                           )}
-                          <div>
+                          <div className="min-w-0 overflow-hidden">
                             <ClickableWorkerTrigger
                               employeeId={emp.employeeId}
                               label={emp.employeeId}
                               variant="id"
                               language={settings.language}
                               onOpenProfile={() => handleOpenProfile(emp)}
+                              className="truncate max-w-full"
                             />
                             {emp.punchCardId && (
-                              <div className="font-mono-num text-[11px] font-semibold text-teal-700">
+                              <div className="font-mono-num text-[10px] font-semibold text-teal-700 truncate">
                                 {isEn ? 'Punch:' : 'পাঞ্চ:'} {emp.punchCardId}
                               </div>
                             )}
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5 flex-wrap">
+                      <td className="min-w-[175px] border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 md:sticky md:left-[152px] md:border-r md:border-slate-200 z-10">
+                        <div className="flex items-center gap-1.5">
                           <ClickableWorkerTrigger
                             employeeId={emp.employeeId}
                             label={emp.name}
                             variant="name"
                             language={settings.language}
                             onOpenProfile={() => handleOpenProfile(emp)}
+                            className="whitespace-nowrap"
                           />
                           {emp.bloodGroup && (
-                            <span className="rounded bg-rose-50 px-1.5 py-0.2 text-[10px] font-bold text-rose-700 border border-rose-200">
+                            <span className="rounded bg-rose-50 px-1 py-0.2 text-[10px] font-bold text-rose-700 border border-rose-200 shrink-0">
                               {emp.bloodGroup}
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {emp.guardianName
-                            ? `${isEn ? 'Father/Spouse:' : 'পিতা/স্বামী:'} ${emp.guardianName}`
-                            : '—'}
-                          {emp.gender
-                            ? ` · ${
-                                isEn
-                                  ? emp.gender
-                                  : emp.gender === 'Female'
-                                    ? 'নারী'
-                                    : emp.gender === 'Male'
-                                      ? 'পুরুষ'
-                                      : emp.gender
-                              }`
-                            : ''}
-                          {emp.joiningDate
-                            ? ` · ${isEn ? 'Joined:' : 'যোগদান:'} ${emp.joiningDate}`
-                            : ''}
+                        <div className="text-[11px] text-slate-500 whitespace-nowrap">
+                          {emp.guardianName || '—'}
+                          {emp.joiningDate ? ` · ${emp.joiningDate}` : ''}
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="text-slate-900">{emp.department}</div>
-                        <div className="text-xs text-slate-500">
-                          {emp.designation} {emp.section ? `· ${emp.section}` : ''}
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 min-w-[155px]">
+                        <div className="font-medium text-slate-900 whitespace-nowrap">
+                          {emp.department}
+                          <span className="font-normal text-slate-500"> · {emp.designation}</span>
                         </div>
-                        <div className="text-[11px] font-medium text-teal-700">
-                          {isEn
-                            ? STAFF_CATEGORY_LABELS[normalizeStaffCategory(emp.staffCategory)].en
-                            : STAFF_CATEGORY_LABELS[normalizeStaffCategory(emp.staffCategory)].bn}
+                        <div className="text-[11px] text-slate-500 whitespace-nowrap">
+                          <span className="font-medium text-teal-700">
+                            {isEn
+                              ? STAFF_CATEGORY_LABELS[normalizeStaffCategory(emp.staffCategory)].en
+                              : STAFF_CATEGORY_LABELS[normalizeStaffCategory(emp.staffCategory)].bn}
+                          </span>
                           {emp.salaryGradeId && gradeById.get(emp.salaryGradeId)
                             ? ` · ${gradeById.get(emp.salaryGradeId)!.gradeName}`
                             : ''}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
                           {emp.defaultShiftId && shiftById.get(emp.defaultShiftId)
-                            ? `${isEn ? 'Shift:' : 'শিফট:'} ${shiftById.get(emp.defaultShiftId)!.code} (${shiftById.get(emp.defaultShiftId)!.name})`
-                            : isEn
-                              ? 'Shift: Unassigned'
-                              : 'শিফট: অনির্ধারিত'}
+                            ? ` · ${isEn ? 'Shift' : 'শিফট'} ${shiftById.get(emp.defaultShiftId)!.code}`
+                            : ''}
                           {emp.defaultOffDays && emp.defaultOffDays.length > 0
-                            ? ` · ${isEn ? 'Off:' : 'ছুটি:'} ${emp.defaultOffDays
+                            ? ` · ${emp.defaultOffDays
                                 .map((d) =>
                                   isEn ? ENGLISH_WEEKDAYS_SHORT[d] : BENGALI_WEEKDAYS_SHORT[d]
                                 )
@@ -781,23 +793,19 @@ export default function EmployeeManagementView({
                             : ''}
                         </div>
                       </td>
-                      <td className="px-4 py-3 max-w-xs">
-                        <div className="font-mono-num text-xs font-medium text-slate-800">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 max-w-[200px]">
+                        <div className="font-mono-num text-[11px] font-medium text-slate-800 whitespace-nowrap">
                           {emp.nidNumber ? `NID: ${maskSensitiveValue(emp.nidNumber)}` : 'NID: —'}
                         </div>
-                        {emp.emergencyContactMobile ? (
-                          <div className="text-xs text-slate-600 truncate">
-                            {isEn ? 'Emergency:' : 'জরুরি:'}{' '}
-                            {emp.emergencyContactName ? `${emp.emergencyContactName} ` : ''}({maskSensitiveValue(emp.emergencyContactMobile)})
-                          </div>
-                        ) : null}
-                        <div className="text-xs text-slate-500 truncate" title={emp.presentAddress || undefined}>
-                          {isEn ? 'Present:' : 'বর্তমান:'} {emp.presentAddress || '—'}
+                        <div className="text-[11px] text-slate-500 truncate" title={emp.presentAddress || undefined}>
+                          {emp.emergencyContactMobile
+                            ? `${emp.emergencyContactName ? `${emp.emergencyContactName} ` : ''}(${maskSensitiveValue(emp.emergencyContactMobile)})`
+                            : emp.presentAddress || '—'}
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="font-mono-num text-xs text-slate-800">{maskSensitiveValue(emp.mobile)}</div>
-                        <div className="text-xs text-slate-500 truncate font-mono-num">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 whitespace-nowrap">
+                        <div className="font-mono-num text-[11px] text-slate-800">{maskSensitiveValue(emp.mobile)}</div>
+                        <div className="text-[11px] text-slate-500 font-mono-num">
                           {(() => {
                             const p = resolveEmployeePaymentDisplay(emp, paymentMethods);
                             if (p.category === 'cash') return isEn ? 'Cash in Hand' : 'নগদ ক্যাশ';
@@ -805,15 +813,15 @@ export default function EmployeeManagementView({
                           })()}
                         </div>
                       </td>
-                      <td className="font-mono-num px-4 py-3 text-right text-slate-700 whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right text-slate-700 whitespace-nowrap">
                         {formatBDT(emp.basicSalary, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-4 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
                         {formatBDT(gross, settings.currency)}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="border-b border-slate-100 group-last:border-b-0 px-3 py-2.5 whitespace-nowrap">
                         <span
-                          className={`text-xs font-semibold ${
+                          className={`text-[11px] font-semibold ${
                             emp.status === 'Active' ? 'text-emerald-700' : 'text-slate-500'
                           }`}
                         >
@@ -822,12 +830,12 @@ export default function EmployeeManagementView({
                               ? 'Active'
                               : 'Inactive'
                             : emp.status === 'Active'
-                              ? 'সক্রিয় (Active)'
-                              : 'নিষ্ক্রিয় (Inactive)'}
+                              ? 'সক্রিয়'
+                              : 'নিষ্ক্রিয়'}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
+                      <td className="sticky right-0 z-10 border-b border-slate-100 group-last:border-b-0 border-l border-l-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-0.5">
                           <button
                             type="button"
                             onClick={() => handleOpenProfile(emp)}
@@ -883,6 +891,20 @@ export default function EmployeeManagementView({
         </div>
       )}
 
+      {filtered.length > 0 && (
+        <TablePagination
+          page={empPagination.page}
+          pageSize={empPagination.pageSize}
+          totalItems={empPagination.totalItems}
+          totalPages={empPagination.totalPages}
+          startIndex={empPagination.startIndex}
+          endIndex={empPagination.endIndex}
+          onPageChange={empPagination.setPage}
+          onPageSizeChange={empPagination.setPageSize}
+          isEn={isEn}
+        />
+      )}
+
       {/* Add / Edit Employee Modal */}
       <EmployeeFormModal
         open={modalOpen}
@@ -905,7 +927,7 @@ export default function EmployeeManagementView({
       {/* Employee Multi-month Salary History Modal */}
       {historyModal.open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
           role="dialog"
           aria-modal="true"
         >
@@ -995,7 +1017,7 @@ export default function EmployeeManagementView({
       {/* Employee Dossier & Service Profile Modal */}
       {profileModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 overflow-hidden backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 overflow-hidden backdrop-blur-xs no-print"
           role="dialog"
           aria-modal="true"
         >
@@ -1170,8 +1192,8 @@ export default function EmployeeManagementView({
                             .map((d) => (isEn ? ENGLISH_WEEKDAYS_SHORT[d] : BENGALI_WEEKDAYS_SHORT[d]))
                             .join(', ')
                         : isEn
-                          ? 'Factory Default Holidays'
-                          : 'কারখানার সাধারণ ছুটি'}
+                          ? 'Company Default Holidays'
+                          : 'প্রতিষ্ঠানের সাধারণ ছুটি'}
                     </span>
                   </div>
                 </div>

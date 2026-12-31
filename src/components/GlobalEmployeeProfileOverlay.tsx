@@ -611,8 +611,8 @@ export default function GlobalEmployeeProfileOverlay({
                         .map((d) => (isEn ? ENGLISH_WEEKDAYS_SHORT[d] : BENGALI_WEEKDAYS_SHORT[d]))
                         .join(', ')
                     : isEn
-                      ? 'Factory Default Holidays'
-                      : 'কারখানার সাধারণ ছুটি'}
+                      ? 'Company Default Holidays'
+                      : 'প্রতিষ্ঠানের সাধারণ ছুটি'}
                 </span>
               </div>
             </div>

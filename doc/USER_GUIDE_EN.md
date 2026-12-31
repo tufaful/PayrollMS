@@ -5,7 +5,7 @@ Welcome! This book is written for **Business Owners, System Administrators, HR O
 
 > **Companion Editions & Setup Links:**  
 > - **বাংলা সংস্করণ (Bengali Edition):** [USER_GUIDE_BN.md](USER_GUIDE_BN.md)  
-> - **Software Overview:** [README.md](README.md) · **Installation Guide:** [INSTALL.md](INSTALL.md)
+> - **Software Overview:** [README.md](../README.md) · **Installation Guide:** [INSTALL.md](INSTALL.md)
 
 ---
 
@@ -77,8 +77,9 @@ The software begins strictly clean with **zero pre-filled sample employees** so 
 
 > **Good to Know:** You are never stuck with your first choice. Anytime later, open **Backup & Restore** to click **Load Demo Data (`demo.db`)** for practice, or **Reset to Clean Defaults** to clear demo data and begin real company operations. Your user accounts and passwords stay untouched.
 
-#### 1.3 Signing In Later as Staff
+#### 1.3 Signing In Later as Staff & Two-Factor Verification (2FA)
 - Regular team members (HR, Accounts, Supervisors) enter their **Username** and **Password**.
+- If **Two-Factor Authentication (2FA)** is enabled on the account, a second step asks for the **6-digit code** from your Authenticator app (or click **Use Backup Recovery Code** to sign in with an unused `XXXX-XXXX` single-use recovery code).
 - If the Admin required a password reset for a new user, the **Change Password** box appears right after login—enter a new password to continue.
 
 ---
@@ -93,7 +94,11 @@ The software begins strictly clean with **zero pre-filled sample employees** so 
    - **Active Month & Year Selector:** Pick any month/year (e.g., `December 2026` or `November 2026`) to inspect or work on that cycle.
    - **Month Lock Badge (`Open` / `Locked`):** Shows instantly whether the selected month is editable (`Open`) or finalized (`Locked`). Clicking the badge jumps directly to **Monthly Payroll & Holidays**.
    - **Live Sync Indicator:** When multiple computers are logged in simultaneously, changes made by one colleague automatically appear on other screens within **15 seconds** (or click the sync icon anytime for instant refresh).
+   - **Account Security Icon (Key Icon):** Open **Account Security** anytime to change your password or set up/manage **Two-Factor Authentication (2FA)**.
    - **Language Switch (`EN` / `বাংলা`):** Switch the interface between English and Bengali anytime without losing unsaved navigation context.
+3. **Table Pagination & Page Size (`25 / 50 / 100 / All`):**
+   - All large tables (Employees, Attendance Matrix, In-Out Sheet, Roster Chart, Staff Attendance, OT, Bonuses, Salary Sheet, Salary Slips, Reports, and Disbursement) display **25 rows per page** by default for fast browsing.
+   - Switch temporarily between **25, 50, 100, or All** rows in any table footer (returns cleanly to 25 rows on reload or tab change). **Excel, CSV, Print/PDF exports, and Bulk Apply actions always operate on the full filtered dataset**, not just the current page.
 
 ---
 
@@ -120,7 +125,8 @@ The software begins strictly clean with **zero pre-filled sample employees** so 
 2. Enter your official **Factory / Company Name** and **Factory Address** (these print at the top of Payslips, Reports, and Bank Advice letters).
 3. Click the **Company Logo** upload box and select a clean **`PNG`, `JPG`, or `WebP`** image of your company logo. *(Note: SVG vector files are not accepted for security—export as PNG or JPG first.)*
 4. Set your **Currency Code** (e.g., `BDT`) and **Currency Symbol** (e.g., `৳`), plus default **Language** (`English` or `বাংলা`).
-5. Click **Save**.
+5. **Auto-Logout on Inactivity (Security Timeout):** Pick how long an inactive session remains open (`5 / 10 / 15 / 30 / 60` minutes, default **15 minutes**, or **Disabled**). When enabled, a **60-second countdown warning** appears before signing inactive operators out automatically.
+6. Click **Save Company & Preferences**.
 
 ---
 
@@ -148,6 +154,7 @@ These rules apply automatically to every new month:
 2. Use **Sync Weekly Holidays** when needed to mark weekends cleanly across the attendance calendar—your manually assigned **Government Holidays (`G`)** and **Paid Leaves (`L`)** are always preserved safely.
 3. **Lock Month (Finalizing Payroll):**
    - Once all attendance, OT, bonuses, and salary numbers are approved, click **Lock Month**.
+   - **Identity Confirmation:** Locking or unlocking a payroll month prompts you to re-enter your current password (and 2FA code if enabled) to prevent unauthorized changes.
    - Locking stops anyone from accidentally editing attendance, OT, bonuses, or salary rules for that month.
    - **Important:** Even after a month is locked, Accounts can still mark salaries **Paid / Unpaid** and record payment references in **Bank & MFS Disbursement** (because bank transfers often happen after final approval).
    - Only an Admin (or permitted user) can click **Unlock Month** if a correction is required later.
@@ -206,11 +213,13 @@ Open **Settings → Users & Roles** *(visible only to Administrators and users w
 3. **Department Scope:** Leave unchecked for company-wide access, or select specific departments (e.g., only `Sewing` and `Finishing`) to restrict that user strictly to their assigned floors.
 4. Click **Save User**.
 
-#### 8.3 Security Governance & Session Monitoring
-- **Account Lockout Protection:** Entering 5 wrong passwords locks an account for 15 minutes; an Admin can click **Unlock** anytime.
+#### 8.3 Two-Factor Authentication (2FA), Re-Authentication & Session Security
+- **Optional 2FA for All Accounts:** Any database user (including Admin) can click the **Key icon** in the top header → **Two-Factor Auth (2FA)** tab to scan a QR code with Google Authenticator, Microsoft Authenticator, or Authy. After verifying your current password and 6-digit code, you receive **8 single-use backup recovery codes (`XXXX-XXXX`)** to copy or download as `.txt` for emergencies. You can also regenerate backup codes or disable 2FA from the same tab.
+- **Admin Reset 2FA:** If a user loses their phone and backup codes, open **Users Directory**, click **Reset 2FA** beside their account (`2FA On` indicator shown), and confirm.
+- **Sensitive Action Re-Authentication (`Confirm Your Identity`):** High-risk operations—locking/unlocking payroll months, Bank & MFS disbursements & Bank Advice, managing users/roles/2FA resets, and downloading backups, restoring data, or resetting the database—require confirming your current password (and 2FA code if active). Destructive restore/reset actions require a fresh verification each time.
+- **Account Lockout Protection:** Entering 5 wrong passwords or wrong 2FA codes locks an account for 15 minutes; an Admin can click **Unlock** anytime.
 - **Force Password Reset / Deactivate:** Require a staff member to pick a new password at next login, or deactivate accounts when staff leave.
-- **Active Sessions:** View currently logged-in browsers/devices and click **Revoke** to sign someone out remotely.
-- **Login History & Security Audit:** Review every sign-in attempt, role change, and sensitive action in chronological order.
+- **Active Sessions & Comprehensive Audit Trail:** View currently logged-in browsers/devices and click **Force Logout** to sign someone out remotely. Under **Sessions & Logs**, review sign-ins, failed attempts, 2FA setups/resets, idle auto-logouts, and re-authentication checks chronologically.
 
 ---
 
@@ -222,7 +231,7 @@ Open **Settings → Users & Roles** *(visible only to Administrators and users w
 Open **Employee Management** from the left menu.
 
 #### 9.1 Browsing & Filtering
-- Switch between **Table View** and **Card View**.
+- Switch between **Table View** and **Card View** (with **25 rows per page** default pagination and quick `25 / 50 / 100 / All` page-size switching).
 - Filter by **Category** (`Worker` / `Staff` / `Officer`), **Department**, **Status** (`Active` / `Inactive`), **Shift**, or search by ID, Name, Phone, or Punch Card ID.
 - Click any employee name or ID to open their full **Profile Overlay** (including monthly salary history and attendance summary).
 
@@ -385,7 +394,7 @@ Once salary numbers are verified, pay employees and track who has received money
 4. After sending money via your bank portal, MFS bulk sheet, or cash counter:
    - Click **Mark Paid** on a single row—OR tick multiple employees and click **Mark Paid (N)** at the top.
    - In the confirmation window, choose the **Company Source Account**, set the **Payment Date**, and enter the **BEFTN / EFT / Transaction Reference Number** (optional note supported).
-   - Click **Confirm Paid**.
+   - Click **Confirm Paid** and complete the **Identity Verification** prompt (password + 2FA code if active).
 5. Made a mistake on someone's status? Click **Revert** / **Revert Unpaid** on that employee or selection to switch them back to `Unpaid` cleanly.
 
 ---
@@ -395,7 +404,7 @@ Once salary numbers are verified, pay employees and track who has received money
 
 1. Inside **Reports → Bank & MFS Disbursement**, select the payment channel you are sending to the bank (for example, **Bank Transfer**).
 2. **Download Spreadsheet for Bank Portal:** Click **Excel** to export a clean table of Employee ID, Name, Department, Account Holder, Account Number, Routing Number, and Net Payable amount.
-3. **Print Official Bank Advice Letter:** Click **Bank Advice (PDF)**:
+3. **Print Official Bank Advice Letter:** Click **Bank Advice (PDF)** and confirm your identity when prompted:
    - Pick which **Company Payroll Account** the bank should debit.
    - Review or edit the **Letter Subject**, **Body / Instruction**, and **Footer Note** right inside the preview modal.
    - Check the automatically calculated **Grand Total in Words** (e.g., *Taka One Million ... Only*) and the **Prepared By / Checked By / Authorized By** signature blocks at the bottom.
@@ -434,7 +443,7 @@ Open **Reports** to access 14 specialized business reports *(visible based on yo
 <a id="chapter-20"></a>
 ### Chapter 20: Backups (`.db` / `.json`), Restoring Data, `demo.db` & Selective Reset
 
-Open **Backup & Restore** from the left menu. Your records are stored permanently on the server—not in temporary browser storage.
+Open **Backup & Restore** from the left menu. Your records are stored permanently on the server—not in temporary browser storage. Downloading backups, restoring snapshots, and running resets require confirming your identity (password + 2FA code if enabled), with a fresh single-use check for destructive restore/reset operations.
 
 #### 20.1 Downloading Backups
 - **Download Database (`.db`):** Downloads an exact live copy of your server database file (recommended for full archival and server migration).
@@ -444,7 +453,7 @@ Open **Backup & Restore** from the left menu. Your records are stored permanentl
 Click **Select Backup (`.db` / `.json`)**, choose your file, and select how to restore:
 - **Full Replace (Recommended):** Replaces current payroll records completely with the backup snapshot.
 - **Replace & Merge:** Updates matching records from the backup while keeping newer employees/data added afterward.
-*(In both modes, your current login accounts, passwords, and active sessions remain untouched.)*
+*(In both modes, your current login accounts, passwords, 2FA settings, and active sessions remain untouched.)*
 
 #### 20.3 Loading Demo Showcase (`demo.db`) or Returning to Clean Defaults
 - **Load Demo Showcase (`demo.db`):** Click **Load Demo Data (`demo.db`)** anytime to test or showcase the system with 100 sample employees and 2 months of payroll/disbursement data.
@@ -490,4 +499,10 @@ Follow these 7 steps at the end of every month to close payroll without errors:
 - **Q: How do I reset only one month's attendance without deleting employees?**  
   **A:** Go to **Backup & Restore → Custom Data Reset**, pick that month in **Reset Scope**, select **Attendance Logs & Shift Rosters**, and click **Backup & Reset Selected**. A full safety backup downloads automatically first.
 - **Q: A staff member forgot their password or locked their account after 5 wrong tries—what should I do?**  
-  **A:** An Administrator can open **Settings → Users & Roles**, click **Unlock** (if locked), and use **Force Password Reset** or set a new temporary password.
+  **A:** An Administrator can open **Settings → Users & Roles**, click **Unlock** (if locked), and use **Reset** (Force Password Reset) or set a new temporary password.
+- **Q: A user lost their phone and cannot enter their 2FA code—how do they log back in?**  
+  **A:** First, they can use one of their 8 saved **Backup Recovery Codes** (`XXXX-XXXX`). If none remain, an Administrator can click **Reset 2FA** next to that account under **Settings → Users & Roles**.
+- **Q: Why does the system ask for my password again when locking a month, paying salaries, or downloading a backup?**  
+  **A:** That is **Sensitive Action Re-Authentication**—a security safeguard ensuring that even if someone leaves a logged-in screen unattended briefly, critical payroll, banking, user, and backup actions remain protected.
+- **Q: Why do tables show 25 rows by default—do Excel exports or Bulk Apply only include those 25 rows?**  
+  **A:** No! Only the on-screen view is paginated (switchable to `25 / 50 / 100 / All`). Every **Excel/CSV/PDF export** and **Bulk Apply** tool automatically processes **all matching employees** across every page.

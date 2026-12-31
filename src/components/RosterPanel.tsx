@@ -11,7 +11,9 @@ import {
   Sliders,
   X,
 } from 'lucide-react';
-import {useMemo, useState, type FormEvent} from 'react';
+import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {
   BENGALI_WEEKDAYS_SHORT,
@@ -187,6 +189,13 @@ export default function RosterPanel({
       );
     });
   }, [employees, search, deptFilter, shiftFilter]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const rosterResetKey = `${monthConfig.monthKey}|${viewMode}|${selectedWeek}|${search}|${deptFilter}|${shiftFilter}`;
+  const rosterPagination = usePagination(visibleEmployees, {
+    resetKey: rosterResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const totalNightSummary = useMemo(() => {
     let totalNightShifts = 0;
@@ -696,14 +705,14 @@ export default function RosterPanel({
 
         {/* Click Mode & Bulk Assign Row */}
         <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs font-semibold text-slate-600">
+          <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+            <span className="col-span-2 sm:col-span-1 sm:mr-1 text-xs font-semibold text-slate-600">
               {isEn ? 'Click Mode:' : 'ক্লিক মোড:'}
             </span>
             <button
               type="button"
               onClick={() => setClickMode('MODAL')}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
                 clickMode === 'MODAL'
                   ? 'border-teal-700 bg-teal-700 text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -716,7 +725,7 @@ export default function RosterPanel({
                 key={s.id}
                 type="button"
                 onClick={() => setClickMode(s.id)}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
                   clickMode === s.id
                     ? 'border-slate-900 bg-slate-900 text-white'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -728,7 +737,7 @@ export default function RosterPanel({
             <button
               type="button"
               onClick={() => setClickMode('OFF')}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
                 clickMode === 'OFF'
                   ? 'border-sky-700 bg-sky-700 text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -739,25 +748,27 @@ export default function RosterPanel({
             <button
               type="button"
               onClick={() => setClickMode('RESET')}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`${
+                shifts.length % 2 === 0 ? 'col-span-2 sm:col-span-1' : ''
+              } inline-flex min-w-0 items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium truncate transition-colors ${
                 clickMode === 'RESET'
                   ? 'border-amber-700 bg-amber-700 text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <RotateCcw className="h-3 w-3" />
-              {isEn ? 'Reset to Default' : 'ডিফল্টে রিসেট'}
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              <span className="truncate">{isEn ? 'Reset to Default' : 'ডিফল্টে রিসেট'}</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-600">
+          <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <span className="col-span-2 sm:col-span-1 text-xs font-semibold text-slate-600">
               {isEn ? 'Bulk Assign:' : 'বাল্ক বরাদ্দ:'}
             </span>
             <select
               value={bulkScope}
               onChange={(e) => setBulkScope(e.target.value as 'week' | 'day')}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="week">
                 {viewMode === 'weekly' && activeWeek
@@ -774,7 +785,7 @@ export default function RosterPanel({
               <select
                 value={bulkDay}
                 onChange={(e) => setBulkDay(Number(e.target.value))}
-                className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                className="font-mono-num w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
               >
                 {allDays.map((d) => (
                   <option key={d} value={d}>
@@ -786,7 +797,7 @@ export default function RosterPanel({
             <select
               value={bulkTarget}
               onChange={(e) => setBulkTarget(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="OFF">{isEn ? 'Weekly Off (OFF)' : 'সাপ্তাহিক ছুটি (OFF)'}</option>
               {shifts.map((s) => (
@@ -799,7 +810,9 @@ export default function RosterPanel({
               type="button"
               disabled={saving || isRosterReadOnly || visibleEmployees.length === 0}
               onClick={() => handleBulkRoster('assign_days')}
-              className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className={`${
+                bulkScope === 'week' ? 'col-span-2 sm:col-span-1' : ''
+              } rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0`}
             >
               {isEn ? 'Apply' : 'প্রয়োগ করুন'}
             </button>
@@ -857,11 +870,11 @@ export default function RosterPanel({
               : 'ফিল্টার অনুযায়ী কোনো সক্রিয় শ্রমিক পাওয়া যায়নি।'}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-xs">
+          <div ref={tableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[380px] print:max-h-none print:overflow-visible">
+            <table className="w-full border-separate border-spacing-0 text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                  <th className="sticky left-0 z-20 min-w-[210px] border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
+                <tr className="bg-slate-50 text-slate-600">
+                  <th className="sticky left-0 lg:top-0 z-30 min-w-[210px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
                     {isEn ? 'Employee (ID, Name & Default Shift)' : 'কর্মী (ID, নাম ও ডিফল্ট শিফট)'}
                   </th>
                   {visibleDays.map((d) => {
@@ -870,8 +883,8 @@ export default function RosterPanel({
                     return (
                       <th
                         key={d}
-                        className={`min-w-[46px] border-r border-slate-100 px-1 py-2 text-center font-semibold ${
-                          isFactoryHoliday ? 'bg-sky-50 text-sky-800' : ''
+                        className={`lg:sticky lg:top-0 z-20 min-w-[46px] border-b border-r border-b-slate-200 border-r-slate-100 px-1 py-2 text-center font-semibold ${
+                          isFactoryHoliday ? 'bg-sky-50 text-sky-800' : 'bg-slate-50'
                         }`}
                       >
                         <div className="font-mono-num">{d}</div>
@@ -881,19 +894,19 @@ export default function RosterPanel({
                       </th>
                     );
                   })}
-                  <th className="border-l border-slate-200 bg-slate-100 px-2.5 py-2 text-center font-semibold text-sky-800 whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-l border-slate-200 bg-slate-100 px-2.5 py-2 text-center font-semibold text-sky-800 whitespace-nowrap">
                     {isEn ? 'Weekly Off' : 'সাপ্তাহিক ছুটি'}
                   </th>
-                  <th className="bg-slate-100 px-2.5 py-2 text-center font-semibold text-indigo-800 whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2 text-center font-semibold text-indigo-800 whitespace-nowrap">
                     {isEn ? 'Night (Present)' : 'নাইট (উপস্থিত)'}
                   </th>
-                  <th className="bg-slate-100 px-2.5 py-2 text-right font-semibold text-teal-800 whitespace-nowrap">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2 text-right font-semibold text-teal-800 whitespace-nowrap">
                     {isEn ? 'Night Allow.' : 'নাইট ভাতা'}
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {visibleEmployees.map((emp) => {
+              <tbody className="[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0">
+                {rosterPagination.pagedItems.map((emp) => {
                   const empShift = emp.defaultShiftId ? shiftById.get(emp.defaultShiftId) : null;
                   const empRoster = rosterEntries.filter((r) => r.employeeId === emp.employeeId);
                   const summary = calculateEmployeeRosterNightSummary({
@@ -905,8 +918,8 @@ export default function RosterPanel({
                   });
 
                   return (
-                    <tr key={emp.id} className="hover:bg-slate-50/60">
-                      <td className="sticky left-0 z-10 border-r border-slate-200 bg-white px-3 py-2">
+                    <tr key={emp.id} className="group hover:bg-slate-50">
+                      <td className="sticky left-0 z-10 border-r border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2">
                         <div>
                           <ClickableWorkerTrigger
                             employeeId={emp.employeeId}
@@ -1005,12 +1018,28 @@ export default function RosterPanel({
             </table>
           </div>
         )}
+        {visibleEmployees.length > 0 && (
+          <div className="px-3 pb-3 sm:px-4 print:hidden">
+            <TablePagination
+              page={rosterPagination.page}
+              pageSize={rosterPagination.pageSize}
+              totalItems={rosterPagination.totalItems}
+              totalPages={rosterPagination.totalPages}
+              startIndex={rosterPagination.startIndex}
+              endIndex={rosterPagination.endIndex}
+              onPageChange={rosterPagination.setPage}
+              onPageSizeChange={rosterPagination.setPageSize}
+              isEn={isEn}
+              className="mt-0"
+            />
+          </div>
+        )}
       </div>
 
       {/* Single Day Roster Cell Edit Modal */}
       {cellModal.open && cellModal.employee && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
           role="dialog"
           aria-modal="true"
         >

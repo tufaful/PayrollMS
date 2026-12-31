@@ -6,7 +6,7 @@ A complete, ready-to-use HR, attendance, and payroll management platform designe
 
 **Bilingual Workspace:** Switch seamlessly between **English** and **বাংলা (Bengali)** across screens, payslips, and reports.
 
-[User Guide — English (USER_GUIDE_EN.md)](USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা (USER_GUIDE_BN.md)](USER_GUIDE_BN.md) · [Installation Guide](INSTALL.md) · [Screenshots](#2-application-screenshots)
+[User Guide — English](doc/USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা](doc/USER_GUIDE_BN.md) · [Installation Guide](doc/INSTALL.md) · [Screenshots](#2-application-screenshots)
 
 </div>
 
@@ -15,9 +15,9 @@ A complete, ready-to-use HR, attendance, and payroll management platform designe
 ## Documentation Quick Links
 
 - **For Operators, HR & Accounts Teams (User Handbooks):**
-  - **[Complete User Handbook — English Edition (USER_GUIDE_EN.md)](USER_GUIDE_EN.md)** *(A-to-Z step-by-step book with chapter directory)*
-  - **[ব্যবহারকারীর পূর্ণাঙ্গ গাইড — বাংলা সংস্করণ (USER_GUIDE_BN.md)](USER_GUIDE_BN.md)** *(সহজ বাংলায় অধ্যায়ভিত্তিক এ-টু-জেড বই)*
-- **For Administrators & IT Setup:** Follow the **[Installation & Deployment Guide (INSTALL.md)](INSTALL.md)** for local setup, Office LAN access, Docker, or Linux server deployment.
+  - **[Complete User Handbook — English Edition (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)** *(A-to-Z step-by-step book with chapter directory)*
+  - **[ব্যবহারকারীর পূর্ণাঙ্গ গাইড — বাংলা সংস্করণ (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)** *(সহজ বাংলায় অধ্যায়ভিত্তিক এ-টু-জেড বই)*
+- **For Administrators & IT Setup:** Follow the **[Installation & Deployment Guide (doc/INSTALL.md)](doc/INSTALL.md)** for local setup, Office LAN access, Docker, or Linux server deployment.
 
 ---
 
@@ -55,6 +55,7 @@ When an Administrator signs in for the first time, a **Clean Installation Setup*
 - Maintain complete records: Employee ID, biometric punch card ID, NID, contact details, address, emergency contact, nominee info, joining date, profile photo, and structured **Bank / MFS payment details** (Bank Transfer, bKash, Nagad, Rocket, Cash in Hand, or custom methods) with privacy masking toggles.
 - Import entire staff rosters via **Excel/CSV templates** or export clean directories in one click.
 - Configure **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including one-click restoration of standard Gazette 2023 RMG wage structures).
+- **Fast Paginated Data Tables:** All major tables (Employees, Attendance, In-Out, Roster, Staff Attendance, OT, Bonuses, Salary Sheet, Payslips, Reports, and Disbursement) smoothly display **25 rows per page** by default (`25 / 50 / 100 / All` options) while preserving full-dataset Excel/CSV/PDF exports and bulk actions.
 
 ### 1.3 Daily Attendance, Shift Rosters & Biometric Imports
 - Track daily status codes: **Present (`P`)**, **Absent (`A`)**, **Half-Day (`H`)**, **Weekly Off (`W`)**, **Paid Leave (`L`)**, and **Government Holiday (`G`)**, along with check-in/out times, late minutes, early-out tracking, and overtime hours.
@@ -127,7 +128,10 @@ Ready-to-use files in `samples/` let you explore and test the platform safely:
 ## 4. Security, Access Control & Data Safety
 
 - **Role-Based Team Access (RBAC):** Start with built-in **Admin**, **HR**, and **Accounts** roles or create unlimited custom roles with `None / View / Manage` permissions across 9 modules—plus optional **Department Scoping** so supervisors only access their assigned floors/departments.
-- **Account & Session Controls:** Includes strong password rules, automatic failed-login lockout protection, remote active-session management, forced password resets, and a complete **Login History & Audit Log**.
+- **Optional Two-Factor Authentication (2FA):** Any Admin or staff account can enable TOTP authenticator 2FA via QR code (`Account Security` modal) with **8 single-use backup recovery codes** (`XXXX-XXXX`), plus Admin-assisted **Reset 2FA** in the Users Directory if a device is lost.
+- **Admin-Configurable Idle Auto-Logout:** Configure inactivity timeouts (`Disabled` or `5 / 10 / 15 / 30 / 60` minutes; default `15` minutes) under **Settings → Company & Preferences**, with a **60-second countdown warning** before signing inactive operators out automatically.
+- **Sensitive Action Re-Authentication:** High-risk actions—locking/unlocking payroll months, Bank & MFS disbursements and Bank Advice generation, creating/modifying users, roles, or 2FA resets, and database backups, restores, or factory/custom resets—require confirming your current password (and 2FA code if enabled), with fresh single-use enforcement for destructive restore/reset operations.
+- **Account & Session Controls:** Includes strong password rules, automatic failed-login/2FA lockout protection, remote active-session management, forced password resets, and a complete **Login History & Security Audit Log** (covering sign-ins, 2FA events, idle logouts, and re-authentication checks).
 - **Safe Server-Side Storage & Backups:** All records are stored persistently on the server rather than temporary browser storage. Download full **`.db`** snapshots or portable **`.json`** backups anytime, restore in **Full Replace** or **Replace & Merge** mode, or use **Custom Data Reset** (which automatically downloads a verified `.db` backup before clearing selected data).
 - **Multi-User Live Sync:** Multiple operators working at the same time automatically receive updates every 15 seconds without manual page refreshes.
 
@@ -137,9 +141,9 @@ Ready-to-use files in `samples/` let you explore and test the platform safely:
 
 Requires **Node.js `22.5+`** (or **Docker**) on a host with persistent disk storage.
 
-👉 **[Follow the Complete Installation & Deployment Guide (INSTALL.md)](INSTALL.md)**  
-👉 **[Read the English User Handbook (USER_GUIDE_EN.md)](USER_GUIDE_EN.md)**  
-👉 **[বাংলা ব্যবহারকারীর বই পড়ুন (USER_GUIDE_BN.md)](USER_GUIDE_BN.md)**
+👉 **[Follow the Complete Installation & Deployment Guide (doc/INSTALL.md)](doc/INSTALL.md)**  
+👉 **[Read the English User Handbook (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)**  
+👉 **[বাংলা ব্যবহারকারীর বই পড়ুন (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)**
 
 ---
 

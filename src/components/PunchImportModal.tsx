@@ -63,16 +63,14 @@ export default function PunchImportModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  if (!open) return null;
-
-  const runParse = (
+  const runParse = async (
     name: string,
     buffer: ArrayBuffer,
     order: DateOrderPreference
   ) => {
     setErrorMsg('');
     setSuccessMsg('');
-    const result = parseZktecoPunchFile({
+    const result = await parseZktecoPunchFile({
       fileName: name,
       buffer,
       employees,
@@ -90,10 +88,12 @@ export default function PunchImportModal({
 
   useEffect(() => {
     if (!open || !rawBuffer || !fileName) return;
-    runParse(fileName, rawBuffer, dateOrder);
+    void runParse(fileName, rawBuffer, dateOrder);
     // Re-parse only if shift/roster context updates while previewing an already-loaded file
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shifts, rosterEntries]);
+
+  if (!open) return null;
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg('');
@@ -112,7 +112,7 @@ export default function PunchImportModal({
     setLoading(true);
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const buffer = evt.target?.result;
         if (!(buffer instanceof ArrayBuffer)) {
@@ -121,7 +121,7 @@ export default function PunchImportModal({
           );
         }
         setRawBuffer(buffer);
-        runParse(file.name, buffer, dateOrder);
+        await runParse(file.name, buffer, dateOrder);
       } catch (err) {
         setParseResult(null);
         setErrorMsg(
@@ -149,7 +149,7 @@ export default function PunchImportModal({
   const handleDateOrderChange = (nextOrder: DateOrderPreference) => {
     setDateOrder(nextOrder);
     if (rawBuffer && fileName) {
-      runParse(fileName, rawBuffer, nextOrder);
+      void runParse(fileName, rawBuffer, nextOrder);
     }
   };
 
@@ -326,7 +326,7 @@ export default function PunchImportModal({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".dat,.txt,.log,.csv,.tsv,.xlsx,.xls,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                  accept=".dat,.txt,.log,.csv,.tsv,.xlsx,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   onChange={handleFileUpload}
                   className="hidden"
                 />

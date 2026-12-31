@@ -6,8 +6,10 @@ import {
   Receipt,
   X,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
-import {formatBDT, formatHours, formatMonthLabel, getCurrencySymbol} from '../shared/formatters';
+import {useMemo, useRef, useState} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
+import {formatBDT, formatHours, formatMonthLabel, formatNum, getCurrencySymbol} from '../shared/formatters';
 import {
   normalizeStaffCategory,
   parsePaymentChannel,
@@ -32,9 +34,9 @@ import WorkerFilterBar, {
   type WorkerFilterState,
 } from './WorkerFilterBar';
 
-const SALARY_CONDITION_OPTIONS_BN: ConditionFilterOption[] = [
+const getSalaryConditionOptionsBn = (sym: string): ConditionFilterOption[] => [
   {value: 'HAS_OT', label: 'ওভারটাইম (OT) আছে'},
-  {value: 'HAS_BONUS', label: 'বোনাস প্রাপ্য (৳ > 0)'},
+  {value: 'HAS_BONUS', label: `বোনাস প্রাপ্য (${sym} > 0)`},
   {value: 'HAS_DEDUCTION', label: 'কর্তন (অনুপস্থিতি/অন্যান্য) আছে'},
   {value: 'FULL_ATTENDANCE', label: 'পূর্ণ হাজিরা (অনুপস্থিতি নেই)'},
   {value: 'PAYMENT_CASH', label: 'ক্যাশ পেমেন্ট (হাতে নগদ)'},
@@ -72,7 +74,7 @@ export default function SalarySheetView({
   const isEn = settings.language === 'en';
   const currSym = getCurrencySymbol(settings.currency);
   const conditionOptions = useMemo(
-    () => (isEn ? getSalaryConditionOptionsEn(currSym) : SALARY_CONDITION_OPTIONS_BN),
+    () => (isEn ? getSalaryConditionOptionsEn(currSym) : getSalaryConditionOptionsBn(currSym)),
     [isEn, currSym]
   );
 
@@ -122,6 +124,13 @@ export default function SalarySheetView({
       return true;
     });
   }, [salaryRows, filters, rosterShiftMap]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const salaryResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}`;
+  const salaryPagination = usePagination(filtered, {
+    resetKey: salaryResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const totals = useMemo(() => {
     return filtered.reduce(
@@ -454,7 +463,7 @@ export default function SalarySheetView({
             {/* Responsive Card View (Mobile / Tablet default) */}
             {(viewMode === 'card' || viewMode === 'cards') && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 p-4 no-print bg-slate-50/50">
-                {filtered.map((r, idx) => {
+                {salaryPagination.pagedItems.map((r, idx) => {
                   const channel = parsePaymentChannel(r.employee.bankInfo);
                   const catObj = STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)];
                   return (
@@ -466,7 +475,7 @@ export default function SalarySheetView({
                       <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono-num text-[11px] font-semibold text-slate-400">#{idx + 1}</span>
+                            <span className="font-mono-num text-[11px] font-semibold text-slate-400">#{salaryPagination.startIndex + idx + 1}</span>
                             <ClickableWorkerTrigger
                               employeeId={r.employee.employeeId}
                               label={r.employee.employeeId}
@@ -493,43 +502,44 @@ export default function SalarySheetView({
                       {/* Salary Metrics Grid */}
                       <div className="grid grid-cols-2 gap-2 text-xs">
                         <div className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 space-y-1">
-                          <div className="text-slate-500 text-[11px] flex justify-between">
-                            <span>Basic:</span>
-                            <strong className="text-slate-700 font-mono-num">{formatBDT(r.employee.basicSalary, settings.currency)}</strong>
+                          <div className="text-slate-500 text-[11px] flex justify-between gap-2">
+                            <span className="shrink-0">{isEn ? 'Basic:' : 'মূল বেতন:'}</span>
+                            <strong className="text-slate-700 font-mono-num whitespace-nowrap">{formatBDT(r.employee.basicSalary, settings.currency)}</strong>
                           </div>
-                          <div className="text-slate-500 text-[11px] flex justify-between">
-                            <span>Gross:</span>
-                            <strong className="text-slate-700 font-mono-num">{formatBDT(r.grossSalary, settings.currency)}</strong>
+                          <div className="text-slate-500 text-[11px] flex justify-between gap-2">
+                            <span className="shrink-0">{isEn ? 'Gross:' : 'গ্রস বেতন:'}</span>
+                            <strong className="text-slate-700 font-mono-num whitespace-nowrap">{formatBDT(r.grossSalary, settings.currency)}</strong>
                           </div>
-                          <div className="text-slate-500 text-[11px] flex justify-between">
-                            <span>{isEn ? 'Total OT:' : 'OT (মোট):'}</span>
-                            <strong className="text-teal-700 font-mono-num font-bold">{formatBDT(r.totalOtAmount, settings.currency)}</strong>
+                          <div className="text-slate-500 text-[11px] flex justify-between gap-2">
+                            <span className="shrink-0">{isEn ? 'Total OT:' : 'OT (মোট):'}</span>
+                            <strong className="text-teal-700 font-mono-num font-bold whitespace-nowrap">{formatBDT(r.totalOtAmount, settings.currency)}</strong>
                           </div>
                         </div>
 
-                        <div className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 space-y-1">
-                          <div className="text-slate-500 text-[11px] flex justify-between">
-                            <span>{isEn ? 'Total Bonus:' : 'মোট বোনাস:'}</span>
-                            <strong className="text-teal-700 font-mono-num font-bold">{formatBDT(r.totalBonus, settings.currency)}</strong>
+                        <div className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 space-y-1 min-w-0">
+                          <div className="text-slate-500 text-[11px] flex justify-between gap-2">
+                            <span className="shrink-0">{isEn ? 'Total Bonus:' : 'মোট বোনাস:'}</span>
+                            <strong className="text-teal-700 font-mono-num font-bold whitespace-nowrap">{formatBDT(r.totalBonus, settings.currency)}</strong>
                           </div>
-                          <div className="text-slate-500 text-[11px] flex justify-between">
-                            <span>{isEn ? 'Deduction:' : 'মোট কর্তন:'}</span>
-                            <strong className="text-rose-700 font-mono-num">-{formatBDT(r.totalDeduction, settings.currency)}</strong>
+                          <div className="text-slate-500 text-[11px] flex justify-between gap-2">
+                            <span className="shrink-0">{isEn ? 'Deduction:' : 'মোট কর্তন:'}</span>
+                            <strong className="text-rose-700 font-mono-num whitespace-nowrap">-{formatBDT(r.totalDeduction, settings.currency)}</strong>
                           </div>
-                          <div className="text-slate-500 text-[11px] flex justify-between">
-                            <span>{isEn ? 'Payment:' : 'পেমেন্ট:'}</span>
-                            <strong className="text-slate-700 font-medium">{channel.channel}</strong>
+                          <div className="text-slate-500 text-[11px] flex justify-between gap-2 min-w-0">
+                            <span className="shrink-0">{isEn ? 'Payment:' : 'পেমেন্ট:'}</span>
+                            <strong className="text-slate-700 font-medium truncate" title={channel.channel}>{channel.channel}</strong>
                           </div>
                         </div>
                       </div>
 
-                      {/* Attendance badge summary */}
-                      <div className="flex items-center justify-between text-[11px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5 font-mono-num">
-                        <span>P: <strong className="text-emerald-700">{r.presentDays}</strong></span>
-                        <span>A: <strong className="text-rose-600">{r.absentDays}</strong></span>
-                        <span>W: <strong className="text-indigo-600">{r.weeklyHolidayDays}</strong></span>
-                        <span>H: <strong className="text-sky-600">{r.publicHolidayDays}</strong></span>
-                        <span>L: <strong className="text-amber-600">{r.paidLeaveDays}</strong></span>
+                      {/* Attendance summary (consistent with table codes & colors) */}
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5 font-mono-num">
+                        <span title={isEn ? 'Present' : 'উপস্থিত'}>P: <strong className="text-emerald-700">{r.presentDays}</strong></span>
+                        <span title={isEn ? 'Absent' : 'অনুপস্থিত'}>A: <strong className="text-rose-700">{r.absentDays}</strong></span>
+                        <span title={isEn ? 'Half-Day' : 'অর্ধদিবস'}>H: <strong className="text-amber-700">{r.halfDays}</strong></span>
+                        <span title={isEn ? 'Weekly Off' : 'সাপ্তাহিক ছুটি'}>W: <strong className="text-sky-700">{r.weeklyHolidayDays}</strong></span>
+                        <span title={isEn ? 'Paid Leave' : 'বেতনসহ ছুটি'}>L: <strong className="text-indigo-700">{r.paidLeaveDays}</strong></span>
+                        <span title={isEn ? 'Public Holiday' : 'সরকারি ছুটি'}>G: <strong className="text-violet-700">{r.publicHolidayDays}</strong></span>
                         <span>OT: <strong className="text-teal-700">{formatHours(r.totalRegularOtHours + r.totalHolidayOtHours)}{isEn ? 'h' : 'ঘ.'}</strong></span>
                       </div>
 
@@ -559,57 +569,57 @@ export default function SalarySheetView({
             )}
 
             {/* Desktop Table View */}
-            <div className={(viewMode === 'card' || viewMode === 'cards') ? 'hidden print:block overflow-x-auto' : 'overflow-x-auto'}>
-          <table className="w-full border-collapse text-left text-[11px] print-wide-table">
-            <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+            <div ref={tableScrollRef} className={(viewMode === 'card' || viewMode === 'cards') ? 'hidden print:block overflow-x-auto print:overflow-visible' : 'overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[380px] print:max-h-none print:overflow-visible'}>
+          <table className="w-full border-separate border-spacing-0 text-left text-[11px] print-wide-table">
+            <thead className="bg-slate-50 text-slate-700 font-semibold">
               <tr>
-                <th className="px-2.5 py-2.5 text-center">#</th>
-                <th className="sticky left-0 z-20 w-[92px] min-w-[92px] bg-slate-50 px-2.5 py-2.5 border-r border-slate-200 print:static">
+                <th className="sticky left-0 lg:top-0 z-30 w-[38px] min-w-[38px] max-w-[38px] border-b border-r border-slate-200 bg-slate-50 px-2 py-2.5 text-center print:static">#</th>
+                <th className="sticky left-[38px] lg:top-0 z-30 w-[92px] min-w-[92px] max-w-[92px] border-b border-r border-slate-200 bg-slate-50 px-2.5 py-2.5 print:static">
                   ID
                 </th>
-                <th className="sticky left-[92px] z-20 min-w-[155px] bg-slate-50 px-2.5 py-2.5 border-r border-slate-200 print:static">
-                  Employee Name
+                <th className="sticky left-[130px] lg:top-0 z-30 min-w-[155px] border-b border-r border-slate-200 bg-slate-50 px-2.5 py-2.5 whitespace-nowrap print:static">
+                  {isEn ? 'Employee Name' : 'কর্মীর নাম'}
                 </th>
-                {!compactMode && <th className="px-2.5 py-2.5 min-w-[90px]">Category</th>}
-                <th className="px-2.5 py-2.5 min-w-[110px]">Department</th>
-                {!compactMode && <th className="px-2.5 py-2.5 min-w-[120px]">Designation</th>}
-                <th className="px-2.5 py-2.5 text-right">Basic</th>
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">House Rent</th>}
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Medical</th>}
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Transport</th>}
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Other Allow.</th>}
-                <th className="px-2.5 py-2.5 text-right bg-slate-100">Gross Salary</th>
-                <th className="px-2 py-2.5 text-center">P</th>
-                <th className="px-2 py-2.5 text-center">A</th>
-                <th className="px-2 py-2.5 text-center">H</th>
-                <th className="px-2 py-2.5 text-center">W</th>
-                <th className="px-2 py-2.5 text-center">L</th>
-                <th className="px-2 py-2.5 text-center">G</th>
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Reg. OT Hr</th>}
-                <th className="px-2.5 py-2.5 text-right">Reg. OT Amt</th>
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Hol. OT Hr</th>}
-                <th className="px-2.5 py-2.5 text-right">Hol. OT Amt</th>
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Att. Bonus</th>}
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Fest. Bonus</th>}
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Prod. Bonus</th>}
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Night Allow.</th>}
-                {!compactMode && <th className="px-2.5 py-2.5 text-right">Other Bonus</th>}
-                <th className="px-2.5 py-2.5 text-right bg-slate-100">Total Bonus</th>
-                <th className="px-2.5 py-2.5 text-right text-rose-700">Att. Ded.</th>
-                <th className="px-2.5 py-2.5 text-right text-rose-700">Other Ded.</th>
-                <th className="sticky right-[72px] z-20 min-w-[105px] px-2.5 py-2.5 text-right bg-teal-50 text-teal-900 font-bold border-l border-teal-200 print:static">
-                  Net Salary
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 min-w-[90px] whitespace-nowrap">{isEn ? 'Category' : 'বিভাগ'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 min-w-[110px] whitespace-nowrap">{isEn ? 'Department' : 'ডিপার্টমেন্ট'}</th>
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 min-w-[120px] whitespace-nowrap">{isEn ? 'Designation' : 'পদবি'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Basic' : 'মূল বেতন'}</th>
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'House Rent' : 'বাড়ি ভাড়া'}</th>}
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Medical' : 'চিকিৎসা'}</th>}
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Transport' : 'যাতায়াত'}</th>}
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap min-w-[88px]">{isEn ? 'Other Allow.' : 'অন্যান্য ভাতা'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Gross Salary' : 'গ্রস বেতন'}</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">P</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">A</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">H</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">W</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">L</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2 py-2.5 text-center">G</th>
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Reg. OT Hr' : 'Reg. OT ঘ.'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Reg. OT Amt' : 'Reg. OT টাকা'}</th>
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Hol. OT Hr' : 'Hol. OT ঘ.'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Hol. OT Amt' : 'Hol. OT টাকা'}</th>
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Att. Bonus' : 'হাজিরা বোনাস'}</th>}
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Fest. Bonus' : 'উৎসব বোনাস'}</th>}
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Prod. Bonus' : 'উৎপাদন বোনাস'}</th>}
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Night Allow.' : 'নাইট ভাতা'}</th>}
+                {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Other Bonus' : 'অন্যান্য বোনাস'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Total Bonus' : 'মোট বোনাস'}</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Att. Ded.' : 'অনুপস্থিতি কর্তন'}</th>
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Other Ded.' : 'অন্যান্য কর্তন'}</th>
+                <th className="sticky right-[72px] lg:top-0 z-30 min-w-[112px] border-b border-l border-b-teal-200 border-l-teal-200 bg-teal-50 px-2.5 py-2.5 text-right font-bold text-teal-900 whitespace-nowrap print:static">
+                  {isEn ? 'Net Salary' : 'নিট বেতন'}
                 </th>
-                <th className="sticky right-0 z-20 w-[72px] min-w-[72px] px-2.5 py-2.5 text-center bg-slate-50 border-l border-slate-200 no-print">
+                <th className="sticky right-0 lg:top-0 z-30 w-[72px] min-w-[72px] max-w-[72px] border-b border-l border-slate-200 bg-slate-50 px-2.5 py-2.5 text-center whitespace-nowrap no-print">
                   {isEn ? 'Actions' : 'বিস্তারিত'}
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.map((r, idx) => (
+            <tbody>
+              {salaryPagination.pagedItems.map((r, idx) => (
                 <tr key={r.employee.id} className="group bg-white hover:bg-slate-50">
-                  <td className="font-mono-num px-2.5 py-2 text-center text-slate-500">{idx + 1}</td>
-                  <td className="sticky left-0 z-10 w-[92px] min-w-[92px] bg-white group-hover:bg-slate-50 px-2.5 py-2 border-r border-slate-200 whitespace-nowrap print:static">
+                  <td className="sticky left-0 z-10 w-[38px] min-w-[38px] max-w-[38px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 font-mono-num px-2 py-2 text-center text-slate-500 print:static">{salaryPagination.startIndex + idx + 1}</td>
+                  <td className="sticky left-[38px] z-10 w-[92px] min-w-[92px] max-w-[92px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 px-2.5 py-2 whitespace-nowrap print:static">
                     <ClickableWorkerTrigger
                       employeeId={r.employee.employeeId}
                       label={r.employee.employeeId}
@@ -618,7 +628,7 @@ export default function SalarySheetView({
                       language={settings.language}
                     />
                   </td>
-                  <td className="sticky left-[92px] z-10 min-w-[155px] bg-white group-hover:bg-slate-50 px-2.5 py-2 border-r border-slate-200 whitespace-nowrap print:static">
+                  <td className="sticky left-[130px] z-10 min-w-[155px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 px-2.5 py-2 whitespace-nowrap print:static">
                     <ClickableWorkerTrigger
                       employeeId={r.employee.employeeId}
                       label={r.employee.name}
@@ -628,66 +638,66 @@ export default function SalarySheetView({
                     />
                   </td>
                   {!compactMode && (
-                    <td className="px-2.5 py-2 text-teal-700 font-medium whitespace-nowrap">
+                    <td className="border-b border-slate-100 px-2.5 py-2 text-teal-700 font-medium whitespace-nowrap">
                       {isEn
                         ? STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)].en
                         : STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)].bn}
                     </td>
                   )}
-                  <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">{r.employee.department}</td>
+                  <td className="border-b border-slate-100 px-2.5 py-2 text-slate-600 whitespace-nowrap">{r.employee.department}</td>
                   {!compactMode && (
-                    <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">{r.employee.designation}</td>
+                    <td className="border-b border-slate-100 px-2.5 py-2 text-slate-600 whitespace-nowrap">{r.employee.designation}</td>
                   )}
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.basicSalary.toFixed(2)}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.employee.basicSalary)}</td>
                   {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.houseRent.toFixed(2)}</td>
-                  )}
-                  {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.medicalAllowance.toFixed(2)}</td>
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.employee.houseRent)}</td>
                   )}
                   {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.transportAllowance.toFixed(2)}</td>
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.employee.medicalAllowance)}</td>
                   )}
                   {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.employee.otherAllowance.toFixed(2)}</td>
-                  )}
-                  <td className="font-mono-num px-2.5 py-2 text-right font-semibold bg-slate-50">{r.grossSalary.toFixed(2)}</td>
-                  <td className="font-mono-num px-2 py-2 text-center text-emerald-700">{r.presentDays}</td>
-                  <td className="font-mono-num px-2 py-2 text-center text-rose-700">{r.absentDays}</td>
-                  <td className="font-mono-num px-2 py-2 text-center text-amber-700">{r.halfDays}</td>
-                  <td className="font-mono-num px-2 py-2 text-center text-sky-700">{r.weeklyHolidayDays}</td>
-                  <td className="font-mono-num px-2 py-2 text-center text-indigo-700">{r.paidLeaveDays}</td>
-                  <td className="font-mono-num px-2 py-2 text-center text-violet-700">{r.publicHolidayDays}</td>
-                  {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{formatHours(r.totalRegularOtHours)}</td>
-                  )}
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.regularOtAmount.toFixed(2)}</td>
-                  {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{formatHours(r.totalHolidayOtHours)}</td>
-                  )}
-                  <td className="font-mono-num px-2.5 py-2 text-right">{r.holidayOtAmount.toFixed(2)}</td>
-                  {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.attendanceBonus.toFixed(2)}</td>
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.employee.transportAllowance)}</td>
                   )}
                   {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.festivalBonus.toFixed(2)}</td>
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.employee.otherAllowance)}</td>
+                  )}
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right font-semibold bg-slate-50 whitespace-nowrap">{formatNum(r.grossSalary)}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2 py-2 text-center text-emerald-700">{r.presentDays}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2 py-2 text-center text-rose-700">{r.absentDays}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2 py-2 text-center text-amber-700">{r.halfDays}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2 py-2 text-center text-sky-700">{r.weeklyHolidayDays}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2 py-2 text-center text-indigo-700">{r.paidLeaveDays}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2 py-2 text-center text-violet-700">{r.publicHolidayDays}</td>
+                  {!compactMode && (
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatHours(r.totalRegularOtHours)}</td>
+                  )}
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.regularOtAmount)}</td>
+                  {!compactMode && (
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatHours(r.totalHolidayOtHours)}</td>
+                  )}
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.holidayOtAmount)}</td>
+                  {!compactMode && (
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.attendanceBonus)}</td>
                   )}
                   {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.productionBonus.toFixed(2)}</td>
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.festivalBonus)}</td>
                   )}
                   {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.nightAllowance.toFixed(2)}</td>
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.productionBonus)}</td>
                   )}
                   {!compactMode && (
-                    <td className="font-mono-num px-2.5 py-2 text-right">{r.otherBonus.toFixed(2)}</td>
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.nightAllowance)}</td>
                   )}
-                  <td className="font-mono-num px-2.5 py-2 text-right font-semibold bg-slate-50">{r.totalBonus.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right text-rose-700">{r.attendanceDeduction.toFixed(2)}</td>
-                  <td className="font-mono-num px-2.5 py-2 text-right text-rose-700">{r.otherDeduction.toFixed(2)}</td>
-                  <td className="sticky right-[72px] z-10 min-w-[105px] font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50 group-hover:bg-teal-100/80 border-l border-teal-200 whitespace-nowrap print:static">
+                  {!compactMode && (
+                    <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.otherBonus)}</td>
+                  )}
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right font-semibold bg-slate-50 whitespace-nowrap">{formatNum(r.totalBonus)}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.attendanceDeduction)}</td>
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.otherDeduction)}</td>
+                  <td className="sticky right-[72px] z-10 min-w-[112px] border-b border-l border-b-teal-100 border-l-teal-200 font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50 group-hover:bg-teal-100 whitespace-nowrap print:static">
                     {formatBDT(r.netSalary, settings.currency)}
                   </td>
-                  <td className="sticky right-0 z-10 w-[72px] min-w-[72px] bg-white group-hover:bg-slate-50 border-l border-slate-200 px-2.5 py-2 text-center no-print whitespace-nowrap">
+                  <td className="sticky right-0 z-10 w-[72px] min-w-[72px] max-w-[72px] border-b border-l border-b-slate-100 border-l-slate-200 bg-white group-hover:bg-slate-50 px-2.5 py-2 text-center no-print whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
@@ -710,40 +720,54 @@ export default function SalarySheetView({
                 </tr>
               ))}
             </tbody>
-            <tfoot className="border-t-2 border-slate-300 bg-slate-100 font-bold text-slate-900">
+            <tfoot className="bg-slate-100 font-bold text-slate-900">
               <tr>
-                <td colSpan={compactMode ? 4 : 6} className="px-3 py-3 text-right">
+                <td colSpan={compactMode ? 4 : 6} className="border-t-2 border-slate-300 bg-slate-100 px-3 py-3 text-right">
                   {isEn ? 'Total:' : 'সর্বমোট (Total):'}
                 </td>
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.basic.toFixed(2)}</td>
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.houseRent.toFixed(2)}</td>}
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.medical.toFixed(2)}</td>}
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.transport.toFixed(2)}</td>}
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.otherAllow.toFixed(2)}</td>}
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.gross.toFixed(2)}</td>
-                <td colSpan={6} className="px-2 py-3 text-center text-slate-400">
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.basic)}</td>
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.houseRent)}</td>}
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.medical)}</td>}
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.transport)}</td>}
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.otherAllow)}</td>}
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.gross)}</td>
+                <td colSpan={6} className="border-t-2 border-slate-300 bg-slate-100 px-2 py-3 text-center text-slate-400">
                   —
                 </td>
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{formatHours(totals.regOtHours)}</td>}
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.regOtAmount.toFixed(2)}</td>
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{formatHours(totals.holOtHours)}</td>}
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.holOtAmount.toFixed(2)}</td>
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.attBonus.toFixed(2)}</td>}
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.festBonus.toFixed(2)}</td>}
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.prodBonus.toFixed(2)}</td>}
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.nightAllow.toFixed(2)}</td>}
-                {!compactMode && <td className="font-mono-num px-2.5 py-3 text-right">{totals.otherBonus.toFixed(2)}</td>}
-                <td className="font-mono-num px-2.5 py-3 text-right">{totals.totalBonus.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right text-rose-700">{totals.attDed.toFixed(2)}</td>
-                <td className="font-mono-num px-2.5 py-3 text-right text-rose-700">{totals.otherDed.toFixed(2)}</td>
-                <td className="sticky right-[72px] z-10 min-w-[105px] font-mono-num px-2.5 py-3 text-right text-teal-900 bg-teal-50 border-l border-teal-200 whitespace-nowrap print:static">
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatHours(totals.regOtHours)}</td>}
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.regOtAmount)}</td>
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatHours(totals.holOtHours)}</td>}
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.holOtAmount)}</td>
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.attBonus)}</td>}
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.festBonus)}</td>}
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.prodBonus)}</td>}
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.nightAllow)}</td>}
+                {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.otherBonus)}</td>}
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.totalBonus)}</td>
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.attDed)}</td>
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.otherDed)}</td>
+                <td className="sticky right-[72px] z-10 min-w-[112px] border-t-2 border-l border-t-slate-300 border-l-teal-200 font-mono-num px-2.5 py-3 text-right text-teal-900 bg-teal-50 whitespace-nowrap print:static">
                   {formatBDT(totals.net, settings.currency)}
                 </td>
-                <td className="sticky right-0 z-10 w-[72px] min-w-[72px] bg-slate-100 border-l border-slate-200 no-print" />
+                <td className="sticky right-0 z-10 w-[72px] min-w-[72px] max-w-[72px] border-t-2 border-l border-t-slate-300 border-l-slate-200 bg-slate-100 no-print" />
               </tr>
             </tfoot>
           </table>
         </div>
+            <div className="px-3 pb-3 sm:px-4 print:hidden">
+              <TablePagination
+                page={salaryPagination.page}
+                pageSize={salaryPagination.pageSize}
+                totalItems={salaryPagination.totalItems}
+                totalPages={salaryPagination.totalPages}
+                startIndex={salaryPagination.startIndex}
+                endIndex={salaryPagination.endIndex}
+                onPageChange={salaryPagination.setPage}
+                onPageSizeChange={salaryPagination.setPageSize}
+                isEn={isEn}
+                className="mt-0"
+              />
+            </div>
           </>
         )}
       </div>

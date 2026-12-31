@@ -7,7 +7,9 @@ import {
   Printer,
   RefreshCw,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
@@ -234,6 +236,13 @@ export default function WorkerAttendanceListView({
     }
     return rows.filter((r) => r.status === statusFilter);
   }, [logData, statusFilter]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const listResetKey = `${selectedEmpId}|${mode}|${year}|${month}|${startDate}|${endDate}|${statusFilter}`;
+  const listPagination = usePagination(filteredRows, {
+    resetKey: listResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const filteredTotals = useMemo(() => {
     let regularOt = 0;
@@ -519,41 +528,41 @@ export default function WorkerAttendanceListView({
           </div>
 
           {/* Right: Export & Print Actions */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:items-center shrink-0">
             <button
               type="button"
               onClick={fetchAttendanceLog}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              {isEn ? 'Refresh' : 'রিফ্রেশ'}
+              <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+              <span>{isEn ? 'Refresh' : 'রিফ্রেশ'}</span>
             </button>
             <button
               type="button"
               onClick={handleExportExcel}
               disabled={!logData || filteredRows.length === 0 || loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700" />
-              {isEn ? 'Download Excel' : 'Excel ডাউনলোড'}
+              <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+              <span>{isEn ? 'Download Excel' : 'Excel ডাউনলোড'}</span>
             </button>
             <button
               type="button"
               onClick={triggerPrintPdf}
               disabled={!logData || loading}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="col-span-2 sm:col-span-1 inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
             >
-              <Printer className="h-3.5 w-3.5" />
-              {isEn ? 'Print / PDF' : 'প্রিন্ট / PDF'}
+              <Printer className="h-3.5 w-3.5 shrink-0" />
+              <span>{isEn ? 'Print / PDF' : 'প্রিন্ট / PDF'}</span>
             </button>
           </div>
         </div>
 
         {/* Custom Presets + Status Filter Bar */}
-        <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] font-semibold text-slate-500">
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <span className="col-span-2 sm:col-span-1 sm:mr-1 text-[11px] font-semibold text-slate-500">
               {isEn ? 'Filter:' : 'ফিল্টার:'}
             </span>
             {(
@@ -571,7 +580,9 @@ export default function WorkerAttendanceListView({
                 key={item.key}
                 type="button"
                 onClick={() => setStatusFilter(item.key)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`${
+                  item.key === 'ALL' ? 'col-span-2 sm:col-span-1' : ''
+                } min-w-0 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium transition-colors truncate ${
                   statusFilter === item.key
                     ? 'border-slate-900 bg-slate-900 text-white'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -583,30 +594,33 @@ export default function WorkerAttendanceListView({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-500">
+          <div className="grid grid-cols-3 gap-1.5 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <span className="col-span-3 sm:col-span-1 text-[11px] font-semibold text-slate-500">
               {isEn ? 'Quick Date Presets:' : 'দ্রুত তারিখ প্রিসেট:'}
             </span>
             <button
               type="button"
               onClick={() => applyPreset('current_month')}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              className="min-w-0 rounded-md border border-slate-200 bg-slate-50 px-2 sm:px-2.5 py-1.5 sm:py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 truncate"
             >
-              {isEn ? 'Selected Month' : 'নির্বাচিত মাস'}
+              <span className="sm:hidden">{isEn ? 'Month' : 'মাস'}</span>
+              <span className="hidden sm:inline">{isEn ? 'Selected Month' : 'নির্বাচিত মাস'}</span>
             </button>
             <button
               type="button"
               onClick={() => applyPreset('last_15')}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              className="min-w-0 rounded-md border border-slate-200 bg-slate-50 px-2 sm:px-2.5 py-1.5 sm:py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 truncate"
             >
-              {isEn ? 'Last 15 Days' : 'গত ১৫ দিন'}
+              <span className="sm:hidden">{isEn ? '15 Days' : '১৫ দিন'}</span>
+              <span className="hidden sm:inline">{isEn ? 'Last 15 Days' : 'গত ১৫ দিন'}</span>
             </button>
             <button
               type="button"
               onClick={() => applyPreset('salary_cycle')}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              className="min-w-0 rounded-md border border-slate-200 bg-slate-50 px-2 sm:px-2.5 py-1.5 sm:py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 truncate"
             >
-              {isEn ? 'Salary Cycle (26–25)' : 'বেতন সাইকেল (২৬–২৫)'}
+              <span className="sm:hidden">{isEn ? '26–25' : '২৬–২৫'}</span>
+              <span className="hidden sm:inline">{isEn ? 'Salary Cycle (26–25)' : 'বেতন সাইকেল (২৬–২৫)'}</span>
             </button>
           </div>
         </div>
@@ -870,44 +884,44 @@ export default function WorkerAttendanceListView({
                 : 'নির্বাচিত ফিল্টার অনুযায়ী কোনো দিনের তথ্য পাওয়া যায়নি।'}
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
-              <table className="w-full border-collapse text-left text-xs">
+            <div ref={tableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[360px] print:max-h-none print:overflow-visible rounded-lg border border-slate-200">
+              <table className="w-full border-separate border-spacing-0 text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                  <tr className="bg-slate-50 text-slate-600">
+                    <th className="border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold whitespace-nowrap md:sticky md:left-0 md:border-r md:border-r-slate-200 lg:sticky lg:top-0 z-30">
                       {isEn ? 'Date' : 'তারিখ'}
                     </th>
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold whitespace-nowrap">
                       {isEn ? 'Day' : 'বার'}
                     </th>
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold whitespace-nowrap">
                       {isEn ? 'Status' : 'স্ট্যাটাস'}
                     </th>
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold whitespace-nowrap">
                       {isEn ? 'Assigned Shift & Time' : 'নির্ধারিত শিফট ও সময়'}
                     </th>
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold whitespace-nowrap">
                       {isEn ? 'IN Time' : 'ইন টাইম'}
                     </th>
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold whitespace-nowrap">
                       {isEn ? 'OUT Time' : 'আউট টাইম'}
                     </th>
-                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-semibold whitespace-nowrap">
                       {isEn ? 'Late' : 'বিলম্ব (Late)'}
                     </th>
-                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-semibold whitespace-nowrap">
                       {isEn ? 'Regular OT' : 'সাধারণ OT'}
                     </th>
-                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-semibold whitespace-nowrap">
                       {isEn ? 'Holiday OT' : 'ছুটির OT'}
                     </th>
-                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                    <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-semibold whitespace-nowrap">
                       {isEn ? 'Total OT' : 'মোট OT'}
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredRows.map((row) => {
+                <tbody className="[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0">
+                  {listPagination.pagedItems.map((row) => {
                     const stInfo = ATTENDANCE_STATUS_INFO[row.status];
                     const shiftStyle =
                       row.shiftColorKey && SHIFT_COLOR_STYLES[row.shiftColorKey]
@@ -916,19 +930,19 @@ export default function WorkerAttendanceListView({
 
                     const isHolidayRow =
                       row.status === 'W' || row.status === 'G' || row.status === 'L';
+                    const rowBg =
+                      row.status === 'A'
+                        ? 'bg-rose-50'
+                        : isHolidayRow
+                          ? 'bg-slate-50'
+                          : 'bg-white';
 
                     return (
                       <tr
                         key={row.date}
-                        className={`${
-                          row.status === 'A'
-                            ? 'bg-rose-50/40'
-                            : isHolidayRow
-                              ? 'bg-slate-50/60'
-                              : 'hover:bg-slate-50/70'
-                        }`}
+                        className={`group ${rowBg} hover:bg-slate-50`}
                       >
-                        <td className="font-mono-num px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
+                        <td className={`font-mono-num px-3 py-2 font-medium text-slate-900 whitespace-nowrap md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10 ${rowBg} group-hover:bg-slate-50`}>
                           {formatReadableDate(row.date, settings.language)}
                           <span className="ml-1.5 text-[10px] text-slate-400">({row.date})</span>
                         </td>
@@ -1044,6 +1058,19 @@ export default function WorkerAttendanceListView({
                 </tfoot>
               </table>
             </div>
+          )}
+          {filteredRows.length > 0 && (
+            <TablePagination
+              page={listPagination.page}
+              pageSize={listPagination.pageSize}
+              totalItems={listPagination.totalItems}
+              totalPages={listPagination.totalPages}
+              startIndex={listPagination.startIndex}
+              endIndex={listPagination.endIndex}
+              onPageChange={listPagination.setPage}
+              onPageSizeChange={listPagination.setPageSize}
+              isEn={isEn}
+            />
           )}
 
           {/* Print Signature Footer */}

@@ -1,5 +1,5 @@
-import ExcelJS from 'exceljs';
-import * as XLSX from 'xlsx';
+import type ExcelJS from 'exceljs';
+import {excelSerialToDateParts} from './spreadsheet';
 import {
   ATTENDANCE_STATUS_INFO,
   BENGALI_WEEKDAYS,
@@ -127,7 +127,7 @@ export function parseExcelOrTextDate(raw: unknown, defaultMonthKey: string): str
     if (raw >= 1 && raw <= 31 && Number.isInteger(raw)) {
       return `${defaultMonthKey}-${String(raw).padStart(2, '0')}`;
     }
-    const parsed = XLSX.SSF.parse_date_code(raw);
+    const parsed = excelSerialToDateParts(raw);
     if (parsed && parsed.y && parsed.m && parsed.d) {
       return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
     }
@@ -1227,6 +1227,7 @@ export async function generateUniversalAttendanceTemplateXlsx(params: {
   const attMap = new Map<string, AttendanceRecord>();
   attendance.forEach((a) => attMap.set(`${a.employeeId}__${a.day}`, a));
 
+  const {default: ExcelJS} = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = settings.factoryName || 'Attendance System';
   workbook.created = new Date();

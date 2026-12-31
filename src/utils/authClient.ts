@@ -14,7 +14,16 @@ import {
 } from '../shared/payrollEngine';
 
 let memoryToken: string | null = null;
+let reauthToken: string | null = null;
+let reauthIssuedAtMs = 0;
+let reauthExpiresAtMs = 0;
 let unauthorizedHandler: (() => void) | null = null;
+let reauthPromptHandler:
+  | ((context: {actionLabel?: string; freshRequired?: boolean}) => Promise<{
+      reauthToken: string;
+      expiresAt: string;
+    } | null>)
+  | null = null;
 
 export function getAccessToken(): string | null {
   return memoryToken;
@@ -26,6 +35,70 @@ export function setAccessToken(token: string | null): void {
 
 export function clearAccessToken(): void {
   memoryToken = null;
+  clearReauthToken();
+}
+
+export function setReauthToken(token: string | null, expiresAt?: string): void {
+  if (!token || !token.trim()) {
+    reauthToken = null;
+    reauthIssuedAtMs = 0;
+    reauthExpiresAtMs = 0;
+    return;
+  }
+  reauthToken = token.trim();
+  reauthIssuedAtMs = Date.now();
+  const parsedExp = expiresAt ? Date.parse(expiresAt) : NaN;
+  reauthExpiresAtMs = Number.isFinite(parsedExp) ? parsedExp : Date.now() + 5 * 60 * 1000;
+}
+
+export function clearReauthToken(): void {
+  reauthToken = null;
+  reauthIssuedAtMs = 0;
+  reauthExpiresAtMs = 0;
+}
+
+export function getValidReauthToken(freshRequired = false): string | null {
+  if (!reauthToken) return null;
+  const now = Date.now();
+  if (now >= reauthExpiresAtMs - 2000) {
+    clearReauthToken();
+    return null;
+  }
+  if (freshRequired && now - reauthIssuedAtMs > 60_000) {
+    return null;
+  }
+  return reauthToken;
+}
+
+export function installReauthPromptHandler(
+  handler: (context: {actionLabel?: string; freshRequired?: boolean}) => Promise<{
+    reauthToken: string;
+    expiresAt: string;
+  } | null>
+): () => void {
+  reauthPromptHandler = handler;
+  return () => {
+    if (reauthPromptHandler === handler) {
+      reauthPromptHandler = null;
+    }
+  };
+}
+
+export async function ensureReauthenticated(options?: {
+  actionLabel?: string;
+  freshRequired?: boolean;
+}): Promise<boolean> {
+  if (getValidReauthToken(Boolean(options?.freshRequired))) {
+    return true;
+  }
+  if (!reauthPromptHandler) return false;
+  const result = await reauthPromptHandler({
+    actionLabel: options?.actionLabel,
+    freshRequired: Boolean(options?.freshRequired),
+  });
+  if (!result?.reauthToken) return false;
+  setReauthToken(result.reauthToken, result.expiresAt);
+  return true;
 }
 
 const PUBLIC_AUTH_PATHS = new Set([
@@ -33,6 +106,7 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/auth/status',
   '/api/auth/setup-admin',
   '/api/auth/login',
+  '/api/auth/login/2fa',
 ]);
 
 function resolveSameOriginApiPath(input: RequestInfo | URL): string | null {
@@ -68,20 +142,53 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   const token = memoryToken;
-  const nextInit: RequestInit = init ? {...init} : {};
-  const headers = new Headers(
-    nextInit.headers || (input instanceof Request ? input.headers : undefined)
-  );
-  if (token && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-  nextInit.headers = headers;
+  const buildInit = (overrideReauth?: string | null): RequestInit => {
+    const nextInit: RequestInit = init ? {...init} : {};
+    const headers = new Headers(
+      nextInit.headers || (input instanceof Request ? input.headers : undefined)
+    );
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    const currentReauth = overrideReauth ?? getValidReauthToken(false);
+    if (currentReauth && !headers.has('X-Reauth-Token')) {
+      headers.set('X-Reauth-Token', currentReauth);
+    }
+    nextInit.headers = headers;
+    return nextInit;
+  };
 
-  const response = await window.fetch(input, nextInit);
+  const response = await window.fetch(input, buildInit());
 
   if (response.status === 401 && !PUBLIC_AUTH_PATHS.has(apiPath)) {
-    memoryToken = null;
+    clearAccessToken();
     unauthorizedHandler?.();
+    return response;
+  }
+
+  if (response.status === 403 && !PUBLIC_AUTH_PATHS.has(apiPath) && reauthPromptHandler) {
+    try {
+      const cloned = response.clone();
+      const bodyData = (await cloned.json()) as {code?: string; freshRequired?: boolean};
+      if (bodyData?.code === 'REAUTH_REQUIRED') {
+        clearReauthToken();
+        const promptResult = await reauthPromptHandler({
+          freshRequired: Boolean(bodyData.freshRequired),
+        });
+        if (!promptResult?.reauthToken) {
+          return response;
+        }
+        setReauthToken(promptResult.reauthToken, promptResult.expiresAt);
+        const retryResponse = await window.fetch(input, buildInit(promptResult.reauthToken));
+        if (retryResponse.status === 401) {
+          clearAccessToken();
+          unauthorizedHandler?.();
+        }
+        return retryResponse;
+      }
+    } catch {
+      // Non-JSON 403 response; fall through cleanly
+    }
   }
 
   return response;
@@ -154,7 +261,19 @@ export interface AuthStatusResponse {
 export interface AuthSuccessResponse {
   token: string;
   user: AuthUser;
+  usedRecoveryCode?: boolean;
 }
+
+export interface TwoFactorChallengeResponse {
+  requires2fa: true;
+  challengeToken: string;
+  username: string;
+  backupCodesRemaining: number;
+}
+
+export type LoginResponse =
+  | (AuthSuccessResponse & {requires2fa?: false})
+  | TwoFactorChallengeResponse;
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
   const res = await apiFetch('/api/auth/status');
@@ -195,24 +314,135 @@ export async function setupInitialAdmin(payload: {
 export async function loginWithPassword(payload: {
   username: string;
   password: string;
-}): Promise<AuthSuccessResponse> {
+}): Promise<LoginResponse> {
   const res = await apiFetch('/api/auth/login', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as LoginResponse & {error?: string};
+  if (!res.ok) {
+    throw new Error(data.error || 'Invalid credentials.');
+  }
+  if ('token' in data && data.token) {
+    setAccessToken(data.token);
+  }
+  return data;
+}
+
+export async function verifyTwoFactorLogin(payload: {
+  challengeToken: string;
+  code: string;
+  isRecoveryCode?: boolean;
+}): Promise<AuthSuccessResponse> {
+  const res = await apiFetch('/api/auth/login/2fa', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload),
   });
   const data = (await res.json()) as AuthSuccessResponse & {error?: string};
   if (!res.ok) {
-    throw new Error(data.error || 'Invalid credentials.');
+    throw new Error(data.error || 'Invalid verification code.');
   }
   setAccessToken(data.token);
   return data;
 }
 
-export async function logoutCurrentSession(): Promise<void> {
-  if (!memoryToken) return;
+export async function reauthenticateSession(payload: {
+  password: string;
+  code?: string;
+}): Promise<{reauthToken: string; expiresAt: string; ttlMs: number}> {
+  const res = await apiFetch('/api/auth/reauthenticate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as {
+    reauthToken?: string;
+    expiresAt?: string;
+    ttlMs?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.reauthToken) {
+    throw new Error(data.error || 'Verification failed.');
+  }
+  setReauthToken(data.reauthToken, data.expiresAt);
+  return {
+    reauthToken: data.reauthToken,
+    expiresAt: data.expiresAt || '',
+    ttlMs: data.ttlMs || 300_000,
+  };
+}
+
+export async function requestTotpSetup(): Promise<{
+  secret: string;
+  otpauthUri: string;
+  setupToken: string;
+}> {
+  const res = await apiFetch('/api/auth/2fa/setup', {method: 'POST'});
+  return parseApiJson<{secret: string; otpauthUri: string; setupToken: string}>(
+    res,
+    'Failed to initialize 2FA setup.'
+  );
+}
+
+export async function enableTotp(payload: {
+  setupToken: string;
+  code: string;
+  currentPassword: string;
+}): Promise<{user: AuthUser; backupCodes: string[]}> {
+  const res = await apiFetch('/api/auth/2fa/verify-enable', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{user: AuthUser; backupCodes: string[]}>(res, 'Failed to enable 2FA.');
+}
+
+export async function disableTotp(payload: {
+  currentPassword: string;
+  code: string;
+}): Promise<{user: AuthUser}> {
+  const res = await apiFetch('/api/auth/2fa/disable', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{user: AuthUser}>(res, 'Failed to disable 2FA.');
+}
+
+export async function regenerateTotpBackupCodes(payload: {
+  currentPassword: string;
+  code: string;
+}): Promise<{user: AuthUser; backupCodes: string[]}> {
+  const res = await apiFetch('/api/auth/2fa/regenerate-codes', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{user: AuthUser; backupCodes: string[]}>(
+    res,
+    'Failed to regenerate backup codes.'
+  );
+}
+
+export async function resetUserTwoFactor(id: number): Promise<AuthUser[]> {
+  const res = await apiFetch(`/api/users/${id}/reset-2fa`, {method: 'POST'});
+  const data = await parseApiJson<{users: AuthUser[]}>(res, 'Failed to reset user 2FA.');
+  return data.users || [];
+}
+
+export async function logoutCurrentSession(reason: 'user' | 'idle' = 'user'): Promise<void> {
+  if (!memoryToken) {
+    clearReauthToken();
+    return;
+  }
   try {
-    await apiFetch('/api/auth/logout', {method: 'POST'});
+    await apiFetch('/api/auth/logout', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({reason}),
+    });
   } catch {
     // Best-effort server revocation
   } finally {

@@ -60,10 +60,10 @@ Open `.env` in a text editor and review the available settings:
 | :--- | :--- | :--- |
 | `PORT` | Web port the software runs on | `3000` |
 | `NODE_ENV` | Mode (`development` or `production`) | `production` for live office use |
-| `SESSION_SECRET` | Keeps logged-in users signed in across server restarts | Generate a 64-character random key *(required in production)* |
+| `SESSION_SECRET` | Signs auth/re-auth tokens and encrypts stored 2FA secrets (falls back to persistent DB keys if unset) | Generate a 64-character random key *(recommended in production)* |
 | `PAYROLL_DB_PATH` | Where your company database is saved | `data/payroll.db` (`/app/data/payroll.db` in Docker) |
 | `DEMO_DB_PATH` | Optional custom path to the standalone demo snapshot | Leave unset to use the included `samples/demo.db` |
-| `ADMIN_PASSCODE` | Optional fixed passcode login for `admin` | Leave empty to create your own Admin username & password on screen |
+| `ADMIN_PASSCODE` | Optional fixed passcode login for `admin` (skips the initial Admin setup form while set) | Leave empty to create your own Admin username & password on screen |
 | `APP_URL` | Your live web address (optional) | e.g., `https://payroll.yourcompany.com` |
 
 <a id="generate-session-secret"></a>
@@ -116,10 +116,10 @@ SESSION_SECRET=paste_your_generated_64_character_hex_key_here
    > **Note:** You can switch anytime later! Under **Backup & Restore**, click **Load Demo Showcase (`demo.db`)** to explore the demo, or click **Reset to Clean Defaults** when ready to start entering real company records.
 
 5. **Recommended First-Time Company Setup Order:**
-   - **Settings → Company & Preferences:** Enter your company name, address, logo (`PNG`/`JPG`/`WebP`), currency, and preferred language (`English` or `বাংলা`).
+   - **Settings → Company & Preferences:** Enter your company name, address, logo (`PNG`/`JPG`/`WebP`), currency, preferred language (`English` or `বাংলা`), and **Auto-Logout on Inactivity** timeout (`15 minutes` default).
    - **Settings → Payroll Defaults & Shifts & Schedules:** Verify weekly holidays, overtime formulas, payable-day rules, and shift timings (enable **Night Shift** where applicable).
    - **Settings → Banking & Payment:** Add your company payroll Bank/MFS accounts, custom payment methods, and Bank Advice signatories.
-   - **Settings → Users & Roles:** Create accounts for HR, Accounts, or Department Supervisors with tailored module and department permissions.
+   - **Settings → Users & Roles & Account Security:** Create accounts for HR, Accounts, or Department Supervisors with tailored module and department permissions, and optionally enable **Two-Factor Authentication (2FA)** from the top-bar key icon.
    - **Employees → Attendance → Payroll → Reports:** Add or import staff, upload ZKTeco/AttendGate/Excel attendance logs, calculate OT/bonuses, issue Salary Slips & Bank Advice letters, and track Paid/Unpaid disbursements.
 
 6. **Test Production Build Locally (Optional):**
@@ -333,9 +333,11 @@ Open `crontab -e` and add a nightly 2:00 AM backup task:
 | `No such built-in module: node:sqlite` | Installed Node.js is older than `22.5.0` | Install Node.js `v22.5.0` or newer and verify with `node -v`. |
 | Missing `dist/index.html` error on startup | Started production mode before building the interface | Run `npm run build` once before `npm start`. |
 | Users are signed out whenever the server restarts | `SESSION_SECRET` is missing in `.env` | Set a fixed 64-character `SESSION_SECRET` in `.env` and restart. |
-| Initial Admin form does not appear | `ADMIN_PASSCODE` is configured in `.env`, or an admin already exists | Clear `ADMIN_PASSCODE` in `.env` if you want UI username/password accounts. |
+| Initial Admin form does not appear | `ADMIN_PASSCODE` is configured in `.env`/secrets, or a user already exists in DB | Clear `ADMIN_PASSCODE` from `.env`/environment secrets if you want the UI Initial Admin Setup screen on a clean database. |
 | Onboarding pop-up does not show `demo.db` button | `samples/demo.db` is missing or moved | Ensure `samples/demo.db` exists (or set `DEMO_DB_PATH` in `.env`). |
-| Sign-in shows `Too Many Requests` | Too many wrong password attempts from the same IP (cooldown active) | Wait 15 minutes or ask an Admin to check the account under **Users & Roles**. |
+| Sign-in shows `Too Many Requests` | Too many wrong password or 2FA attempts from the same IP (cooldown active) | Wait 15 minutes or ask an Admin to check and **Unlock** the account under **Users & Roles**. |
+| User lost their 2FA phone & backup codes | Authenticator app unavailable on next login | Ask an Admin to open **Settings → Users & Roles**, click **Reset 2FA** next to the user, and confirm identity. |
+| Password prompt appears before lock/disbursement/backup | Sensitive Action Re-Authentication policy | Enter your current password (and 2FA code if enabled) to confirm sensitive payroll, user, banking, or backup actions. |
 | Company logo or photo upload fails | Unsupported file format (e.g., SVG) | Save the logo or photo as `PNG`, `JPG`, or `WebP` and upload again. |
 | Biometric or Excel upload rejected for size | Individual file uploads are capped at 15 MB | Split oversized attendance spreadsheets by date range or department. |
 | Disbursement screen asks for a company account | No company payroll Bank/MFS account added yet | Open **Settings → Banking & Payment** and add at least one source account. |

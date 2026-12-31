@@ -599,7 +599,7 @@ export default function SettingsShiftsTab({
       {/* Add / Edit Shift Modal */}
       {shiftModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
           role="dialog"
           aria-modal="true"
         >
@@ -880,7 +880,7 @@ export default function SettingsShiftsTab({
       {/* View Shift Members Modal */}
       {viewMembersShift && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
           role="dialog"
           aria-modal="true"
         >
@@ -1023,7 +1023,7 @@ export default function SettingsShiftsTab({
       {/* Bulk Employee Shift Assignment Modal */}
       {bulkModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
           role="dialog"
           aria-modal="true"
         >

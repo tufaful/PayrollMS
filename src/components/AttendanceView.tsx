@@ -15,10 +15,13 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Upload,
   X,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useState, type FormEvent} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {
   ATTENDANCE_STATUS_INFO,
@@ -126,6 +129,7 @@ export default function AttendanceView({
   const [punchImportOpen, setPunchImportOpen] = useState(false);
   const [attendanceImportOpen, setAttendanceImportOpen] = useState(false);
   const [clearFutureConfirmOpen, setClearFutureConfirmOpen] = useState(false);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
 
   const today = useMemo(() => new Date(), []);
   const isCurrentOrFutureMonth =
@@ -580,15 +584,16 @@ export default function AttendanceView({
     return map;
   }, [activeEmployees, activeColumns, getUnifiedCell]);
 
+  const extraFiltersCount =
+    (appliedRange ? 1 : 0) +
+    (shiftFilter !== 'ALL' ? 1 : 0) +
+    (sectionFilter !== 'ALL' ? 1 : 0) +
+    (designationFilter !== 'ALL' ? 1 : 0) +
+    (categoryFilter !== 'ALL' ? 1 : 0) +
+    (attendanceFilter !== 'ALL' ? 1 : 0);
+
   const hasActiveFilters = Boolean(
-    appliedRange ||
-      search.trim() ||
-      deptFilter !== 'ALL' ||
-      shiftFilter !== 'ALL' ||
-      sectionFilter !== 'ALL' ||
-      designationFilter !== 'ALL' ||
-      categoryFilter !== 'ALL' ||
-      attendanceFilter !== 'ALL'
+    search.trim() || deptFilter !== 'ALL' || extraFiltersCount > 0
   );
 
   const resetAllFilters = () => {
@@ -692,6 +697,13 @@ export default function AttendanceView({
     activeSummaryMap,
     activeFlagsMap,
   ]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const attResetKey = `${monthConfig.monthKey}|${appliedRange?.startDate || ''}|${appliedRange?.endDate || ''}|${search}|${deptFilter}|${sectionFilter}|${designationFilter}|${categoryFilter}|${shiftFilter}|${attendanceFilter}`;
+  const attPagination = usePagination(visibleEmployees, {
+    resetKey: attResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const buildDetailedExportDataset = useCallback(() => {
     const fileSlug = appliedRange
@@ -1344,50 +1356,54 @@ export default function AttendanceView({
           <button
             type="button"
             onClick={() => setActiveSubTab('attendance')}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               activeSubTab === 'attendance'
                 ? 'bg-teal-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
             <CalendarCheck className="h-4 w-4 shrink-0" />
-            <span>{isEn ? 'Daily Attendance' : 'দৈনিক হাজিরা'}</span>
+            <span className="truncate sm:hidden">{isEn ? 'Attendance' : 'হাজিরা'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Daily Attendance' : 'দৈনিক হাজিরা'}</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveSubTab('time-sheet')}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               activeSubTab === 'time-sheet'
                 ? 'bg-teal-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
             <Clock className="h-4 w-4 shrink-0" />
-            <span>{isEn ? 'In-Out Sheet' : 'ইন-আউট শীট'}</span>
+            <span className="truncate sm:hidden">{isEn ? 'In-Out' : 'ইন-আউট'}</span>
+            <span className="hidden sm:inline">{isEn ? 'In-Out Sheet' : 'ইন-আউট শীট'}</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveSubTab('roster')}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               activeSubTab === 'roster'
                 ? 'bg-teal-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
             <CalendarRange className="h-4 w-4 shrink-0" />
-            <span>{isEn ? 'Roster Chart' : 'রোস্টার চার্ট'}</span>
+            <span className="truncate sm:hidden">{isEn ? 'Roster' : 'রোস্টার'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Roster Chart' : 'রোস্টার চার্ট'}</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveSubTab('list')}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-w-0 min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               activeSubTab === 'list'
                 ? 'bg-teal-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
             <ClipboardList className="h-4 w-4 shrink-0" />
-            <span>{isEn ? 'Staff Attendance List' : 'কর্মী হাজিরা লিস্ট'}</span>
+            <span className="truncate sm:hidden">{isEn ? 'Staff List' : 'হাজিরা লিস্ট'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Staff Attendance List' : 'কর্মী হাজিরা লিস্ট'}</span>
           </button>
         </div>
 
@@ -1603,58 +1619,59 @@ export default function AttendanceView({
 
             {/* Legend & Click Mode Bar */}
             {canManage && (
-            <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 xl:flex-row xl:items-center xl:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-xs font-semibold text-slate-600">
+            <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
+              <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-1">
+                <span className="col-span-2 sm:col-span-1 sm:mr-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                   {isEn ? 'Click Mode:' : 'ক্লিক মোড:'}
                 </span>
                 <button
                   type="button"
                   onClick={() => setClickMode('MODAL')}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-medium border transition-colors ${
+                  className={`min-w-0 rounded-md px-2 py-1.5 sm:py-1 text-[11px] font-medium border transition-colors truncate ${
                     clickMode === 'MODAL'
                       ? 'border-teal-700 bg-teal-700 text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  {isEn ? 'Detailed Edit (with OT)' : 'বিস্তারিত এডিট (OT সহ)'}
+                  {isEn ? 'Edit (OT)' : 'এডিট (OT)'}
                 </button>
                 {(['P', 'A', 'H', 'L', 'G', 'W'] as AttendanceStatus[]).map((code) => (
                   <button
                     key={code}
                     type="button"
                     onClick={() => setClickMode(code)}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-medium border transition-colors ${
+                    title={isEn ? ATTENDANCE_STATUS_INFO[code].en : ATTENDANCE_STATUS_INFO[code].bn}
+                    className={`min-w-0 rounded-md px-2 py-1.5 sm:py-1 text-[11px] font-medium border transition-colors truncate ${
                       clickMode === code
                         ? 'border-slate-900 bg-slate-900 text-white'
                         : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    {isEn ? ATTENDANCE_STATUS_INFO[code].en : ATTENDANCE_STATUS_INFO[code].bn}
+                    {code} · {(isEn ? ATTENDANCE_STATUS_INFO[code].en : ATTENDANCE_STATUS_INFO[code].bn).replace(/\s*\([^)]*\)/g, '')}
                   </button>
                 ))}
                 <span
-                  className="inline-flex items-center gap-1 rounded border border-dashed border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-500 font-mono"
+                  className="inline-flex min-w-0 items-center justify-center rounded border border-dashed border-slate-300 bg-slate-50 px-1.5 py-1.5 sm:py-0.5 text-[10px] text-slate-500 font-mono truncate"
                   title={
                     isEn
                       ? 'Upcoming days in the current month after today'
                       : 'চলতি মাসের আজকের পরবর্তী দিনগুলো বা অনির্ধারিত তারিখ'
                   }
                 >
-                  {isEn ? '-- Pending (Future Day)' : '-- অপেক্ষমান (ভবিষ্যতের দিন)'}
+                  {isEn ? '-- Future' : '-- অপেক্ষমান'}
                 </span>
               </div>
 
               {/* Bulk Day Action */}
               {!isRangeMode ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-600">
-                    {isEn ? 'Quick Fill Day:' : 'এক ক্লিকে তারিখ:'}
+                <div className="grid grid-cols-2 gap-1.5 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center shrink-0">
+                  <span className="col-span-2 sm:col-span-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                    {isEn ? 'Quick Fill:' : 'কুইক ফিল:'}
                   </span>
                   <select
                     value={bulkDay}
                     onChange={(e) => setBulkDay(Number(e.target.value))}
-                    className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    className="font-mono-num w-full sm:w-auto rounded-md border border-slate-200 bg-white px-2 py-1.5 sm:py-1 text-[11px]"
                   >
                     {days.map((d) => (
                       <option key={d} value={d}>
@@ -1665,7 +1682,7 @@ export default function AttendanceView({
                   <select
                     value={bulkStatus}
                     onChange={(e) => setBulkStatus(e.target.value as AttendanceStatus)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    className="w-full sm:w-auto rounded-md border border-slate-200 bg-white px-2 py-1.5 sm:py-1 text-[11px]"
                   >
                     {(['P', 'A', 'G', 'W', 'L'] as AttendanceStatus[]).map((code) => (
                       <option key={code} value={code}>
@@ -1677,103 +1694,26 @@ export default function AttendanceView({
                     type="button"
                     disabled={saving || monthConfig.isLocked}
                     onClick={handleBulkDayApply}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                    className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                   >
-                    <CheckSquare className="h-3.5 w-3.5" />
-                    {isEn ? 'Apply to All' : 'সবাইকে প্রয়োগ করুন'}
+                    <CheckSquare className="h-3 w-3" />
+                    {isEn ? 'Apply All' : 'সবাইকে দিন'}
                   </button>
                 </div>
               ) : (
-                <div className="text-xs text-slate-500">
+                <div className="text-[11px] text-slate-500 whitespace-nowrap">
                   {isEn
-                    ? 'Date-range mode active · Bulk day fill applies in single-month mode'
-                    : 'তারিখ-রেঞ্জ মোড সক্রিয় · বাল্ক দিন আপডেট একক মাস মোডে প্রযোজ্য'}
+                    ? 'Date-range mode active · Bulk fill disabled'
+                    : 'তারিখ-রেঞ্জ মোড সক্রিয় · বাল্ক ফিল বন্ধ'}
                 </div>
               )}
             </div>
             )}
 
-            {/* Date Range Filter Row (Cross-month Start Date to End Date) */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <Calendar className="h-4 w-4 text-teal-700" />
-                  {isEn ? 'Date-Range Filter:' : 'তারিখ-রেঞ্জ ফিল্টার:'}
-                </span>
-                <label className="sr-only" htmlFor="att-range-start">
-                  {isEn ? 'Start Date' : 'শুরু তারিখ'}
-                </label>
-                <input
-                  id="att-range-start"
-                  type="date"
-                  value={rangeStartDate}
-                  onChange={(e) => setRangeStartDate(e.target.value)}
-                  className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
-                  title={isEn ? 'Start Date' : 'শুরুর তারিখ'}
-                />
-                <span className="text-xs font-medium text-slate-500">{isEn ? 'to' : 'থেকে'}</span>
-                <label className="sr-only" htmlFor="att-range-end">
-                  {isEn ? 'End Date' : 'শেষ তারিখ'}
-                </label>
-                <input
-                  id="att-range-end"
-                  type="date"
-                  value={rangeEndDate}
-                  onChange={(e) => setRangeEndDate(e.target.value)}
-                  className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
-                  title={isEn ? 'End Date' : 'শেষের তারিখ'}
-                />
-                <button
-                  type="button"
-                  onClick={handleApplyDateRange}
-                  disabled={rangeLoading}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {rangeLoading ? (isEn ? 'Loading...' : 'লোড হচ্ছে...') : isEn ? 'Apply' : 'প্রয়োগ করুন'}
-                </button>
-                {isRangeMode && (
-                  <button
-                    type="button"
-                    onClick={handleResetDateRange}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    {isEn ? 'Back to Month' : 'মাসে ফিরুন'}
-                  </button>
-                )}
-              </div>
-
-              <div className="text-xs text-slate-500 font-mono-num">
-                {isRangeMode && appliedRange ? (
-                  isEn ? (
-                    <>
-                      Active Range: <strong className="text-slate-800">{appliedRange.startDate}</strong> –{' '}
-                      <strong className="text-slate-800">{appliedRange.endDate}</strong> · Total{' '}
-                      <strong className="text-slate-800">{activeColumns.length}</strong> days
-                    </>
-                  ) : (
-                    <>
-                      সক্রিয় রেঞ্জ: <strong className="text-slate-800">{appliedRange.startDate}</strong> –{' '}
-                      <strong className="text-slate-800">{appliedRange.endDate}</strong> · মোট{' '}
-                      <strong className="text-slate-800">{activeColumns.length}</strong> দিন
-                    </>
-                  )
-                ) : isEn ? (
-                  <>
-                    Single Month · Total <strong className="text-slate-800">{activeColumns.length}</strong> days
-                  </>
-                ) : (
-                  <>
-                    একক মাস · মোট <strong className="text-slate-800">{activeColumns.length}</strong> দিন
-                  </>
-                )}
-              </div>
-            </div>
-
             {/* Search & Worker Filters */}
-            <div className="space-y-3 border-t border-slate-100 pt-3.5">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="relative sm:col-span-2">
+            <div className="space-y-3 border-t border-slate-100 pt-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div className="relative flex-1 min-w-0">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
@@ -1790,7 +1730,7 @@ export default function AttendanceView({
                 <select
                   value={deptFilter}
                   onChange={(e) => setDeptFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none sm:w-52"
                 >
                   <option value="ALL">{isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}</option>
                   {departments.map((d) => (
@@ -1799,72 +1739,172 @@ export default function AttendanceView({
                     </option>
                   ))}
                 </select>
-                <select
-                  value={shiftFilter}
-                  onChange={(e) => setShiftFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                <button
+                  type="button"
+                  onClick={() => setShowMoreFilters((prev) => !prev)}
+                  aria-expanded={showMoreFilters}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    showMoreFilters || extraFiltersCount > 0
+                      ? 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100/80'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
                 >
-                  <option value="ALL">{isEn ? 'All Shifts' : 'সকল শিফট'}</option>
-                  {shifts.map((s) => (
-                    <option key={s.id} value={String(s.id)}>
-                      {s.code} — {s.name}
-                    </option>
-                  ))}
-                  <option value="UNASSIGNED">{isEn ? 'Unassigned Shift' : 'শিফট অনির্ধারিত'}</option>
-                </select>
-                <select
-                  value={sectionFilter}
-                  onChange={(e) => setSectionFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
-                >
-                  <option value="ALL">{isEn ? 'All Sections / Lines' : 'সকল সেকশন / লাইন'}</option>
-                  {sections.map((sec) => (
-                    <option key={sec} value={sec}>
-                      {sec}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | StaffCategory)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
-                >
-                  <option value="ALL">{isEn ? 'All Categories' : 'সকল বিভাগ (ক্যাটাগরি)'}</option>
-                  <option value="worker">{isEn ? 'Worker' : 'শ্রমিক (Worker)'}</option>
-                  <option value="staff">{isEn ? 'Staff' : 'কর্মচারী (Staff)'}</option>
-                  <option value="officer">{isEn ? 'Officer' : 'কর্মকর্তা (Officer)'}</option>
-                </select>
-                <select
-                  value={designationFilter}
-                  onChange={(e) => setDesignationFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
-                >
-                  <option value="ALL">{isEn ? 'All Designations' : 'সকল পদবি (Designation)'}</option>
-                  {designations.map((des) => (
-                    <option key={des} value={des}>
-                      {des}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={attendanceFilter}
-                  onChange={(e) => setAttendanceFilter(e.target.value as AttendanceConditionFilter)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
-                >
-                  <option value="ALL">{isEn ? 'All Attendance Status' : 'সকল হাজিরা অবস্থা'}</option>
-                  <option value="FULL_ATTENDANCE">
-                    {isEn ? 'Full Attendance (No Absence)' : 'পূর্ণ হাজিরা (অনুপস্থিতি নেই)'}
-                  </option>
-                  <option value="HAS_ABSENCE">
-                    {isEn ? 'Has Absence or Half-Day' : 'অনুপস্থিতি বা অর্ধদিবস আছে'}
-                  </option>
-                  <option value="HAS_LATE">{isEn ? 'Has Late Arrival' : 'বিলম্ব (Late) আছে'}</option>
-                  <option value="HAS_OT">{isEn ? 'Has Overtime (OT)' : 'ওভারটাইম (OT) আছে'}</option>
-                  <option value="MISSING_TIME">
-                    {isEn ? 'Missing IN/OUT Time' : 'ইন/আউট টাইম অসম্পূর্ণ'}
-                  </option>
-                </select>
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isEn ? 'More Filters' : 'আরও ফিল্টার'}
+                    {extraFiltersCount > 0 ? ` (${extraFiltersCount})` : ''}
+                  </span>
+                </button>
               </div>
+
+              {showMoreFilters && (
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                  {/* Date Range Filter Row (Cross-month Start Date to End Date) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                        <Calendar className="h-3.5 w-3.5 text-teal-700" />
+                        {isEn ? 'Date Range:' : 'তারিখ-রেঞ্জ:'}
+                      </span>
+                      <label className="sr-only" htmlFor="att-range-start">
+                        {isEn ? 'Start Date' : 'শুরু তারিখ'}
+                      </label>
+                      <input
+                        id="att-range-start"
+                        type="date"
+                        value={rangeStartDate}
+                        onChange={(e) => setRangeStartDate(e.target.value)}
+                        className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                        title={isEn ? 'Start Date' : 'শুরুর তারিখ'}
+                      />
+                      <span className="text-xs font-medium text-slate-500">{isEn ? 'to' : 'থেকে'}</span>
+                      <label className="sr-only" htmlFor="att-range-end">
+                        {isEn ? 'End Date' : 'শেষ তারিখ'}
+                      </label>
+                      <input
+                        id="att-range-end"
+                        type="date"
+                        value={rangeEndDate}
+                        onChange={(e) => setRangeEndDate(e.target.value)}
+                        className="font-mono-num rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                        title={isEn ? 'End Date' : 'শেষের তারিখ'}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyDateRange}
+                        disabled={rangeLoading}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        {rangeLoading ? (isEn ? 'Loading...' : 'লোড হচ্ছে...') : isEn ? 'Apply' : 'প্রয়োগ করুন'}
+                      </button>
+                      {isRangeMode && (
+                        <button
+                          type="button"
+                          onClick={handleResetDateRange}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          {isEn ? 'Back to Month' : 'মাসে ফিরুন'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="text-xs text-slate-500 font-mono-num">
+                      {isRangeMode && appliedRange ? (
+                        isEn ? (
+                          <>
+                            Active Range: <strong className="text-slate-800">{appliedRange.startDate}</strong> –{' '}
+                            <strong className="text-slate-800">{appliedRange.endDate}</strong> · Total{' '}
+                            <strong className="text-slate-800">{activeColumns.length}</strong> days
+                          </>
+                        ) : (
+                          <>
+                            সক্রিয় রেঞ্জ: <strong className="text-slate-800">{appliedRange.startDate}</strong> –{' '}
+                            <strong className="text-slate-800">{appliedRange.endDate}</strong> · মোট{' '}
+                            <strong className="text-slate-800">{activeColumns.length}</strong> দিন
+                          </>
+                        )
+                      ) : isEn ? (
+                        <>
+                          Single Month · Total <strong className="text-slate-800">{activeColumns.length}</strong> days
+                        </>
+                      ) : (
+                        <>
+                          একক মাস · মোট <strong className="text-slate-800">{activeColumns.length}</strong> দিন
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5 border-t border-slate-200/70 pt-3">
+                    <select
+                      value={shiftFilter}
+                      onChange={(e) => setShiftFilter(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="ALL">{isEn ? 'All Shifts' : 'সকল শিফট'}</option>
+                      {shifts.map((s) => (
+                        <option key={s.id} value={String(s.id)}>
+                          {s.code} — {s.name}
+                        </option>
+                      ))}
+                      <option value="UNASSIGNED">{isEn ? 'Unassigned Shift' : 'শিফট অনির্ধারিত'}</option>
+                    </select>
+                    <select
+                      value={sectionFilter}
+                      onChange={(e) => setSectionFilter(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="ALL">{isEn ? 'All Sections / Lines' : 'সকল সেকশন / লাইন'}</option>
+                      {sections.map((sec) => (
+                        <option key={sec} value={sec}>
+                          {sec}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | StaffCategory)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="ALL">{isEn ? 'All Categories' : 'সকল বিভাগ'}</option>
+                      <option value="worker">{isEn ? 'Worker' : 'শ্রমিক (Worker)'}</option>
+                      <option value="staff">{isEn ? 'Staff' : 'কর্মচারী (Staff)'}</option>
+                      <option value="officer">{isEn ? 'Officer' : 'কর্মকর্তা (Officer)'}</option>
+                    </select>
+                    <select
+                      value={designationFilter}
+                      onChange={(e) => setDesignationFilter(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="ALL">{isEn ? 'All Designations' : 'সকল পদবি'}</option>
+                      {designations.map((des) => (
+                        <option key={des} value={des}>
+                          {des}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={attendanceFilter}
+                      onChange={(e) => setAttendanceFilter(e.target.value as AttendanceConditionFilter)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="ALL">{isEn ? 'All Status' : 'সকল হাজিরা অবস্থা'}</option>
+                      <option value="FULL_ATTENDANCE">
+                        {isEn ? 'Full Attendance (No Absence)' : 'পূর্ণ হাজিরা (অনুপস্থিতি নেই)'}
+                      </option>
+                      <option value="HAS_ABSENCE">
+                        {isEn ? 'Has Absence or Half-Day' : 'অনুপস্থিতি বা অর্ধদিবস আছে'}
+                      </option>
+                      <option value="HAS_LATE">{isEn ? 'Has Late Arrival' : 'বিলম্ব (Late) আছে'}</option>
+                      <option value="HAS_OT">{isEn ? 'Has Overtime (OT)' : 'ওভারটাইম (OT) আছে'}</option>
+                      <option value="MISSING_TIME">
+                        {isEn ? 'Missing IN/OUT Time' : 'ইন/আউট টাইম অসম্পূর্ণ'}
+                      </option>
+                    </select>
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>
@@ -1981,11 +2021,11 @@ export default function AttendanceView({
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-xs print-wide-table">
+              <div ref={tableScrollRef} className="overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[380px] print:max-h-none print:overflow-visible">
+                <table className="w-full border-separate border-spacing-0 text-xs print-wide-table">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                      <th className="sticky left-0 z-20 min-w-[200px] border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
+                    <tr className="bg-slate-50 text-slate-600">
+                      <th className="sticky left-0 lg:top-0 z-30 min-w-[200px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
                         {isEn ? 'Employee (ID & Name)' : 'শ্রমিক (ID ও নাম)'}
                       </th>
                       {activeColumns.map((col) => {
@@ -1994,12 +2034,12 @@ export default function AttendanceView({
                         return (
                           <th
                             key={col.date}
-                            className={`${compactMatrix ? 'min-w-[30px]' : 'min-w-[48px]'} border-r border-slate-100 px-1 py-2 text-center font-semibold ${
+                            className={`lg:sticky lg:top-0 z-20 ${compactMatrix ? 'min-w-[30px]' : 'min-w-[48px]'} border-b border-r border-b-slate-200 border-r-slate-100 px-1 py-2 text-center font-semibold ${
                               isToday
-                                ? 'bg-teal-50 text-teal-900 border-teal-300 ring-1 ring-inset ring-teal-500'
+                                ? 'bg-teal-50 text-teal-900 ring-1 ring-inset ring-teal-500'
                                 : isWeeklyHol
                                   ? 'bg-sky-50 text-sky-800'
-                                  : ''
+                                  : 'bg-slate-50'
                             }`}
                             title={
                               isToday ? (isEn ? `Today (${col.date})` : `আজকের তারিখ (${col.date})`) : col.date
@@ -2023,47 +2063,47 @@ export default function AttendanceView({
                           </th>
                         );
                       })}
-                      <th className="border-l border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-emerald-700">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-l border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-emerald-700">
                         P
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-center font-semibold text-rose-700">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-rose-700">
                         A
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-center font-semibold text-amber-700">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-amber-700">
                         H
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-center font-semibold text-sky-700">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-sky-700">
                         W
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-center font-semibold text-indigo-700">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-indigo-700">
                         L
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-center font-semibold text-violet-700">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-violet-700">
                         G
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-center font-semibold text-indigo-800 whitespace-nowrap">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-indigo-800 whitespace-nowrap">
                         {isEn ? 'Night' : 'নাইট'}
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-center font-semibold text-orange-800 whitespace-nowrap">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center font-semibold text-orange-800 whitespace-nowrap">
                         {isEn ? 'Late' : 'বিলম্ব'}
                       </th>
-                      <th className="bg-slate-100 px-2 py-2 text-right font-semibold text-teal-800 whitespace-nowrap">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2 py-2 text-right font-semibold text-teal-800 whitespace-nowrap">
                         {isEn ? 'OT (hrs)' : 'OT (ঘ.)'}
                       </th>
-                      <th className="bg-slate-100 px-2.5 py-2 text-right font-semibold text-slate-900 whitespace-nowrap">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2 text-right font-semibold text-slate-900 whitespace-nowrap">
                         {isEn ? 'Effective Days' : 'কার্যকর উপস্থিতি'}
                       </th>
-                      <th className="bg-slate-100 px-2.5 py-2 text-center font-semibold text-slate-700 no-print">
+                      <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2 text-center font-semibold text-slate-700 no-print">
                         {isEn ? 'Quick' : 'দ্রুত'}
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {visibleEmployees.map((emp) => {
+                  <tbody className="[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0">
+                    {attPagination.pagedItems.map((emp) => {
                       const sum = activeSummaryMap.get(emp.employeeId);
                       return (
-                        <tr key={emp.id} className="hover:bg-slate-50/60">
-                          <td className="sticky left-0 z-10 border-r border-slate-200 bg-white px-3 py-2">
+                        <tr key={emp.id} className="group hover:bg-slate-50">
+                          <td className="sticky left-0 z-10 border-r border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2">
                             <div>
                               <ClickableWorkerTrigger
                                 employeeId={emp.employeeId}
@@ -2114,7 +2154,7 @@ export default function AttendanceView({
                                       {compactMatrix ? '·' : '--'}
                                     </span>
                                     {!compactMatrix && cell.shiftCode && (
-                                      <span className="font-mono text-[8px] font-semibold text-slate-400 opacity-80">
+                                      <span className="font-mono text-[9px] font-semibold text-slate-400 opacity-85">
                                         [{cell.shiftCode}]
                                       </span>
                                     )}
@@ -2165,7 +2205,7 @@ export default function AttendanceView({
                                       </span>
                                       {(hasOt || isLateCell) && (
                                         <span
-                                          className={`mt-0.5 text-[7px] font-bold leading-none ${
+                                          className={`mt-0.5 text-[9px] font-bold leading-none ${
                                             isLateCell ? 'text-orange-700' : 'text-teal-700'
                                           }`}
                                           aria-hidden="true"
@@ -2183,7 +2223,7 @@ export default function AttendanceView({
                                         {cell.outTime || '--:--'}
                                       </span>
                                       {hasOt && isLateCell ? (
-                                        <span className="font-mono-num text-[8px] font-bold leading-tight text-orange-800">
+                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
                                           +{formatHours(totalOtHours)}·L{cell.lateMinutes}
                                         </span>
                                       ) : hasOt ? (
@@ -2191,7 +2231,7 @@ export default function AttendanceView({
                                           +{formatHours(totalOtHours)}
                                         </span>
                                       ) : isLateCell ? (
-                                        <span className="font-mono-num text-[8px] font-bold leading-tight text-orange-800">
+                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
                                           L{cell.lateMinutes}
                                         </span>
                                       ) : null}
@@ -2202,7 +2242,7 @@ export default function AttendanceView({
                                         {cell.status}
                                       </span>
                                       {hasOt && isLateCell ? (
-                                        <span className="font-mono-num text-[8px] font-bold leading-tight text-orange-800">
+                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
                                           +{formatHours(totalOtHours)}·L{cell.lateMinutes}
                                         </span>
                                       ) : hasOt ? (
@@ -2210,21 +2250,21 @@ export default function AttendanceView({
                                           +{formatHours(totalOtHours)}
                                         </span>
                                       ) : isLateCell ? (
-                                        <span className="font-mono-num text-[8px] font-bold leading-tight text-orange-800">
+                                        <span className="font-mono-num text-[9px] font-bold leading-tight text-orange-800">
                                           L{cell.lateMinutes}
                                         </span>
                                       ) : hasTime ? (
                                         <>
-                                          <span className="font-mono-num text-[8px] font-semibold leading-tight">
+                                          <span className="font-mono-num text-[9px] font-semibold leading-tight">
                                             {cell.inTime || '--:--'}
                                           </span>
-                                          <span className="font-mono-num text-[8px] leading-tight opacity-80">
+                                          <span className="font-mono-num text-[9px] leading-tight opacity-85">
                                             {cell.outTime || '--:--'}
                                           </span>
                                         </>
                                       ) : cell.shiftCode ? (
                                         <span
-                                          className={`font-mono-num text-[8px] font-semibold leading-tight ${
+                                          className={`font-mono-num text-[9px] font-semibold leading-tight ${
                                             cell.isNightShift
                                               ? 'text-indigo-700'
                                               : cell.isWeeklyOff
@@ -2304,6 +2344,22 @@ export default function AttendanceView({
                     })}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {visibleEmployees.length > 0 && (
+              <div className="px-3 pb-3 sm:px-4 print:hidden">
+                <TablePagination
+                  page={attPagination.page}
+                  pageSize={attPagination.pageSize}
+                  totalItems={attPagination.totalItems}
+                  totalPages={attPagination.totalPages}
+                  startIndex={attPagination.startIndex}
+                  endIndex={attPagination.endIndex}
+                  onPageChange={attPagination.setPage}
+                  onPageSizeChange={attPagination.setPageSize}
+                  isEn={isEn}
+                  className="mt-0"
+                />
               </div>
             )}
           </div>

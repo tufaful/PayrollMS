@@ -9,7 +9,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useMemo, useState, type FormEvent} from 'react';
+import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {usePagination} from '../hooks/usePagination';
+import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {formatBDT, formatMonthLabel, getCurrencySymbol} from '../shared/formatters';
 import {
@@ -36,13 +38,13 @@ import WorkerFilterBar, {
   type WorkerFilterState,
 } from './WorkerFilterBar';
 
-const BONUS_CONDITION_OPTIONS_BN: ConditionFilterOption[] = [
+const getBonusConditionOptionsBn = (currSym: string): ConditionFilterOption[] => [
   {value: 'HAS_ATT_BONUS', label: 'হাজিরা বোনাস প্রাপ্য'},
   {value: 'ATT_BONUS_MISSED', label: 'হাজিরা বোনাস বাদ / অপ্রযোজ্য'},
   {value: 'HAS_EXTRA_BONUS', label: 'উৎসব/প্রোডাকশন/অন্যান্য বোনাস আছে'},
   {value: 'HAS_NIGHT_ALLOWANCE', label: 'নাইট ভাতা আছে'},
   {value: 'HAS_DEDUCTION', label: 'অন্যান্য কর্তন আছে'},
-  {value: 'NO_BONUS', label: 'কোনো বোনাস নেই (৳০)'},
+  {value: 'NO_BONUS', label: `কোনো বোনাস নেই (${currSym}0)`},
 ];
 
 const getBonusConditionOptionsEn = (currSym: string): ConditionFilterOption[] => [
@@ -145,7 +147,7 @@ export default function BonusManagementView({
   const currSym = getCurrencySymbol(settings.currency);
   const fieldLabels = isEn ? FIELD_LABELS_EN : FIELD_LABELS_BN;
   const bonusConditionOptions = useMemo(
-    () => (isEn ? getBonusConditionOptionsEn(currSym) : BONUS_CONDITION_OPTIONS_BN),
+    () => (isEn ? getBonusConditionOptionsEn(currSym) : getBonusConditionOptionsBn(currSym)),
     [isEn, currSym]
   );
 
@@ -218,6 +220,13 @@ export default function BonusManagementView({
       return true;
     });
   }, [salaryRows, filters, rosterShiftMap]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const bonusResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}`;
+  const bonusPagination = usePagination(filtered, {
+    resetKey: bonusResetKey,
+    scrollContainerRef: tableScrollRef,
+  });
 
   const adjustmentByEmp = useMemo(() => {
     const map = new Map<string, MonthlyAdjustment>();
@@ -546,7 +555,7 @@ export default function BonusManagementView({
             : `${filtered.length} জন কর্মীর হাজিরা বোনাস স্বয়ংক্রিয় নিয়মে ফিরিয়ে আনা হয়েছে।`
           : isEn
             ? `${fieldLabels[bulkField]} reset to ${currSym}0 for ${filtered.length} employee(s).`
-            : `${filtered.length} জন কর্মীর ${fieldLabels[bulkField]} রিসেট (৳০) করা হয়েছে।`
+            : `${filtered.length} জন কর্মীর ${fieldLabels[bulkField]} রিসেট (${currSym}0) করা হয়েছে।`
       );
       setResetConfirmMode(null);
       await onRefresh();
@@ -731,7 +740,9 @@ export default function BonusManagementView({
               type="button"
               onClick={handleExportCsv}
               disabled={filtered.length === 0}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
+              className={`${
+                !canManage ? 'col-span-2 sm:col-span-1' : ''
+              } inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors`}
             >
               <Download className="h-4 w-4 text-slate-600" />
               <span>CSV</span>
@@ -758,9 +769,9 @@ export default function BonusManagementView({
         {/* Unified Bulk Bonus & Deduction Controls (hairline divider, no nested card box) */}
         {canManage && (
         <div className="border-t border-slate-100 pt-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 mr-1">
-              <Gift className="h-4 w-4 text-teal-700" />
+          <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <span className="col-span-2 sm:col-span-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 sm:mr-1">
+              <Gift className="h-4 w-4 text-teal-700 shrink-0" />
               {isEn ? 'Bulk Bonus & Deduction:' : 'একসঙ্গে সবাইকে বোনাস ও কর্তন:'}
             </span>
 
@@ -774,7 +785,7 @@ export default function BonusManagementView({
                   // Keep current sensible default
                 }
               }}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+              className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-2 sm:py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
             >
               <option value="festivalBonus">{fieldLabels.festivalBonus}</option>
               <option value="attendanceBonus">{fieldLabels.attendanceBonus}</option>
@@ -794,20 +805,20 @@ export default function BonusManagementView({
                   setBulkAmount('100');
                 }
               }}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+              className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-2 sm:py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
               title={
                 isEn
                   ? 'Calculate by fixed amount or salary percentage'
                   : 'টাকা বা বেতনের শতাংশ অনুযায়ী হিসাব'
               }
             >
-              <option value="fixed">{isEn ? `Fixed Amount (${currSym})` : 'নির্দিষ্ট টাকা (৳)'}</option>
+              <option value="fixed">{isEn ? `Fixed Amount (${currSym})` : `নির্দিষ্ট টাকা (${currSym})`}</option>
               <option value="percent_basic">{isEn ? '% of Basic Salary' : 'মূল বেতনের (Basic) %'}</option>
               <option value="percent_gross">{isEn ? '% of Gross Salary' : 'মোট বেতনের (Gross) %'}</option>
             </select>
 
             {/* 3. Amount / Percentage Input */}
-            <div className="relative flex items-center">
+            <div className="relative flex w-full sm:w-auto items-center">
               <input
                 type="number"
                 min="0"
@@ -818,15 +829,15 @@ export default function BonusManagementView({
                   calcBasis === 'fixed'
                     ? isEn
                       ? `Amount ${currSym}`
-                      : 'পরিমাণ ৳'
+                      : `পরিমাণ ${currSym}`
                     : isEn
                       ? 'Percent %'
                       : 'শতাংশ %'
                 }
-                className="font-mono-num w-28 rounded-lg border border-slate-200 bg-white py-1.5 pl-2.5 pr-7 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+                className="font-mono-num w-full sm:w-28 rounded-lg border border-slate-200 bg-white py-2 sm:py-1.5 pl-2.5 pr-7 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
               />
               <span className="pointer-events-none absolute right-2.5 text-[11px] font-semibold text-slate-400">
-                {calcBasis === 'fixed' ? (isEn ? currSym : '৳') : '%'}
+                {calcBasis === 'fixed' ? currSym : '%'}
               </span>
             </div>
 
@@ -834,7 +845,7 @@ export default function BonusManagementView({
             <select
               value={applyMode}
               onChange={(e) => setApplyMode(e.target.value as ApplyMode)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-teal-600 focus:outline-none"
+              className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-2 sm:py-1.5 text-xs text-slate-700 focus:border-teal-600 focus:outline-none"
               title={
                 isEn
                   ? 'Replace existing value or add to current value'
@@ -850,7 +861,7 @@ export default function BonusManagementView({
               <select
                 value={tenureRule}
                 onChange={(e) => setTenureRule(e.target.value as TenureRule)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-teal-600 focus:outline-none"
+                className="col-span-2 sm:col-span-1 w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-2 sm:py-1.5 text-xs text-slate-700 focus:border-teal-600 focus:outline-none"
                 title={
                   isEn
                     ? 'Eligibility by length of service from joining date'
@@ -858,8 +869,8 @@ export default function BonusManagementView({
                 }
               >
                 <option value="all">{isEn ? 'Tenure: All Staff (100%)' : 'চাকরিকাল: সবার জন্য (১০০%)'}</option>
-                <option value="min_3m">{isEn ? `Min 3 Months (${currSym}0 if less)` : 'কমপক্ষে ৩ মাস (কম হলে ৳০)'}</option>
-                <option value="min_6m">{isEn ? `Min 6 Months (${currSym}0 if less)` : 'কমপক্ষে ৬ মাস (কম হলে ৳০)'}</option>
+                <option value="min_3m">{isEn ? `Min 3 Months (${currSym}0 if less)` : `কমপক্ষে ৩ মাস (কম হলে ${currSym}0)`}</option>
+                <option value="min_6m">{isEn ? `Min 6 Months (${currSym}0 if less)` : `কমপক্ষে ৬ মাস (কম হলে ${currSym}0)`}</option>
                 <option value="pro_rata_6m">
                   {isEn ? '6+ mos 100%, 3–5 mos 50%' : '৬+ মাস ১০০%, ৩–৫ মাস ৫০%'}
                 </option>
@@ -875,7 +886,7 @@ export default function BonusManagementView({
                 placeholder={
                   isEn ? 'Deduction reason (e.g., Welfare Fund / Canteen)' : 'কর্তনের কারণ (যেমন: কল্যাণ তহবিল / ক্যান্টিন)'
                 }
-                className="w-56 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                className="col-span-2 sm:col-span-1 w-full sm:w-56 rounded-lg border border-slate-200 bg-white px-2.5 py-2 sm:py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
               />
             )}
 
@@ -884,7 +895,7 @@ export default function BonusManagementView({
               type="button"
               disabled={saving || monthConfig.isLocked || filtered.length === 0}
               onClick={handleBulkApply}
-              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="col-span-2 sm:col-span-1 w-full sm:w-auto rounded-lg bg-slate-900 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {saving
                 ? isEn
@@ -899,15 +910,17 @@ export default function BonusManagementView({
               type="button"
               disabled={saving || monthConfig.isLocked || filtered.length === 0}
               onClick={() => setResetConfirmMode('zero')}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className={`${
+                bulkField !== 'attendanceBonus' ? 'col-span-2 sm:col-span-1' : ''
+              } inline-flex w-full sm:w-auto items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap shrink-0`}
               title={
                 isEn
                   ? `Reset selected bonus/deduction to ${currSym}0 for filtered employees`
-                  : 'ফিল্টারকৃত কর্মীদের নির্বাচিত বোনাস/কর্তন ৳০ করুন'
+                  : `ফিল্টারকৃত কর্মীদের নির্বাচিত বোনাস/কর্তন ${currSym}0 করুন`
               }
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {isEn ? `Reset ${currSym}0` : '৳০ রিসেট'}
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              {isEn ? `Reset ${currSym}0` : `${currSym}0 রিসেট`}
             </button>
 
             {bulkField === 'attendanceBonus' && (
@@ -915,7 +928,7 @@ export default function BonusManagementView({
                 type="button"
                 disabled={saving || monthConfig.isLocked || filtered.length === 0}
                 onClick={() => setResetConfirmMode('auto_att')}
-                className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex w-full sm:w-auto items-center justify-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap shrink-0"
                 title={
                   isEn
                     ? 'Clear manual overrides and restore automatic full-attendance bonus rule'
@@ -1059,7 +1072,7 @@ export default function BonusManagementView({
             {/* Responsive Card View (Mobile / Tablet default) */}
             {viewMode === 'card' && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 p-4 no-print bg-slate-50/50">
-                {filtered.map((row) => {
+                {bonusPagination.pagedItems.map((row) => {
                   const tenureMonths = tenureByEmp.get(row.employee.employeeId);
                   return (
                     <div
@@ -1180,7 +1193,7 @@ export default function BonusManagementView({
                             ? `-${formatBDT(row.otherDeduction, settings.currency)}`
                             : isEn
                               ? `${currSym}0`
-                              : '৳০'}
+                              : `${currSym}0`}
                         </div>
                       </div>
 
@@ -1212,35 +1225,39 @@ export default function BonusManagementView({
             )}
 
             {/* Desktop Table View */}
-            <div className={(viewMode === 'card' || viewMode === 'cards') ? 'hidden print:block overflow-x-auto' : 'overflow-x-auto'}>
-            <table className="w-full text-left text-xs print-wide-table">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+            <div ref={tableScrollRef} className={(viewMode === 'card' || viewMode === 'cards') ? 'hidden print:block overflow-x-auto print:overflow-visible' : 'overflow-x-auto lg:overflow-auto lg:max-h-[calc(100dvh-230px)] lg:min-h-[360px] print:max-h-none print:overflow-visible'}>
+            <table className="w-full border-separate border-spacing-0 text-left text-xs print-wide-table">
+              <thead className="bg-slate-50 text-slate-600 font-semibold">
                 <tr>
-                  <th className="px-3 py-3">{isEn ? 'Employee' : 'শ্রমিক'}</th>
-                  <th className="px-3 py-3 text-right">{isEn ? 'Basic / Gross' : 'বেসিক / গ্রস'}</th>
-                  <th className="px-3 py-3 text-right">Attendance</th>
-                  <th className="px-3 py-3 text-right">Festival</th>
-                  <th className="px-3 py-3 text-right">Production</th>
-                  <th className="px-3 py-3 text-right">Night Allow.</th>
-                  <th className="px-3 py-3 text-right">Other Bonus</th>
-                  <th className="px-3 py-3 text-right bg-teal-50/70 text-teal-900">
+                  <th className="border-b border-slate-200 bg-slate-50 px-3 py-3 whitespace-nowrap md:sticky md:left-0 lg:sticky lg:top-0 md:border-r md:border-r-slate-200 z-30">
+                    {isEn ? 'Employee' : 'শ্রমিক'}
+                  </th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">{isEn ? 'Basic / Gross' : 'বেসিক / গ্রস'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">{isEn ? 'Attendance' : 'হাজিরা বোনাস'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">{isEn ? 'Festival' : 'উৎসব বোনাস'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">{isEn ? 'Production' : 'উৎপাদন বোনাস'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">{isEn ? 'Night Allow.' : 'নাইট ভাতা'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">{isEn ? 'Other Bonus' : 'অন্যান্য বোনাস'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-teal-50 px-3 py-3 text-right text-teal-900 whitespace-nowrap">
                     {isEn ? 'Total Bonus' : 'মোট বোনাস'}
                   </th>
-                  <th className="px-3 py-3 text-right text-rose-700">
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right text-rose-700 whitespace-nowrap">
                     {isEn ? 'Other Deduction' : 'অন্যান্য কর্তন'}
                   </th>
-                  <th className="px-3 py-3 text-right">{isEn ? 'Net Salary' : 'নিট বেতন'}</th>
+                  <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap">{isEn ? 'Net Salary' : 'নিট বেতন'}</th>
                   {canManage && (
-                    <th className="px-3 py-3 text-right no-print">{isEn ? 'Actions' : 'সম্পাদনা'}</th>
+                    <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-3 text-right whitespace-nowrap no-print">
+                      {isEn ? 'Actions' : 'সম্পাদনা'}
+                    </th>
                   )}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((row) => {
+              <tbody>
+                {bonusPagination.pagedItems.map((row) => {
                   const tenureMonths = tenureByEmp.get(row.employee.employeeId);
                   return (
-                    <tr key={row.employee.id} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5">
+                    <tr key={row.employee.id} className="group bg-white hover:bg-slate-50">
+                      <td className="border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10">
                         <div>
                           <ClickableWorkerTrigger
                             employeeId={row.employee.employeeId}
@@ -1267,7 +1284,7 @@ export default function BonusManagementView({
                           </div>
                         )}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                         <div className="text-slate-700">
                           {formatBDT(row.employee.basicSalary, settings.currency)}
                         </div>
@@ -1276,7 +1293,7 @@ export default function BonusManagementView({
                           {formatBDT(row.grossSalary, settings.currency)}
                         </div>
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                         <div>{formatBDT(row.attendanceBonus, settings.currency)}</div>
                         <div className="font-sans text-[10px] text-slate-400">
                           {row.attendanceBonusSource === 'ineligible'
@@ -1296,22 +1313,22 @@ export default function BonusManagementView({
                                   : 'অটো · পূর্ণ হাজিরা'}
                         </div>
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                         {formatBDT(row.festivalBonus, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                         {formatBDT(row.productionBonus, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                         {formatBDT(row.nightAllowance, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                         {formatBDT(row.otherBonus, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right font-bold text-teal-700 bg-teal-50/30">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right font-bold text-teal-700 bg-teal-50/60 whitespace-nowrap">
                         {formatBDT(row.totalBonus, settings.currency)}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right text-rose-700">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right text-rose-700 whitespace-nowrap">
                         <div>{formatBDT(row.otherDeduction, settings.currency)}</div>
                         {row.deductionNote && (
                           <div className="font-sans text-[10px] text-slate-400 truncate max-w-[130px] ml-auto">
@@ -1319,11 +1336,11 @@ export default function BonusManagementView({
                           </div>
                         )}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900">
+                      <td className="border-b border-slate-100 group-last:border-b-0 font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
                         {formatBDT(row.netSalary, settings.currency)}
                       </td>
                       {canManage && (
-                        <td className="px-3 py-2.5 text-right no-print">
+                        <td className="sticky right-0 z-10 border-b border-l border-b-slate-100 group-last:border-b-0 border-l-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
                           <button
                             type="button"
                             disabled={monthConfig.isLocked}
@@ -1339,64 +1356,80 @@ export default function BonusManagementView({
                   );
                 })}
               </tbody>
-              <tfoot className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-900">
+              <tfoot className="bg-slate-50 font-semibold text-slate-900">
                 <tr>
-                  <td className="px-3 py-2.5">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10">
                     {isEn ? `Total (${filtered.length} staff)` : `সর্বমোট (${filtered.length} জন)`}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                     {formatBDT(
                       round2(filtered.reduce((s, r) => s + r.employee.basicSalary, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                     {formatBDT(
                       round2(filtered.reduce((s, r) => s + r.attendanceBonus, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                     {formatBDT(
                       round2(filtered.reduce((s, r) => s + r.festivalBonus, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                     {formatBDT(
                       round2(filtered.reduce((s, r) => s + r.productionBonus, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                     {formatBDT(
                       round2(filtered.reduce((s, r) => s + r.nightAllowance, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                     {formatBDT(
                       round2(filtered.reduce((s, r) => s + r.otherBonus, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right text-teal-800 bg-teal-50/50">
+                  <td className="border-t-2 border-slate-200 font-mono-num px-3 py-2.5 text-right text-teal-800 bg-teal-50 whitespace-nowrap">
                     {formatBDT(totalBonusAll, settings.currency)}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right text-rose-700">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right text-rose-700 whitespace-nowrap">
                     {formatBDT(totalOtherDedAll, settings.currency)}
                   </td>
-                  <td className="font-mono-num px-3 py-2.5 text-right">
+                  <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
                     {formatBDT(
                       round2(filtered.reduce((s, r) => s + r.netSalary, 0)),
                       settings.currency
                     )}
                   </td>
-                  <td className="px-3 py-2.5 no-print" />
+                  {canManage && (
+                    <td className="sticky right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 px-3 py-2.5 no-print" />
+                  )}
                 </tr>
               </tfoot>
             </table>
           </div>
+            <div className="px-3 pb-3 sm:px-4 print:hidden">
+              <TablePagination
+                page={bonusPagination.page}
+                pageSize={bonusPagination.pageSize}
+                totalItems={bonusPagination.totalItems}
+                totalPages={bonusPagination.totalPages}
+                startIndex={bonusPagination.startIndex}
+                endIndex={bonusPagination.endIndex}
+                onPageChange={bonusPagination.setPage}
+                onPageSizeChange={bonusPagination.setPageSize}
+                isEn={isEn}
+                className="mt-0"
+              />
+            </div>
           </>
         )}
       </div>
@@ -1434,7 +1467,7 @@ export default function BonusManagementView({
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <label className="block text-xs font-semibold text-slate-700">
-                        1. Attendance Bonus ({isEn ? currSym : '৳'})
+                        1. Attendance Bonus ({currSym})
                       </label>
                       {editModal.row.employee.isAttendanceBonusEligible !== false &&
                         editModal.attendanceBonusOverride.trim() !== '' && (
@@ -1466,7 +1499,7 @@ export default function BonusManagementView({
                         editModal.row.employee.isAttendanceBonusEligible === false
                           ? isEn
                             ? `Not Eligible (${currSym}0)`
-                            : 'প্রযোজ্য নয় (৳০)'
+                            : `প্রযোজ্য নয় (${currSym}0)`
                           : `${isEn ? 'Auto' : 'অটো'} (${
                               editModal.row.effectiveAbsentDays === 0
                                 ? (editModal.row.employee.attendanceBonusAmount ??
@@ -1492,12 +1525,12 @@ export default function BonusManagementView({
                               : 'অটো: অনুপস্থিতি না থাকায় পূর্ণ হাজিরা বোনাস যুক্ত হবে।'
                             : isEn
                               ? `Auto: ${currSym}0 due to absence (enter a value to override manually).`
-                              : 'অটো: অনুপস্থিতি থাকায় হাজিরা বোনাস ৳০ হয়েছে (চাইলে ম্যানুয়াল লিখুন)।'}
+                              : `অটো: অনুপস্থিতি থাকায় হাজিরা বোনাস ${currSym}0 হয়েছে (চাইলে ম্যানুয়াল লিখুন)।`}
                     </p>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      2. Festival Bonus ({isEn ? currSym : '৳'})
+                      2. Festival Bonus ({currSym})
                     </label>
                     <input
                       type="number"
@@ -1510,7 +1543,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      3. Production Bonus ({isEn ? currSym : '৳'})
+                      3. Production Bonus ({currSym})
                     </label>
                     <input
                       type="number"
@@ -1525,7 +1558,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      4. Night Allowance ({isEn ? currSym : '৳'})
+                      4. Night Allowance ({currSym})
                     </label>
                     <input
                       type="number"
@@ -1538,7 +1571,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      5. Other Bonus ({isEn ? currSym : '৳'})
+                      5. Other Bonus ({currSym})
                     </label>
                     <input
                       type="number"
@@ -1551,7 +1584,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-rose-700">
-                      {isEn ? `Other Deduction / Advance (${currSym})` : 'Other Deduction / অগ্রিম কর্তন (৳)'}
+                      {isEn ? `Other Deduction / Advance (${currSym})` : `Other Deduction / অগ্রিম কর্তন (${currSym})`}
                     </label>
                     <input
                       type="number"
@@ -1632,7 +1665,7 @@ export default function BonusManagementView({
               : 'হাজিরা বোনাস অটো নিয়মে ফিরিয়ে আনতে চান?'
             : isEn
               ? `Reset ${fieldLabels[bulkField]} to ${currSym}0?`
-              : `${fieldLabels[bulkField]} রিসেট (৳০) করতে চান?`
+              : `${fieldLabels[bulkField]} রিসেট (${currSym}0) করতে চান?`
         }
         message={
           resetConfirmMode === 'auto_att'
@@ -1641,7 +1674,7 @@ export default function BonusManagementView({
               : `এটি ফিল্টার করা ${filtered.length} জন কর্মীর ম্যানুয়াল হাজিরা বোনাস ওভাররাইড মুছে ফেলবে এবং পূর্ণ-হাজিরার স্বয়ংক্রিয় নিয়ম চালু করবে।`
             : isEn
               ? `This will reset ${fieldLabels[bulkField]} to ${currSym}0 for ${filtered.length} filtered employee(s).`
-              : `এটি ফিল্টার করা ${filtered.length} জন কর্মীর ${fieldLabels[bulkField]} এর মান শূন্য (৳০) করে দেবে।`
+              : `এটি ফিল্টার করা ${filtered.length} জন কর্মীর ${fieldLabels[bulkField]} এর মান শূন্য (${currSym}0) করে দেবে।`
         }
         confirmLabel={
           resetConfirmMode === 'auto_att'

@@ -708,29 +708,37 @@ export default function SecuritySessionsSubTab({
       {/* Login History & Security Audit Trail */}
       <div className="border-t border-slate-200 pt-6 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 self-start">
+          <div
+            role="tablist"
+            aria-label={isEn ? 'Security Log View' : 'নিরাপত্তা লগ ভিউ'}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 self-start"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={logMode === 'login'}
               onClick={() => {
                 setLogMode('login');
                 setEventFilter('ALL');
               }}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 logMode === 'login'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <History className="h-3.5 w-3.5" />
+              <History className={`h-3.5 w-3.5 shrink-0 ${logMode === 'login' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
               {isEn ? 'Login History' : 'লগইন ইতিহাস'}
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={logMode === 'audit'}
               onClick={() => {
                 setLogMode('audit');
                 setEventFilter('ALL');
               }}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 logMode === 'audit'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -741,80 +749,82 @@ export default function SecuritySessionsSubTab({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="grid grid-cols-1 gap-2 w-full lg:w-auto sm:flex sm:flex-wrap sm:items-center">
+            <div className="relative w-full sm:w-56">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={isEn ? 'Search user or IP...' : 'ইউজার বা আইপি খুঁজুন...'}
-                className="w-48 sm:w-56 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
               />
             </div>
 
-            {logMode === 'login' ? (
-              <select
-                value={eventFilter}
-                onChange={(e) => setEventFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
-              >
-                <option value="ALL">{isEn ? 'All Events' : 'সকল ইভেন্ট'}</option>
-                <option value="LOGIN_SUCCESS">{isEn ? 'Signed In' : 'সফল লগইন'}</option>
-                <option value="LOGIN_FAILED">{isEn ? 'Failed Attempts' : 'ব্যর্থ চেষ্টা'}</option>
-                <option value="ACCOUNT_LOCKED">{isEn ? 'Account Locked' : 'অ্যাকাউন্ট লক'}</option>
-                <option value="PASSWORD_CHANGED">{isEn ? 'Password Changed' : 'পাসওয়ার্ড পরিবর্তন'}</option>
-                <option value="TOTP_ENABLED">{isEn ? '2FA Enabled' : '২এফএ চালু'}</option>
-                <option value="TOTP_DISABLED">{isEn ? '2FA Disabled' : '২এফএ বন্ধ'}</option>
-                <option value="TOTP_RESET">{isEn ? '2FA Reset' : '২এফএ রিসেট'}</option>
-                <option value="TOTP_BACKUP_USED">{isEn ? 'Backup Code Used' : 'ব্যাকআপ কোড'}</option>
-                <option value="REAUTH_SUCCESS">{isEn ? 'Re-verify Success' : 'যাচাই সফল'}</option>
-                <option value="REAUTH_FAILED">{isEn ? 'Re-verify Failed' : 'যাচাই ব্যর্থ'}</option>
-                <option value="SESSION_REVOKED">{isEn ? 'Session Revoked' : 'সেশন বাতিল'}</option>
-                <option value="IDLE_LOGOUT">{isEn ? 'Idle Auto-Logout' : 'নিষ্ক্রিয়তায় লগআউট'}</option>
-                <option value="LOGOUT">{isEn ? 'Signed Out' : 'লগআউট'}</option>
-              </select>
-            ) : (
-              <select
-                value={eventFilter}
-                onChange={(e) => setEventFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
-              >
-                <option value="ALL">{isEn ? 'All Actions' : 'সকল কার্যক্রম'}</option>
-                <option value="USER_">{isEn ? 'User Changes' : 'ইউজার পরিবর্তন'}</option>
-                <option value="ROLE_">{isEn ? 'Role & Matrix' : 'রোল ও পারমিশন'}</option>
-                <option value="SESSION_">{isEn ? 'Session Revocations' : 'সেশন বাতিল'}</option>
-                <option value="AUTH_LOCKOUT">{isEn ? 'Lockout Alerts' : 'লকআউট সতর্কতা'}</option>
-                <option value="AUTH_">{isEn ? 'Auth & Setup' : 'অথেনটিকেশন ও সেটআপ'}</option>
-              </select>
-            )}
+            <div className="flex items-center gap-2">
+              {logMode === 'login' ? (
+                <select
+                  value={eventFilter}
+                  onChange={(e) => setEventFilter(e.target.value)}
+                  className="min-h-[38px] min-w-0 flex-1 sm:flex-initial rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+                >
+                  <option value="ALL">{isEn ? 'All Events' : 'সকল ইভেন্ট'}</option>
+                  <option value="LOGIN_SUCCESS">{isEn ? 'Signed In' : 'সফল লগইন'}</option>
+                  <option value="LOGIN_FAILED">{isEn ? 'Failed Attempts' : 'ব্যর্থ চেষ্টা'}</option>
+                  <option value="ACCOUNT_LOCKED">{isEn ? 'Account Locked' : 'অ্যাকাউন্ট লক'}</option>
+                  <option value="PASSWORD_CHANGED">{isEn ? 'Password Changed' : 'পাসওয়ার্ড পরিবর্তন'}</option>
+                  <option value="TOTP_ENABLED">{isEn ? '2FA Enabled' : '২এফএ চালু'}</option>
+                  <option value="TOTP_DISABLED">{isEn ? '2FA Disabled' : '২এফএ বন্ধ'}</option>
+                  <option value="TOTP_RESET">{isEn ? '2FA Reset' : '২এফএ রিসেট'}</option>
+                  <option value="TOTP_BACKUP_USED">{isEn ? 'Backup Code Used' : 'ব্যাকআপ কোড'}</option>
+                  <option value="REAUTH_SUCCESS">{isEn ? 'Re-verify Success' : 'যাচাই সফল'}</option>
+                  <option value="REAUTH_FAILED">{isEn ? 'Re-verify Failed' : 'যাচাই ব্যর্থ'}</option>
+                  <option value="SESSION_REVOKED">{isEn ? 'Session Revoked' : 'সেশন বাতিল'}</option>
+                  <option value="IDLE_LOGOUT">{isEn ? 'Idle Auto-Logout' : 'নিষ্ক্রিয়তায় লগআউট'}</option>
+                  <option value="LOGOUT">{isEn ? 'Signed Out' : 'লগআউট'}</option>
+                </select>
+              ) : (
+                <select
+                  value={eventFilter}
+                  onChange={(e) => setEventFilter(e.target.value)}
+                  className="min-h-[38px] min-w-0 flex-1 sm:flex-initial rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+                >
+                  <option value="ALL">{isEn ? 'All Actions' : 'সকল কার্যক্রম'}</option>
+                  <option value="USER_">{isEn ? 'User Changes' : 'ইউজার পরিবর্তন'}</option>
+                  <option value="ROLE_">{isEn ? 'Role & Matrix' : 'রোল ও পারমিশন'}</option>
+                  <option value="SESSION_">{isEn ? 'Session Revocations' : 'সেশন বাতিল'}</option>
+                  <option value="AUTH_LOCKOUT">{isEn ? 'Lockout Alerts' : 'লকআউট সতর্কতা'}</option>
+                  <option value="AUTH_">{isEn ? 'Auth & Setup' : 'অথেনটিকেশন ও সেটআপ'}</option>
+                </select>
+              )}
 
-            {(searchQuery || eventFilter !== 'ALL') && (
+              {(searchQuery || eventFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setEventFilter('ALL');
+                  }}
+                  className="px-2 py-1 text-xs font-medium text-teal-700 hover:underline whitespace-nowrap shrink-0"
+                >
+                  {isEn ? 'Clear' : 'মুছুন'}
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setEventFilter('ALL');
-                }}
-                className="px-2 py-1 text-xs font-medium text-teal-700 hover:underline whitespace-nowrap"
+                onClick={handleExportLogsCsv}
+                disabled={
+                  logMode === 'login'
+                    ? filteredLoginHistory.length === 0
+                    : filteredAuditLogs.length === 0
+                }
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                {isEn ? 'Clear' : 'মুছুন'}
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                {isEn ? 'Export CSV' : 'সিএসভি এক্সপোর্ট'}
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleExportLogsCsv}
-              disabled={
-                logMode === 'login'
-                  ? filteredLoginHistory.length === 0
-                  : filteredAuditLogs.length === 0
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {isEn ? 'Export CSV' : 'সিএসভি এক্সপোর্ট'}
-            </button>
+            </div>
           </div>
         </div>
 

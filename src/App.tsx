@@ -1012,13 +1012,22 @@ export default function App() {
       >
         <div className="flex h-full flex-col">
           {/* Brand Header */}
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-            <div className="min-w-0">
-              <div className="text-sm font-bold tracking-tight text-slate-900 truncate">
-                Corporate Payroll
-              </div>
-              <div className="text-[11px] font-medium text-slate-500 truncate">
-                {isEn ? 'Corporate HR & Payroll System' : 'কর্পোরেট বেতন ও মানবসম্পদ সিস্টেম'}
+          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {data?.settings.factoryLogo ? (
+                <img
+                  src={data.settings.factoryLogo}
+                  alt={data.settings.factoryName || 'Company Logo'}
+                  className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                />
+              ) : null}
+              <div className="min-w-0">
+                <div className="text-sm font-bold tracking-tight text-slate-900 truncate">
+                  {data?.settings.factoryName || (isEn ? 'Corporate Payroll' : 'কর্পোরেট পেরোল')}
+                </div>
+                <div className="text-[11px] font-medium text-slate-500 truncate">
+                  {isEn ? 'HR & Payroll System' : 'মানবসম্পদ ও বেতন সিস্টেম'}
+                </div>
               </div>
             </div>
             <button
@@ -1230,7 +1239,9 @@ export default function App() {
                       ? (isEn ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
                       : syncStatus === 'offline'
                         ? (isEn ? 'Offline / Reconnecting. Click to retry.' : 'অফলাইন। পুনরায় চেষ্টা করতে ক্লিক করুন।')
-                        : (isEn ? 'Live Synced. Click to refresh.' : 'লাইভ সিঙ্ক। রিফ্রেশ করতে ক্লিক করুন।')
+                        : (isEn
+                            ? `Live synced at ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}. Click to refresh.`
+                            : `শেষ সিঙ্ক: ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}। রিফ্রেশ করতে ক্লিক করুন।`)
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 focus:outline-none transition-colors"
                   aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
@@ -1244,12 +1255,12 @@ export default function App() {
                           : 'text-slate-500'
                     }`}
                   />
-                  <span className="hidden xl:inline text-[11px] text-slate-500">
+                  <span className="hidden xl:inline text-[11px] text-slate-600 tabular-nums">
                     {syncStatus === 'syncing'
                       ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
                       : syncStatus === 'offline'
                         ? (isEn ? 'Offline' : 'অফলাইন')
-                        : (isEn ? 'Live' : 'লাইভ')}
+                        : lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}
                   </span>
                 </button>
               </div>
@@ -1455,6 +1466,15 @@ export default function App() {
               type="button"
               onClick={() => checkSyncRevision(true)}
               disabled={syncStatus === 'syncing'}
+              title={
+                syncStatus === 'syncing'
+                  ? (isEn ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
+                  : syncStatus === 'offline'
+                    ? (isEn ? 'Offline. Click to retry.' : 'অফলাইন। পুনরায় চেষ্টা করতে ক্লিক করুন।')
+                    : (isEn
+                        ? `Last synced at ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
+                        : `শেষ সিঙ্ক: ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`)
+              }
               aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
               className="inline-flex h-[38px] w-[38px] sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 sm:px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
@@ -1467,12 +1487,12 @@ export default function App() {
                       : 'text-slate-500'
                 }`}
               />
-              <span className="hidden sm:inline">
+              <span className="hidden sm:inline tabular-nums">
                 {syncStatus === 'syncing'
                   ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
                   : syncStatus === 'offline'
                     ? (isEn ? 'Offline' : 'অফলাইন')
-                    : (isEn ? 'Live' : 'লাইভ')}
+                    : lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}
               </span>
             </button>
           </div>

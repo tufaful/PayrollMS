@@ -395,9 +395,9 @@ export default function SettlementManagementView({
           <button
             type="button"
             onClick={openNewBuilder}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-teal-800"
+            className="inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             <span>{isEn ? 'Calculate Settlement' : 'নতুন চূড়ান্ত হিসাব'}</span>
           </button>
         )}
@@ -468,7 +468,7 @@ export default function SettlementManagementView({
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between no-print">
+      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between no-print">
         <div className="relative flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -476,13 +476,13 @@ export default function SettlementManagementView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={isEn ? 'Search ID, name, department...' : 'আইডি, নাম বা ডিপার্টমেন্ট খুঁজুন...'}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
           />
         </div>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as 'all' | 'draft' | 'finalized')}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+          className="min-h-[40px] w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
         >
           <option value="all">{isEn ? 'All Status' : 'সকল অবস্থা'}</option>
           <option value="draft">{isEn ? 'Draft Only' : 'শুধু খসড়া'}</option>

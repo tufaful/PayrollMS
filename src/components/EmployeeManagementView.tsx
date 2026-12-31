@@ -36,6 +36,7 @@ import {
 import {
   calculateAge,
   calculateGrossSalary,
+  getEmployeeGradeVariance,
   maskAccountValue,
   normalizeStaffCategory,
   resolveEmployeePaymentDisplay,
@@ -403,54 +404,56 @@ export default function EmployeeManagementView({
                 : `মোট ${employees.length} জন শ্রমিক · বাংলা ও ইংরেজি উভয় ভাষায় তথ্য সংরক্ষণযোগ্য`}
             </p>
           </div>
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <button
-              type="button"
-              onClick={toggleShowSensitive}
-              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                showSensitive
-                  ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-              title={
-                isEn
-                  ? 'Toggle masking of NID & mobile numbers in directory views'
-                  : 'তালিকায় এনআইডি ও মোবাইল নম্বর দেখান বা গোপন করুন'
-              }
-            >
-              {showSensitive ? (
-                <EyeOff className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <Eye className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span>
-                {showSensitive
-                  ? isEn
-                    ? 'Hide Sensitive'
-                    : 'তথ্য গোপন করুন'
-                  : isEn
-                    ? 'Show Sensitive'
-                    : 'তথ্য দেখান'}
-              </span>
-            </button>
-            <ViewModeToggle mode={viewMode} onChange={setViewMode} language={settings.language} />
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+            <div className="flex items-center justify-between gap-2 sm:justify-start">
+              <button
+                type="button"
+                onClick={toggleShowSensitive}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  showSensitive
+                    ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+                title={
+                  isEn
+                    ? 'Toggle masking of NID & mobile numbers in directory views'
+                    : 'তালিকায় এনআইডি ও মোবাইল নম্বর দেখান বা গোপন করুন'
+                }
+              >
+                {showSensitive ? (
+                  <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>
+                  {showSensitive
+                    ? isEn
+                      ? 'Hide Sensitive'
+                      : 'তথ্য গোপন করুন'
+                    : isEn
+                      ? 'Show Sensitive'
+                      : 'তথ্য দেখান'}
+                </span>
+              </button>
+              <ViewModeToggle mode={viewMode} onChange={setViewMode} language={settings.language} />
+            </div>
             <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <button
                 type="button"
                 onClick={handleExportWorkersExcel}
                 disabled={filtered.length === 0}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                <FileSpreadsheet className="h-4 w-4 text-teal-700" />
+                <FileSpreadsheet className="h-4 w-4 text-teal-700 shrink-0" />
                 <span>{isEn ? 'Export Excel' : 'Excel এক্সপোর্ট'}</span>
               </button>
               {canManage && (
                 <button
                   type="button"
                   onClick={openAddModal}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs sm:text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs sm:text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
                 >
-                  <UserPlus className="h-4 w-4" />
+                  <UserPlus className="h-4 w-4 shrink-0" />
                   <span>{isEn ? 'Add Employee' : 'নতুন শ্রমিক যোগ'}</span>
                 </button>
               )}
@@ -459,55 +462,57 @@ export default function EmployeeManagementView({
         </div>
 
         {(onOpenLeaves || onOpenLoans || onOpenIncrements || onOpenSettlements) && (
-          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
+          <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 sm:mr-1 shrink-0">
               {isEn ? 'Quick Links:' : 'সরাসরি মডিউল:'}
             </span>
-            {onOpenLeaves && (
-              <button
-                type="button"
-                onClick={onOpenLeaves}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-              >
-                <CalendarDays className="h-3.5 w-3.5 text-teal-700" />
-                <span>{isEn ? 'Leave Management' : 'ছুটি ব্যবস্থাপনা'}</span>
-              </button>
-            )}
-            {onOpenLoans && (
-              <button
-                type="button"
-                onClick={onOpenLoans}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-              >
-                <Banknote className="h-3.5 w-3.5 text-teal-700" />
-                <span>{isEn ? 'Advances & Loans' : 'অগ্রিম ও লোন'}</span>
-              </button>
-            )}
-            {onOpenIncrements && (
-              <button
-                type="button"
-                onClick={onOpenIncrements}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-              >
-                <TrendingUp className="h-3.5 w-3.5 text-teal-700" />
-                <span>{isEn ? 'Increments & Promotions' : 'বেতন বৃদ্ধি ও পদোন্নতি'}</span>
-              </button>
-            )}
-            {onOpenSettlements && (
-              <button
-                type="button"
-                onClick={onOpenSettlements}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-              >
-                <FileCheck2 className="h-3.5 w-3.5 text-teal-700" />
-                <span>{isEn ? 'F&F Settlements' : 'চূড়ান্ত হিসাব (F&F)'}</span>
-              </button>
-            )}
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              {onOpenLeaves && (
+                <button
+                  type="button"
+                  onClick={onOpenLeaves}
+                  className="inline-flex min-h-[36px] min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                >
+                  <CalendarDays className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                  <span className="truncate">{isEn ? 'Leave Management' : 'ছুটি ব্যবস্থাপনা'}</span>
+                </button>
+              )}
+              {onOpenLoans && (
+                <button
+                  type="button"
+                  onClick={onOpenLoans}
+                  className="inline-flex min-h-[36px] min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                >
+                  <Banknote className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                  <span className="truncate">{isEn ? 'Advances & Loans' : 'অগ্রিম ও লোন'}</span>
+                </button>
+              )}
+              {onOpenIncrements && (
+                <button
+                  type="button"
+                  onClick={onOpenIncrements}
+                  className="inline-flex min-h-[36px] min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                >
+                  <TrendingUp className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                  <span className="truncate">{isEn ? 'Increments & Promotions' : 'বেতন বৃদ্ধি ও পদোন্নতি'}</span>
+                </button>
+              )}
+              {onOpenSettlements && (
+                <button
+                  type="button"
+                  onClick={onOpenSettlements}
+                  className="inline-flex min-h-[36px] min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                >
+                  <FileCheck2 className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                  <span className="truncate">{isEn ? 'F&F Settlements' : 'চূড়ান্ত হিসাব (F&F)'}</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
 
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-6">
-          <div className="relative lg:col-span-2">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-4 lg:grid-cols-6">
+          <div className="relative col-span-2 md:col-span-4 lg:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -518,14 +523,15 @@ export default function EmployeeManagementView({
                   ? 'Search by ID, name, mobile, NID, grade, or shift...'
                   : 'আইডি, নাম, মোবাইল, এনআইডি, গ্রেড বা শিফট দিয়ে খুঁজুন...'
               }
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
             />
           </div>
 
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | StaffCategory)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            aria-label={isEn ? 'Filter by category' : 'বিভাগ অনুযায়ী ফিল্টার'}
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">
               {isEn ? 'All Categories' : 'সকল বিভাগ'}
@@ -544,7 +550,8 @@ export default function EmployeeManagementView({
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            aria-label={isEn ? 'Filter by department' : 'ডিপার্টমেন্ট অনুযায়ী ফিল্টার'}
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}</option>
             {departmentFilterOptions.map((d) => (
@@ -557,7 +564,8 @@ export default function EmployeeManagementView({
           <select
             value={shiftFilter}
             onChange={(e) => setShiftFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            aria-label={isEn ? 'Filter by shift' : 'শিফট অনুযায়ী ফিল্টার'}
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Shifts' : 'সকল শিফট'}</option>
             {shifts.map((s) => (
@@ -571,7 +579,8 @@ export default function EmployeeManagementView({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'Active' | 'Inactive')}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            aria-label={isEn ? 'Filter by status' : 'অবস্থা অনুযায়ী ফিল্টার'}
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Status' : 'সকল অবস্থা'}</option>
             <option value="Active">{isEn ? 'Active Only' : 'শুধু সক্রিয় কর্মী'}</option>
@@ -620,7 +629,9 @@ export default function EmployeeManagementView({
           {empPagination.pagedItems.map((emp) => {
             const gross = calculateGrossSalary(emp);
             const empCat = normalizeStaffCategory(emp.staffCategory);
-            const gradeName = emp.salaryGradeId ? gradeById.get(emp.salaryGradeId)?.gradeName || '' : '';
+            const assignedGrade = emp.salaryGradeId ? gradeById.get(emp.salaryGradeId) || null : null;
+            const gradeName = assignedGrade?.gradeName || '';
+            const gradeVariance = getEmployeeGradeVariance(emp, assignedGrade);
             const shift = emp.defaultShiftId ? shiftById.get(emp.defaultShiftId) : null;
             return (
               <div
@@ -692,6 +703,23 @@ export default function EmployeeManagementView({
                     <div className="text-slate-600">
                       {emp.designation} {emp.section ? `· ${emp.section}` : ''}
                       {gradeName ? ` · ${gradeName}` : ''}
+                      {gradeName && gradeVariance?.hasCustomVariance && (
+                        <span
+                          className={`font-mono-num font-medium ${
+                            gradeVariance.isAboveGrade
+                              ? 'text-amber-700'
+                              : gradeVariance.isBelowGrade
+                                ? 'text-rose-600'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {gradeVariance.isAboveGrade
+                            ? ` · ${isEn ? 'Custom' : 'কাস্টম'} (+${formatBDT(gradeVariance.diffGross, settings.currency)})`
+                            : gradeVariance.isBelowGrade
+                              ? ` · ${isEn ? 'Below Grade' : 'গ্রেডের নিচে'} (${formatBDT(gradeVariance.diffGross, settings.currency)})`
+                              : ` · ${isEn ? 'Custom Split' : 'কাস্টম বিভাজন'}`}
+                        </span>
+                      )}
                     </div>
                     {shift && (
                       <div className="text-[11px] text-slate-500">
@@ -892,9 +920,33 @@ export default function EmployeeManagementView({
                               ? STAFF_CATEGORY_LABELS[normalizeStaffCategory(emp.staffCategory)].en
                               : STAFF_CATEGORY_LABELS[normalizeStaffCategory(emp.staffCategory)].bn}
                           </span>
-                          {emp.salaryGradeId && gradeById.get(emp.salaryGradeId)
-                            ? ` · ${gradeById.get(emp.salaryGradeId)!.gradeName}`
-                            : ''}
+                          {(() => {
+                            const rowGrade = emp.salaryGradeId ? gradeById.get(emp.salaryGradeId) || null : null;
+                            if (!rowGrade) return null;
+                            const rv = getEmployeeGradeVariance(emp, rowGrade);
+                            return (
+                              <>
+                                {` · ${rowGrade.gradeName}`}
+                                {rv?.hasCustomVariance && (
+                                  <span
+                                    className={`font-mono-num font-medium ${
+                                      rv.isAboveGrade
+                                        ? 'text-amber-700'
+                                        : rv.isBelowGrade
+                                          ? 'text-rose-600'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {rv.isAboveGrade
+                                      ? ` · ${isEn ? 'Custom' : 'কাস্টম'} (+${formatBDT(rv.diffGross, settings.currency)})`
+                                      : rv.isBelowGrade
+                                        ? ` · ${isEn ? 'Below Grade' : 'গ্রেডের নিচে'} (${formatBDT(rv.diffGross, settings.currency)})`
+                                        : ` · ${isEn ? 'Custom Split' : 'কাস্টম'}`}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           {emp.defaultShiftId && shiftById.get(emp.defaultShiftId)
                             ? ` · ${isEn ? 'Shift' : 'শিফট'} ${shiftById.get(emp.defaultShiftId)!.code}`
                             : ''}
@@ -1339,11 +1391,32 @@ export default function EmployeeManagementView({
                   <div>
                     <span className="text-slate-500">{isEn ? 'Salary Grade:' : 'বেতন গ্রেড:'}</span>
                     <span className="font-semibold text-slate-900 ml-1">
-                      {profileModal.salaryGradeId && gradeById.get(profileModal.salaryGradeId)
-                        ? gradeById.get(profileModal.salaryGradeId)!.gradeName
-                        : isEn
-                          ? 'Custom'
-                          : 'কাস্টম'}
+                      {(() => {
+                        const pGrade = profileModal.salaryGradeId ? gradeById.get(profileModal.salaryGradeId) || null : null;
+                        if (!pGrade) return isEn ? 'Custom' : 'কাস্টম';
+                        const pv = getEmployeeGradeVariance(profileModal, pGrade);
+                        if (!pv?.hasCustomVariance) return pGrade.gradeName;
+                        return (
+                          <>
+                            <span>{pGrade.gradeName}</span>
+                            <span
+                              className={`font-mono-num font-medium ${
+                                pv.isAboveGrade
+                                  ? 'text-amber-700'
+                                  : pv.isBelowGrade
+                                    ? 'text-rose-600'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {pv.isAboveGrade
+                                ? ` · ${isEn ? 'Custom Pay' : 'কাস্টম বেতন'} (+${formatBDT(pv.diffGross, settings.currency)})`
+                                : pv.isBelowGrade
+                                  ? ` · ${isEn ? 'Below Grade' : 'গ্রেডের নিচে'} (${formatBDT(pv.diffGross, settings.currency)})`
+                                  : ` · ${isEn ? 'Custom Split' : 'কাস্টম বিভাজন'}`}
+                            </span>
+                          </>
+                        );
+                      })()}
                     </span>
                   </div>
                   <div>

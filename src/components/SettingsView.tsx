@@ -64,6 +64,10 @@ import ConfirmDialog from './ConfirmDialog';
 import MonthlySalarySettingsView from './MonthlySalarySettingsView';
 import SettingsBankingTab from './SettingsBankingTab';
 import SettingsComplianceTab from './SettingsComplianceTab';
+import SalaryGradeModal, {type GradeFormState} from './settings/SalaryGradeModal';
+import GradeSyncPreviewModal from './settings/GradeSyncPreviewModal';
+import SettingsCompanyTab from './settings/SettingsCompanyTab';
+import SettingsPayrollDefaultsTab from './settings/SettingsPayrollDefaultsTab';
 import SettingsShiftsTab from './SettingsShiftsTab';
 import UserManagementTab from './UserManagementTab';
 
@@ -102,17 +106,6 @@ interface SettingsViewProps {
   onCurrentUserUpdated?: (updatedUser: AuthUser) => void;
 }
 
-interface GradeFormState {
-  category: StaffCategory;
-  gradeName: string;
-  designationHint: string;
-  basicSalary: string;
-  houseRent: string;
-  medicalAllowance: string;
-  transportAllowance: string;
-  otherAllowance: string;
-  sortOrder: string;
-}
 
 const emptyGradeForm = (category: StaffCategory, nextSortOrder: number): GradeFormState => ({
   category,
@@ -225,7 +218,6 @@ export default function SettingsView({
   const [deleteGradeTarget, setDeleteGradeTarget] = useState<SalaryGrade | null>(null);
   const [deletingGrade, setDeletingGrade] = useState(false);
   const [syncGradeTarget, setSyncGradeTarget] = useState<SalaryGrade | null>(null);
-  const [syncingGrade, setSyncingGrade] = useState(false);
   const [resetGazetteOpen, setResetGazetteOpen] = useState(false);
   const [resettingGazette, setResettingGazette] = useState(false);
 
@@ -835,38 +827,6 @@ export default function SettingsView({
     }
   };
 
-  const confirmSyncGradeEmployees = async () => {
-    if (!syncGradeTarget) return;
-    setSyncingGrade(true);
-    setGradeMsg('');
-    setGradeError('');
-    try {
-      const res = await apiFetch(`/api/salary-grades/${syncGradeTarget.id}/sync-employees`, {
-        method: 'POST',
-      });
-      const data = (await res.json()) as {updatedCount?: number; error?: string};
-      if (!res.ok) {
-        setGradeError(
-          data.error || (isEn ? 'Could not sync salaries for linked employees.' : 'যুক্ত শ্রমিকদের বেতন আপডেট করা যায়নি।')
-        );
-        setSyncGradeTarget(null);
-        return;
-      }
-      setGradeMsg(
-        isEn
-          ? `Updated salaries for ${data.updatedCount ?? 0} assigned employee(s) matching grade "${syncGradeTarget.gradeName}".`
-          : `"${syncGradeTarget.gradeName}" গ্রেডের নতুন বেতন কাঠামো অনুযায়ী ${data.updatedCount ?? 0} জন যুক্ত শ্রমিক/কর্মচারীর বেতন আপডেট করা হয়েছে।`
-      );
-      setSyncGradeTarget(null);
-      await onRefresh();
-    } catch {
-      setGradeError(isEn ? 'Could not connect to the server.' : 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।');
-      setSyncGradeTarget(null);
-    } finally {
-      setSyncingGrade(false);
-    }
-  };
-
   const confirmResetGazette = async () => {
     setResettingGazette(true);
     setGradeMsg('');
@@ -1004,9 +964,10 @@ export default function SettingsView({
           aria-label={isEn ? 'Settings Sections' : 'সেটিংস বিভাগ'}
           className="grid grid-cols-2 gap-1.5 lg:hidden"
         >
-          {settingsTabs.map((tab) => {
+          {settingsTabs.map((tab, idx) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
+            const spanFull = settingsTabs.length % 2 === 1 && idx === settingsTabs.length - 1;
             return (
               <button
                 key={tab.id}
@@ -1016,6 +977,8 @@ export default function SettingsView({
                 title={tab.label}
                 onClick={() => handleSelectSettingsTab(tab.id)}
                 className={`inline-flex min-h-[38px] min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+                  spanFull ? 'col-span-2' : ''
+                } ${
                   isActive
                     ? 'border-teal-700 bg-teal-700 text-white'
                     : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
@@ -1512,21 +1475,21 @@ export default function SettingsView({
                 : 'তফসিল ‘ক’ (শ্রমিক), তফসিল ‘খ’ (কর্মচারী) এবং কর্মকর্তা (Officer) বিভাগের গ্রেড ও বেতন-ভাতা এডিট, যোগ বা মুছে ফেলুন।'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setResetGazetteOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
-              <RotateCcw className="h-3.5 w-3.5 text-slate-600" />
+              <RotateCcw className="h-3.5 w-3.5 text-slate-600 shrink-0" />
               {isEn ? 'Reset Default Grades' : 'ডিফল্ট গ্রেড রিসেট'}
             </button>
             <button
               type="button"
               onClick={openAddGradeModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               {isEn ? 'Add New Grade' : 'নতুন গ্রেড যোগ করুন'}
             </button>
           </div>
@@ -1534,13 +1497,19 @@ export default function SettingsView({
 
         {/* Division Switcher Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-          <div className="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
+          <div
+            role="tablist"
+            aria-label={isEn ? 'Salary structure divisions' : 'বেতন কাঠামো বিভাগ'}
+            className="grid grid-cols-1 w-full sm:w-auto sm:inline-flex sm:flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={activeDivision === 'worker'}
               onClick={() => setActiveDivision('worker')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeDivision === 'worker'
-                  ? 'bg-teal-700 text-white shadow-xs'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1550,10 +1519,12 @@ export default function SettingsView({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeDivision === 'staff'}
               onClick={() => setActiveDivision('staff')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeDivision === 'staff'
-                  ? 'bg-teal-700 text-white shadow-xs'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1563,10 +1534,12 @@ export default function SettingsView({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeDivision === 'officer'}
               onClick={() => setActiveDivision('officer')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeDivision === 'officer'
-                  ? 'bg-teal-700 text-white shadow-xs'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1730,241 +1703,23 @@ export default function SettingsView({
         />
       )}
 
-      {/* Add / Edit Salary Grade Modal */}
-      {gradeModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
-              <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                {editingGrade
-                  ? isEn
-                    ? 'Edit Salary Grade'
-                    : 'বেতন গ্রেড সম্পাদনা করুন'
-                  : isEn
-                    ? 'Add New Salary Grade'
-                    : 'নতুন বেতন গ্রেড যোগ করুন'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setGradeModalOpen(false)}
-                className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
 
-            <form onSubmit={handleSaveGrade} className="flex min-h-0 flex-1 flex-col">
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-                {gradeFormError && (
-                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-                    {gradeFormError}
-                  </div>
-                )}
+      <SalaryGradeModal
+        open={gradeModalOpen}
+        isEn={isEn}
+        currSym={currSym}
+        form={form}
+        editingGrade={editingGrade}
+        gradeForm={gradeForm}
+        setGradeForm={setGradeForm}
+        gradeFormError={gradeFormError}
+        gradeSaving={gradeSaving}
+        previewGradeGross={previewGradeGross}
+        onApplyGazetteSplit={applyGazetteAllowanceSplitToGrade}
+        onSubmit={handleSaveGrade}
+        onClose={() => setGradeModalOpen(false)}
+      />
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Division *' : 'বিভাগ *'}
-                    </label>
-                    <select
-                      value={gradeForm.category}
-                      onChange={(e) =>
-                        setGradeForm({...gradeForm, category: e.target.value as StaffCategory})
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                    >
-                      <option value="worker">
-                        {isEn ? 'Workers Division (Schedule A)' : 'শ্রমিক বিভাগ (তফসিল ‘ক’)'}
-                      </option>
-                      <option value="staff">
-                        {isEn ? 'Staff Division (Schedule B)' : 'কর্মচারী বিভাগ (তফসিল ‘খ’)'}
-                      </option>
-                      <option value="officer">
-                        {isEn ? 'Officers Division (Executive)' : 'কর্মকর্তা বিভাগ (Officer)'}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Sort Order' : 'ক্রম (Sort Order)'}
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={gradeForm.sortOrder}
-                      onChange={(e) => setGradeForm({...gradeForm, sortOrder: e.target.value})}
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Grade Name *' : 'গ্রেডের নাম *'}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={gradeForm.gradeName}
-                      onChange={(e) => setGradeForm({...gradeForm, gradeName: e.target.value})}
-                      placeholder={
-                        isEn ? 'e.g., Grade-1 or Staff Grade-2' : 'যেমন: গ্রেড-১ বা স্টাফ গ্রেড-২'
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {isEn ? 'Designation Guide (Optional)' : 'পদবি নির্দেশিকা (ঐচ্ছিক)'}
-                    </label>
-                    <input
-                      type="text"
-                      value={gradeForm.designationHint}
-                      onChange={(e) =>
-                        setGradeForm({...gradeForm, designationHint: e.target.value})
-                      }
-                      placeholder={
-                        isEn
-                          ? 'e.g., Senior Operator / Pattern Master'
-                          : 'যেমন: সিনিয়র অপারেটর / প্যাটার্ন মাস্টার'
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="border-t border-slate-200 pt-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div className="text-xs text-slate-600">
-                      {isEn ? 'Gross Salary:' : 'মোট বেতন (Gross):'}{' '}
-                      <span className="font-mono-num text-sm font-bold text-teal-700">
-                        {formatBDT(previewGradeGross, settings.currency)}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={applyGazetteAllowanceSplitToGrade}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      {isEn
-                        ? 'Apply 50% House Rent & Standard Allowances'
-                        : 'মূল বেতনের ৫০% বাড়িভাড়া ও আদর্শ ভাতা বসান'}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700">
-                        {isEn ? `Basic Salary (${currSym}) *` : `মূল বেতন (${currSym}) *`}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        required
-                        value={gradeForm.basicSalary}
-                        onChange={(e) => setGradeForm({...gradeForm, basicSalary: e.target.value})}
-                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700">
-                        {isEn ? `House Rent (${currSym})` : `বাড়িভাড়া (${currSym})`}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={gradeForm.houseRent}
-                        onChange={(e) => setGradeForm({...gradeForm, houseRent: e.target.value})}
-                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700">
-                        {isEn ? `Medical Allowance (${currSym})` : `চিকিৎসা ভাতা (${currSym})`}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={gradeForm.medicalAllowance}
-                        onChange={(e) =>
-                          setGradeForm({...gradeForm, medicalAllowance: e.target.value})
-                        }
-                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700">
-                        {isEn ? `Transport Allowance (${currSym})` : `যাতায়াত ভাতা (${currSym})`}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={gradeForm.transportAllowance}
-                        onChange={(e) =>
-                          setGradeForm({...gradeForm, transportAllowance: e.target.value})
-                        }
-                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700">
-                        {isEn ? `Food & Other Allowance (${currSym})` : `খাদ্য ও অন্যান্য ভাতা (${currSym})`}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={gradeForm.otherAllowance}
-                        onChange={(e) =>
-                          setGradeForm({...gradeForm, otherAllowance: e.target.value})
-                        }
-                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 bg-white px-4 py-3.5 sm:px-6">
-                <button
-                  type="button"
-                  onClick={() => setGradeModalOpen(false)}
-                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  {isEn ? 'Cancel' : 'বাতিল'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={gradeSaving}
-                  className="rounded-lg bg-teal-700 px-5 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
-                >
-                  {gradeSaving
-                    ? isEn
-                      ? 'Saving...'
-                      : 'সংরক্ষণ হচ্ছে...'
-                    : editingGrade
-                      ? isEn
-                        ? 'Save Update'
-                        : 'আপডেট সংরক্ষণ করুন'
-                      : isEn
-                        ? 'Add Grade'
-                        : 'গ্রেড যুক্ত করুন'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       <ConfirmDialog
         open={Boolean(deleteGradeTarget)}
@@ -1981,19 +1736,20 @@ export default function SettingsView({
         onCancel={() => setDeleteGradeTarget(null)}
       />
 
-      <ConfirmDialog
-        open={Boolean(syncGradeTarget)}
-        title={isEn ? 'Sync Salaries for Assigned Employees?' : 'যুক্ত কর্মীদের বেতন আপডেট করবেন?'}
-        message={
-          isEn
-            ? `The current salary structure of "${syncGradeTarget?.gradeName}" (Total ${syncGradeTarget ? formatBDT(calculateGrossSalary(syncGradeTarget), settings.currency) : ''}) will be applied to ${syncGradeTarget?.employeeCount ?? 0} assigned employee profile(s). Continue?`
-            : `"${syncGradeTarget?.gradeName}" গ্রেডের বর্তমান বেতন কাঠামো (মোট ${syncGradeTarget ? formatBDT(calculateGrossSalary(syncGradeTarget), settings.currency) : ''}) এই গ্রেডে যুক্ত ${syncGradeTarget?.employeeCount ?? 0} জন শ্রমিক/কর্মচারী/কর্মকর্তার প্রোফাইলে প্রয়োগ করা হবে। আপনি কি নিশ্চিত?`
-        }
-        confirmLabel={isEn ? 'Yes, Update Salaries' : 'হ্যাঁ, সবার বেতন আপডেট করুন'}
-        language={settings.language}
-        loading={syncingGrade}
-        onConfirm={confirmSyncGradeEmployees}
-        onCancel={() => setSyncGradeTarget(null)}
+      <GradeSyncPreviewModal
+        grade={syncGradeTarget}
+        settings={settings}
+        onClose={() => setSyncGradeTarget(null)}
+        onSynced={async ({updatedCount, skippedCount, gradeName}) => {
+          setGradeError('');
+          setGradeMsg(
+            isEn
+              ? `Updated ${updatedCount} employee(s) for grade "${gradeName}" (${skippedCount} kept protected/unchanged).`
+              : `"${gradeName}" গ্রেডে ${updatedCount} জন কর্মীর বেতন আপডেট হয়েছে (${skippedCount} জন সুরক্ষিত/অপরিবর্তিত রয়েছে)।`
+          );
+          setSyncGradeTarget(null);
+          await onRefresh();
+        }}
       />
 
       <ConfirmDialog
@@ -2041,480 +1797,40 @@ export default function SettingsView({
         onCancel={() => setResetGazetteOpen(false)}
       />
 
-      {/* Company & Preferences Tab */}
+
       {activeTab === 'general' && (
-        <form onSubmit={handleSaveCompany} className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-          <div className="border-b border-slate-100 pb-4">
-            <h3 className="text-base font-semibold text-slate-900">
-              {isEn ? 'Company Profile & App Preferences' : 'প্রতিষ্ঠানের পরিচিতি, ভাষা ও মুদ্রা'}
-            </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              {isEn
-                ? 'Used on payslips, printed reports, and across the entire application.'
-                : 'এই তথ্যগুলো স্যালারি স্লিপ, প্রিন্ট রিপোর্ট এবং পুরো অ্যাপ্লিকেশনে প্রদর্শিত হয়।'}
-            </p>
-          </div>
-
-          {message && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-              {message}
-            </div>
-          )}
-          {errorMsg && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-              {errorMsg}
-            </div>
-          )}
-
-          {/* Organization / Company Profile */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn
-                  ? 'Company / Factory Name *'
-                  : 'প্রতিষ্ঠানের নাম / কোম্পানির নাম *'}
-              </label>
-              <input
-                type="text"
-                required
-                value={form.factoryName}
-                onChange={(e) => setForm({...form, factoryName: e.target.value})}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn
-                  ? 'Company / Factory Address'
-                  : 'প্রতিষ্ঠানের ঠিকানা / কোম্পানির ঠিকানা'}
-              </label>
-              <input
-                type="text"
-                value={form.factoryAddress}
-                onChange={(e) => setForm({...form, factoryAddress: e.target.value})}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          {/* Factory Logo */}
-          <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-5">
-            {form.factoryLogo ? (
-              <img
-                src={form.factoryLogo}
-                alt="Factory Logo"
-                className="h-16 w-16 rounded-lg border border-slate-200 object-contain"
-              />
-            ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-400">
-                {isEn ? 'No Logo' : 'লোগো নেই'}
-              </div>
-            )}
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-700">
-                {isEn ? 'Company Logo (shown on payslips & reports)' : 'প্রতিষ্ঠানের লোগো (স্যালারি স্লিপ ও রিপোর্টে প্রদর্শনের জন্য)'}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
-                  <Upload className="h-3.5 w-3.5" />
-                  {isEn ? 'Upload Logo' : 'লোগো আপলোড করুন'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleLogoUpload}
-                    className="hidden"
-                  />
-                </label>
-                {form.factoryLogo && (
-                  <button
-                    type="button"
-                    onClick={() => setForm({...form, factoryLogo: ''})}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {isEn ? 'Remove' : 'সরান'}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Language & Currency Preferences */}
-          <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 md:grid-cols-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'Application Language' : 'অ্যাপ্লিকেশনের ভাষা (Language)'}
-              </label>
-              <select
-                value={form.language}
-                onChange={(e) => setForm({...form, language: e.target.value as AppLanguage})}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-              >
-                <option value="en">English</option>
-                <option value="bn">বাংলা (Bengali)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'Currency' : 'মুদ্রা (Currency)'}
-              </label>
-              <select
-                value={isCustomCurrency ? 'CUSTOM' : (form.currency || 'BDT').toUpperCase()}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val === 'CUSTOM') {
-                    setIsCustomCurrency(true);
-                    const currentIsPreset = CURRENCY_OPTIONS.some(
-                      (c) => c.code === (form.currency || '').toUpperCase()
-                    );
-                    setForm({
-                      ...form,
-                      currency: currentIsPreset ? '' : form.currency,
-                    });
-                  } else {
-                    setIsCustomCurrency(false);
-                    setForm({...form, currency: val, currencySymbol: ''});
-                  }
-                }}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-              >
-                {CURRENCY_OPTIONS.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {isEn ? c.labelEn : c.labelBn}
-                  </option>
-                ))}
-                <option value="CUSTOM">
-                  {isEn ? 'Custom Currency...' : 'কাস্টম কারেন্সি...'}
-                </option>
-              </select>
-            </div>
-
-            {isCustomCurrency && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? 'Custom Currency Code *' : 'কাস্টম কারেন্সি কোড *'}
-                </label>
-                <input
-                  type="text"
-                  maxLength={12}
-                  required
-                  placeholder={isEn ? 'e.g., AUD, CAD, JPY' : 'যেমন: AUD, CAD, JPY'}
-                  value={form.currency}
-                  onChange={(e) => setForm({...form, currency: e.target.value.toUpperCase()})}
-                  className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm uppercase"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'Currency Symbol Override (Optional)' : 'কারেন্সি চিহ্ন / সিম্বল (ঐচ্ছিক)'}
-              </label>
-              <input
-                type="text"
-                maxLength={10}
-                placeholder={
-                  isEn
-                    ? `Default: ${getCurrencySymbol(form.currency || 'BDT', '')}`
-                    : `ডিফল্ট: ${getCurrencySymbol(form.currency || 'BDT', '')}`
-                }
-                value={form.currencySymbol ?? ''}
-                onChange={(e) => setForm({...form, currencySymbol: e.target.value})}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end border-t border-slate-100 pt-4">
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" />
-              {saving
-                ? isEn
-                  ? 'Saving...'
-                  : 'সংরক্ষণ হচ্ছে...'
-                : isEn
-                  ? 'Save Company & Preferences'
-                  : 'প্রতিষ্ঠান ও পছন্দ সংরক্ষণ করুন'}
-            </button>
-          </div>
-        </form>
+        <SettingsCompanyTab
+          isEn={isEn}
+          form={form}
+          setForm={setForm}
+          isCustomCurrency={isCustomCurrency}
+          setIsCustomCurrency={setIsCustomCurrency}
+          saving={saving}
+          message={message}
+          errorMsg={errorMsg}
+          onLogoUpload={handleLogoUpload}
+          onSubmit={handleSaveCompany}
+        />
       )}
 
-      {/* Global Payroll Defaults Tab */}
       {activeTab === 'payroll-defaults' && (
-        <form onSubmit={handleSavePayrollDefaults} className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-          <div className="flex flex-col gap-3 rounded-lg border border-teal-200 bg-teal-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5">
-              <Info className="h-4 w-4 shrink-0 text-teal-700 mt-0.5" />
-              <div className="text-xs text-teal-900">
-                <div className="font-semibold">
-                  {isEn ? 'Global Template Rules for Future Months' : 'নতুন মাসের জন্য ডিফল্ট পেরোল নিয়মাবলি'}
-                </div>
-                <p className="mt-0.5 text-teal-800">
-                  {isEn
-                    ? `These rules initialize automatically whenever a new month is opened. To customize ${activeMonthLabel} specifically, open Monthly Payroll & Holidays.`
-                    : `নতুন কোনো মাস তৈরি হলে এই নিয়মগুলো স্বয়ংক্রিয়ভাবে সেট হয়। শুধুমাত্র ${activeMonthLabel} মাসের নিয়ম বদলাতে 'মাসিক বেতন ও সাপ্তাহিক ছুটি' ট্যাব ব্যবহার করুন।`}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleSelectSettingsTab('monthly')}
-              className="shrink-0 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 whitespace-nowrap"
-            >
-              {isEn ? `Configure ${activeMonthLabel}` : `${activeMonthLabel} সেটিংস দেখুন`}
-            </button>
-          </div>
-
-          {defaultsMsg && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-              {defaultsMsg}
-            </div>
-          )}
-          {defaultsError && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-              {defaultsError}
-            </div>
-          )}
-
-          {/* Default Weekly Holiday */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-2">
-              {isEn
-                ? 'Default Weekly Holidays (applied to new months)'
-                : 'ডিফল্ট সাপ্তাহিক ছুটি (নতুন মাসের জন্য)'}
-            </label>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-              {(isEn ? ENGLISH_WEEKDAYS : BENGALI_WEEKDAYS).map((name, idx) => {
-                const active = form.defaultWeeklyHolidays.includes(idx);
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    onClick={() => toggleHoliday(idx)}
-                    className={`rounded-lg border px-3 py-2 text-xs font-medium ${
-                      active
-                        ? 'border-teal-700 bg-teal-700 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Payroll Defaults Grid */}
-          <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 md:grid-cols-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'Default OT Calculation Method' : 'ডিফল্ট OT হিসাব পদ্ধতি'}
-              </label>
-              <select
-                value={form.otFormulaMode}
-                onChange={(e) => setForm({...form, otFormulaMode: e.target.value as OtFormulaMode})}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-              >
-                <option value="fixed_rate">{isEn ? 'Fixed OT Rate' : 'নির্দিষ্ট OT Rate'}</option>
-                <option value="basic_based">
-                  {isEn ? 'Basic-Based: (Basic ÷ 208) × 2' : 'মূল বেতন ভিত্তিক: (Basic ÷ 208) × 2'}
-                </option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? `Default Regular OT Rate (${formCurrSym} / hr)` : `ডিফল্ট Regular OT Rate (${formCurrSym} / ঘণ্টা)`}
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.regularOtRate}
-                onChange={(e) => setForm({...form, regularOtRate: Number(e.target.value) || 0})}
-                className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'Default Holiday OT Method' : 'ডিফল্ট Holiday OT পদ্ধতি'}
-              </label>
-              <select
-                value={form.holidayOtMode}
-                onChange={(e) => setForm({...form, holidayOtMode: e.target.value as HolidayOtMode})}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-              >
-                <option value="multiplier">{isEn ? 'Multiplier' : 'গুণিতক (Multiplier)'}</option>
-                <option value="fixed">{isEn ? 'Fixed Rate' : 'নির্দিষ্ট হার (Fixed Rate)'}</option>
-              </select>
-            </div>
-
-            {form.holidayOtMode === 'multiplier' ? (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? 'Default Holiday OT Multiplier' : 'ডিফল্ট Holiday OT গুণিতক'}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.1"
-                  value={form.holidayOtMultiplier}
-                  onChange={(e) =>
-                    setForm({...form, holidayOtMultiplier: Number(e.target.value) || 0})
-                  }
-                  className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? `Default Holiday OT Rate (${formCurrSym} / hr)` : `ডিফল্ট Holiday OT Rate (${formCurrSym} / ঘণ্টা)`}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.holidayOtRate}
-                  onChange={(e) => setForm({...form, holidayOtRate: Number(e.target.value) || 0})}
-                  className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'Default Payable Days Rule' : 'ডিফল্ট Payable Days (কর্তনের দিন)'}
-              </label>
-              <select
-                value={form.payableDaysMode}
-                onChange={(e) => setForm({...form, payableDaysMode: e.target.value as PayableDaysMode})}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-              >
-                <option value="fixed_30">{isEn ? 'Fixed 30 Days' : '৩০ দিন নির্দিষ্ট'}</option>
-                <option value="calendar_days">{isEn ? 'Month Calendar Days' : 'মাসের মোট দিন'}</option>
-                <option value="working_days">{isEn ? 'Total Working Days' : 'মোট কর্মদিবস'}</option>
-                <option value="custom">{isEn ? 'Custom Days' : 'কাস্টম দিন'}</option>
-              </select>
-            </div>
-
-            {form.payableDaysMode === 'custom' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? 'Default Custom Payable Days' : 'ডিফল্ট কাস্টম Payable Days'}
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="31"
-                  value={form.customPayableDays}
-                  onChange={(e) =>
-                    setForm({...form, customPayableDays: Number(e.target.value) || 30})
-                  }
-                  className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn ? 'Default Absence Deduction Basis' : 'ডিফল্ট অনুপস্থিতি কর্তন ভিত্তি'}
-              </label>
-              <select
-                value={form.deductionBasis}
-                onChange={(e) => setForm({...form, deductionBasis: e.target.value as DeductionBasis})}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-              >
-                <option value="basic">{isEn ? 'Basic Salary' : 'মূল বেতন (Basic Salary)'}</option>
-                <option value="gross">{isEn ? 'Gross Salary' : 'মোট বেতন (Gross Salary)'}</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn
-                  ? `Default Attendance Bonus (${formCurrSym} / month)`
-                  : `ডিফল্ট হাজিরা বোনাস (${formCurrSym} / মাস)`}
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={form.defaultAttendanceBonus}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    defaultAttendanceBonus: Math.max(0, Number(e.target.value) || 0),
-                  })
-                }
-                className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                {isEn
-                  ? 'Automatically applied if the employee has no custom amount and zero absences.'
-                  : 'কর্মীর নিজস্ব পরিমাণ না থাকলে ও অনুপস্থিতি না থাকলে স্বয়ংক্রিয়ভাবে প্রযোজ্য।'}
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 border-t border-slate-100 pt-4">
-            <label className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={form.attendanceDeductionEnabled}
-                onChange={(e) => setForm({...form, attendanceDeductionEnabled: e.target.checked})}
-                className="h-4 w-4 rounded border-slate-300 text-teal-700"
-              />
-              {isEn
-                ? 'Enable attendance deduction by default for absences & half-days'
-                : 'ডিফল্টভাবে অনুপস্থিতি অনুযায়ী বেতন কর্তন (Attendance Deduction) চালু রাখুন'}
-            </label>
-
-            {!monthConfig.isLocked ? (
-              <label className="flex items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm font-medium text-amber-950 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={applyDefaultsToActiveMonth}
-                  onChange={(e) => setApplyDefaultsToActiveMonth(e.target.checked)}
-                  className="h-4 w-4 rounded border-amber-300 text-teal-700"
-                />
-                {isEn
-                  ? `Also apply these rules immediately to the active month (${activeMonthLabel})`
-                  : `এই নিয়মগুলো বর্তমান সক্রিয় মাসেও (${activeMonthLabel}) এখনই প্রয়োগ করুন`}
-              </label>
-            ) : (
-              <p className="text-xs text-slate-500 px-1">
-                {isEn
-                  ? `${activeMonthLabel} is locked, so saved defaults will apply to future unlocked months.`
-                  : `${activeMonthLabel} মাস লক করা আছে; তাই এই ডিফল্ট নিয়মগুলো ভবিষ্যতের আনলক করা মাসে প্রযোজ্য হবে।`}
-              </p>
-            )}
-          </div>
-
-          <div className="flex justify-end border-t border-slate-100 pt-4">
-            <button
-              type="submit"
-              disabled={defaultsSaving}
-              className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" />
-              {defaultsSaving
-                ? isEn
-                  ? 'Saving...'
-                  : 'সংরক্ষণ হচ্ছে...'
-                : isEn
-                  ? 'Save Payroll Defaults'
-                  : 'ডিফল্ট পেরোল নিয়ম সংরক্ষণ করুন'}
-            </button>
-          </div>
-        </form>
+        <SettingsPayrollDefaultsTab
+          isEn={isEn}
+          canAccessMonthlyTab={canAccessSettingsTab(effectiveUser, 'monthly')}
+          onOpenMonthlyTab={() => handleSelectSettingsTab('monthly')}
+          form={form}
+          setForm={setForm}
+          formCurrSym={formCurrSym}
+          defaultsSaving={defaultsSaving}
+          defaultsMsg={defaultsMsg}
+          defaultsError={defaultsError}
+          applyDefaultsToActiveMonth={applyDefaultsToActiveMonth}
+          setApplyDefaultsToActiveMonth={setApplyDefaultsToActiveMonth}
+          activeMonthLabel={activeMonthLabel}
+          isMonthLocked={Boolean(monthConfig.isLocked)}
+          onToggleHoliday={toggleHoliday}
+          onSubmit={handleSavePayrollDefaults}
+        />
       )}
 
       {activeTab === 'payroll-defaults' && (

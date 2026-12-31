@@ -1020,7 +1020,7 @@ export default function RosterPanel({
                             >
                               <span className="font-mono-num">{cellText}</span>
                               {resolved.isOverride && (
-                                <span className="text-[10px] font-normal leading-none opacity-75">
+                                <span className="text-[11px] font-normal leading-none opacity-75">
                                   {isEn ? 'Swap' : 'বদলি'}
                                 </span>
                               )}

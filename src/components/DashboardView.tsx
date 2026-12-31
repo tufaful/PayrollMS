@@ -815,13 +815,13 @@ export default function DashboardView({
             role="tab"
             aria-selected={dashboardMode === 'daily'}
             onClick={() => setDashboardMode('daily')}
-            className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex min-w-0 min-h-[36px] items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               dashboardMode === 'daily'
-                ? 'bg-white text-teal-800 shadow-xs'
+                ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+            <CalendarDays className={`h-3.5 w-3.5 shrink-0 ${dashboardMode === 'daily' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
             <span className="truncate">{isEn ? 'Daily Overview' : 'দৈনিক ড্যাশবোর্ড'}</span>
           </button>
           <button
@@ -829,13 +829,13 @@ export default function DashboardView({
             role="tab"
             aria-selected={dashboardMode === 'monthly'}
             onClick={() => setDashboardMode('monthly')}
-            className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex min-w-0 min-h-[36px] items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               dashboardMode === 'monthly'
-                ? 'bg-white text-teal-800 shadow-xs'
+                ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Wallet className="h-3.5 w-3.5 shrink-0" />
+            <Wallet className={`h-3.5 w-3.5 shrink-0 ${dashboardMode === 'monthly' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
             <span className="truncate">{isEn ? 'Monthly Payroll' : 'মাসিক সারসংক্ষেপ'}</span>
           </button>
         </div>

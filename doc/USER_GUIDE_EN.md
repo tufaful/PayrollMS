@@ -180,8 +180,13 @@ These rules initialize automatically whenever a new month opens:
    - For overnight shifts (like `22:00` to `06:00`), tick **Night Shift** and enter the **Night Allowance Rate** paid per night.
 2. **Departments (`Settings → Departments`):** Add, rename (auto-updates assigned staff), or remove departments (protected automatically if employees are assigned).
 3. **Designations (`Settings → Designations`):** Manage job titles (e.g., `Operator`, `Line Chief`, `HR Officer`, `Manager`), with the same safe rename and deletion guard.
-4. **Salary Structure (`Settings → Salary Structure`):**
-   - Create salary grades across 3 divisions: **Workers Division — Schedule A**, **Staff Division — Schedule B**, and **Officers Division** (Basic, House Rent, Medical, Transport, Food/Other Allowance). Picking a Grade when adding an employee fills in all salary numbers automatically, and **Sync Salaries** can push grade updates to assigned staff.
+4. **Salary Structure & Smart Sync (`Settings → Salary Structure`):**
+   - Create salary grades across 3 divisions: **Workers Division — Schedule A**, **Staff Division — Schedule B**, and **Officers Division** (Basic, House Rent, Medical, Transport, Food/Other Allowance). Picking a Grade when adding an employee fills in all salary numbers automatically.
+   - **Smart Sync Salaries (`Sync Salaries`):** When a grade's pay changes, clicking **Sync Salaries** opens an interactive **Preview & Mode Selector** before changing any employee's pay:
+     - **Protect Higher Salaries (Recommended):** Updates employees earning below or matching the old grade, while automatically skipping anyone earning above the grade (for example, from an increment).
+     - **Add Grade Raise Delta:** Adds the grade's component-wise raise on top of every selected employee's current salary—preserving their prior increments.
+     - **Reset All to Exact Grade:** Sets every selected employee's salary to match the grade exactly (shows a clear caution if any higher salary would decrease).
+   - Review the **Old vs. New Gross** comparison, status badges (`Will Update`, `Protected`, `Already Matches`), and any **Scheduled Increment** alerts, tick or untick individual staff, and click **Apply Sync**.
    - Click **Reset Default Grades** to load standard Bangladesh labor law & RMG Gazette 2023 wage grades in one click.
 
 ---
@@ -268,7 +273,7 @@ Open **Employee Management** from the left menu.
    - **Employee ID** (e.g., `EMP-1001`) and **Biometric Punch Card ID** (matching their ID on the fingerprint/card machine, e.g., `1001`).
    - Full Name, Guardian Name, Mobile, NID, Date of Birth, Blood Group, Education, Joining Date, Address, Emergency Contact, and Nominee details.
    - Optional **Profile Photo** (`PNG`, `JPG`, or `WebP`).
-   - Choose **Category**, **Department**, **Designation**, **Default Shift**, **Weekly Off**, **Salary Grade** (auto-fills Basic & Allowances), and optional **PF**, **Tax/e-TIN**, and **OT eligibility** settings.
+   - Choose **Category**, **Department**, **Designation**, **Default Shift**, **Weekly Off**, **Salary Grade** (auto-fills Basic & Allowances), and optional **PF**, **Tax/e-TIN**, and **OT eligibility** settings. If you adjust any salary component above or below the grade, the employee keeps their linked **Salary Grade** while their profile and directory rows clearly display an inline **Custom Pay** variance indicator (e.g., `+৳1,500`).
 3. **Payment Details:**
    - Choose **Payment Method** (`Bank Transfer`, `bKash`, `Nagad`, `Rocket`, `Cash in Hand`, or a custom method).
    - Enter **Bank / Provider**, **Branch**, **Account Holder**, **Account / Wallet Number**, and **Routing Number**. Click the eye icon in tables to show or hide account numbers.
@@ -417,6 +422,7 @@ Open **Increments & Promotions**:
 1. **Recording a Salary Increase or Promotion:**
    - Choose the employee, change type (`Increment`, `Promotion`, or `Both`), effective date, new salary amounts, and/or new Designation, Department, or Grade.
    - Apply it **immediately**, or **schedule it for a future date**—scheduled changes apply automatically once that date arrives.
+   - **Grade Link Preserved:** Giving an increment does **not** disconnect the employee's assigned **Salary Grade**. Instead, the profile keeps the grade linked and flags the higher amount as **Custom Pay** relative to that grade so future grade syncs protect it automatically.
 2. **Reverting Safely:** If an increment was entered by mistake, use the revert option to restore the previous salary cleanly.
 3. **Salary Arrears:** If an increment takes effect retroactively from an earlier month, add the back-dated **Salary Arrear** in **Recurring & Arrears → Salary Arrears** (Chapter 15.2) targeting the payout month.
 
@@ -607,6 +613,8 @@ Follow these 7 simple steps at the end of each month:
   **A:** It defaults to **Holiday OT (`Keep as OT`)**. If you want to award **Comp-Off (`+0.5d` or `+1d`)** instead for a specific day, open that cell in Daily Attendance and pick the Comp-Off option, or use **Leave Management → Comp-Off Credits** to credit/deduct days across multiple filtered employees at once.
 - **Q: Can we mark salaries `Paid` after locking the month?**  
   **A:** Yes! Locking protects attendance, OT, bonuses, and salary numbers from accidental edits. Accounts can still print Bank Advice letters and update **Paid / Unpaid** status and reference numbers under **Salary Disbursement**.
+- **Q: What happens if we update a Salary Grade and click `Sync Salaries` for employees who already received increments?**  
+  **A:** Nothing is overwritten blindly! **Sync Salaries** opens a live preview modal where you choose between **Protect Higher Salaries** (default—updates only staff below grade and skips higher-paid staff), **Add Grade Raise Delta** (adds only the grade's raise on top of existing salaries, keeping increments intact), or **Reset All to Exact Grade**, with individual checkboxes and Old vs. New amounts for every worker.
 - **Q: How do we carry forward unused annual leave or print TDS tax certificates?**  
   **A:** Use **Leave Management → Carry Forward** to roll unused annual leave balances into the next year with an optional cap. To record NBR Treasury Challans and print employee **TDS Certificates** or **PF Passbooks**, open **PF & Income Tax** from the left menu.
 - **Q: Why won't my company logo or employee photo upload?**  

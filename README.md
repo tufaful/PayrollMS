@@ -64,7 +64,7 @@ The first time the Administrator logs in, a simple welcome window gives two choi
 - Save complete employee details: Employee ID, biometric punch ID, phone, NID, e-TIN, PF member ID, address, emergency contact, nominee, joining date, photo, and **Bank / MFS payment details** (Bank Transfer, bKash, Nagad, Rocket, Cash, or your own custom payment methods). Account numbers can be hidden or shown with one click.
 - **Employee Documents:** Upload, preview, and download each employee's documents (such as NID copies, contracts, appointment letters, or certificates) in **PDF, JPG, PNG, or WebP** format (up to **5 MB** per file).
 - **Import & Export:** Upload many employees at once using an Excel template (up to **15 MB**), or export your staff list in one click.
-- **Company Setup:** Easily manage **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including a one-click button for standard Bangladesh RMG Gazette 2023 salary grades) across **9 grouped Settings tabs**.
+- **Company Setup & Smart Grade Sync:** Easily manage **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including a one-click preset for standard Bangladesh RMG Gazette 2023 grades) across **9 grouped Settings tabs**. Updating a grade opens a **Sync Salaries Preview** with 3 modes (**Protect Higher Salaries**, **Add Grade Raise Delta**, or **Reset All to Exact Grade**), per-employee checkboxes, and **Custom Pay** indicators on profiles that keep their grade link after increments.
 - **Easy Viewing:** Long lists show **25 rows per page** by default (you can switch to `50`, `100`, or `All`). Exports and bulk updates always include every matching employee, not just the page you see.
 
 ### 1.4 Daily Attendance, Shifts & Duty Roster, Leaves & Biometric Machines
@@ -79,7 +79,7 @@ The first time the Administrator logs in, a simple welcome window gives two choi
 - **Tax, Provident Fund & Late Policy:** Configure monthly **Income Tax (TDS)** slabs, **Provident Fund (PF)** employee and company shares, and **Late Penalty** rules under **Settings → Payroll Defaults** (with an option to apply immediately to the active unlocked month).
 - **Standalone Recurring & Arrears Module:** Set up fixed-amount or **`% of Basic`** recurring allowances/deductions across custom month ranges, and record back-dated **Salary Arrears** posted to a chosen payout month.
 - **Advances & Loans (EMI):** Record employee advances or loans and let monthly installments deduct automatically from the salary sheet. You can also pause, resume, or log manual repayments.
-- **Increments & Promotions:** Record salary increases or promotions today or schedule them for a future date, with safe revert support if entered by mistake.
+- **Increments & Promotions:** Record salary increases or promotions today or schedule them for a future date, with safe revert support if entered by mistake. Incremented staff keep their assigned **Salary Grade** link with an inline **Custom Pay** variance marker so future grade syncs protect or build cleanly on top of their raises.
 - **Full & Final Settlement (F&F):** Prepare final payout calculations when an employee resigns, retires, or leaves—including pro-rata salary, overtime, **Leave Encashment** (with selectable `/30` or `/26` daily rate divisor), service benefit/gratuity, **PF payout** (with optional **Settle PF Account** toggle), TDS deduction, and **Loan recovery**.
 - **Bonuses & Deductions:** Manage Attendance Bonus, Night Allowance, Festival/Production/Other Bonuses, and Other Deductions (with short reason notes) individually or for many filtered employees at once.
 - **Salary Sheet & Payslips:** Review the complete monthly **Salary Sheet**, lock the month once approved, and print or save neat PDF **Salary Slips** showing whether each salary is **Paid** or **Unpaid**.
@@ -107,40 +107,58 @@ Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or expo
 
 ## 2. Screenshots
 
-### 1. Dashboard
+### 1. Executive Dashboard
 ![Executive Dashboard](assets/screenshots/dashboard.png)
 
-### 2. Employee Management
+### 2. Employee Directory & Management
 ![Employee Management](assets/screenshots/employees.png)
 
 ### 3. Daily Attendance & Biometric Import
 ![Attendance Management](assets/screenshots/attendance.png)
 
-### 4. Overtime (OT) Management
+### 4. Shifts & Duty Roster Calendar
+![Shifts & Duty Roster](assets/screenshots/roster.png)
+
+### 5. Leave Management & Quotas
+![Leave Management](assets/screenshots/leaves.png)
+
+### 6. Overtime (OT) Management
 ![OT Management](assets/screenshots/ot.png)
 
-### 5. Bonus & Allowances
+### 7. Bonus, Allowances & Deductions
 ![Bonus Management](assets/screenshots/bonus.png)
 
-### 6. Monthly Salary Sheet
+### 8. Increments & Promotions
+![Increments and Promotions](assets/screenshots/increments.png)
+
+### 9. Monthly Salary Sheet
 ![Salary Sheet](assets/screenshots/salary-sheet.png)
 
-### 7. Salary Slip (Payslip)
+### 10. Salary Slip (Payslip)
 ![Salary Slip](assets/screenshots/salary-slip.png)
 
-### 8. Reports & Exports
-![Reports Workspace](assets/screenshots/reports.png)
-
-### 9. Bank & MFS Disbursement & Bank Advice
+### 11. Salary Disbursement & A4 Bank Advice
 ![Bank and MFS Disbursement](assets/screenshots/disbursement.png)
 
-### 10. System Settings
+### 12. Provident Fund (PF) & Income Tax (TDS)
+![PF Ledger and Income Tax](assets/screenshots/pf-tax.png)
+
+### 13. Reports & Multi-Format Exports
+![Reports Workspace](assets/screenshots/reports.png)
+
+### 14. System Settings & Preferences
 ![Settings View](assets/screenshots/settings.png)
 
-### 11. Banking, Payment Methods & Company Accounts
+### 15. Salary Structure & Gazette Grades
+![Salary Grades and Smart Sync](assets/screenshots/settings-grades.png)
+
+### 16. Banking, Payment Methods & Company Accounts
 ![Banking and Payment Settings](assets/screenshots/settings-banking.png)
 
-### 12. Backup, Restore & Data Reset
+### 17. Users, Roles & Security Console
+![Users Roles and Security](assets/screenshots/settings-users.png)
+
+### 18. Backup, Restore & Data Reset
 ![Backup & Restore](assets/screenshots/backup.png)
 
 ---

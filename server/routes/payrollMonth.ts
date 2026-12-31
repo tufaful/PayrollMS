@@ -1,0 +1,552 @@
+import type {MessageFn} from '../rbac.ts';
+import {type Express, type Response} from 'express';
+import {requireReauth, type AuthenticatedRequest} from '../auth.ts';
+import {isValidMonthKey, sanitizeString} from '../httpHelpers.ts';
+import {
+  addAuditLog,
+  applyMonthLoanEmis,
+  applyMonthPfContributions,
+  bumpDataRevision,
+  clearMonthPayrollSnapshots,
+  computeMonthDataHash,
+  db,
+  freezeMonthPayrollSnapshots,
+  getMonthAdjustments,
+  getMonthAttendance,
+  getOrCreateMonthConfig,
+  getSettings,
+  listEmployees,
+  syncAttendanceCompOffCredit,
+  postPendingArrearsForMonth,
+  refreshMonthHashIfUnlocked,
+} from '../db.ts';
+import {
+  getDaysInMonth,
+  getMonthKey,
+  hasModulePermission,
+  type AttendanceRecord,
+  type AuthUser,
+  type Employee,
+  type MonthConfig,
+  type MonthlyAdjustment,
+} from '../../src/shared/payrollEngine.ts';
+
+export interface PayrollMonthRouteDeps {
+  msg: MessageFn;
+  assertNonNegativeNumber: (val: unknown, fieldName: string) => number;
+  assertDepartmentAccess: (
+    req: AuthenticatedRequest,
+    res: Response,
+    department: string
+  ) => boolean;
+  checkMonthUnlocked: (monthKey: string) => {ok: boolean; message?: string};
+  filterMonthAttendanceForUser: (user: AuthUser | undefined, monthKey: string) => AttendanceRecord[];
+  filterMonthAdjustmentsForUser: (user: AuthUser | undefined, monthKey: string) => MonthlyAdjustment[];
+}
+
+export function registerPayrollMonthRoutes(app: Express, deps: PayrollMonthRouteDeps): void {
+  const {
+    msg,
+    assertNonNegativeNumber,
+    assertDepartmentAccess,
+    checkMonthUnlocked,
+    filterMonthAttendanceForUser,
+    filterMonthAdjustmentsForUser,
+  } = deps;
+
+  // 4. Month Config & Lock
+  app.put('/api/month-config', (req: AuthenticatedRequest, res) => {
+    try {
+      const body = req.body as Partial<MonthConfig> & {syncWeeklyHolidaysToAttendance?: boolean};
+      const year = Number(body.year);
+      const month = Number(body.month);
+      if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+        res.status(400).json({error: msg('সঠিক মাস ও বছর নির্বাচন করুন।', 'Select a valid month and year.')});
+        return;
+      }
+      const monthKey = getMonthKey(year, month);
+      getOrCreateMonthConfig(year, month);
+
+      const lockCheck = checkMonthUnlocked(monthKey);
+      if (!lockCheck.ok) {
+        res.status(423).json({error: lockCheck.message});
+        return;
+      }
+
+      const weeklyHolidays = Array.isArray(body.weeklyHolidays)
+        ? body.weeklyHolidays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        : [5];
+      const regularOtRate = assertNonNegativeNumber(body.regularOtRate ?? 65, 'Regular OT Rate');
+      const holidayOtRate = assertNonNegativeNumber(body.holidayOtRate ?? 130, 'Holiday OT Rate');
+      const holidayOtMultiplier = assertNonNegativeNumber(body.holidayOtMultiplier ?? 2, 'Holiday OT Multiplier');
+      const customPayableDays = Math.max(1, Math.min(31, Math.round(Number(body.customPayableDays) || 30)));
+      const holidayOtMode = body.holidayOtMode === 'fixed' ? 'fixed' : 'multiplier';
+      const payableDaysMode = ['fixed_30', 'calendar_days', 'working_days', 'custom'].includes(
+        String(body.payableDaysMode)
+      )
+        ? (body.payableDaysMode as MonthConfig['payableDaysMode'])
+        : 'fixed_30';
+      const attendanceDeductionEnabled = body.attendanceDeductionEnabled ? 1 : 0;
+      const deductionBasis = body.deductionBasis === 'gross' ? 'gross' : 'basic';
+      const otFormulaMode = body.otFormulaMode === 'basic_based' ? 'basic_based' : 'fixed_rate';
+      const defaultAttendanceBonus = assertNonNegativeNumber(
+        body.defaultAttendanceBonus ?? getSettings().defaultAttendanceBonus,
+        msg('ডিফল্ট হাজিরা বোনাস', 'Default Attendance Bonus')
+      );
+      const now = new Date().toISOString();
+
+      db.exec('BEGIN');
+      try {
+        db.prepare(
+          `UPDATE month_configs SET
+            weeklyHolidays = ?, regularOtRate = ?, holidayOtRate = ?, holidayOtMode = ?,
+            holidayOtMultiplier = ?, payableDaysMode = ?, customPayableDays = ?,
+            attendanceDeductionEnabled = ?, deductionBasis = ?, otFormulaMode = ?, defaultAttendanceBonus = ?, updatedAt = ?
+          WHERE monthKey = ?`
+        ).run(
+          JSON.stringify(weeklyHolidays),
+          regularOtRate,
+          holidayOtRate,
+          holidayOtMode,
+          holidayOtMultiplier || 2,
+          payableDaysMode,
+          customPayableDays,
+          attendanceDeductionEnabled,
+          deductionBasis,
+          otFormulaMode,
+          defaultAttendanceBonus,
+          now,
+          monthKey
+        );
+
+        // If weekly holidays changed and sync requested, update existing attendance rows for this month
+        if (body.syncWeeklyHolidaysToAttendance) {
+          const totalDays = getDaysInMonth(year, month);
+          const holidaySet = new Set(weeklyHolidays);
+          const existingRows = getMonthAttendance(monthKey);
+          const updateAtt = db.prepare(
+            'UPDATE attendance SET status = ?, compOffDays = 0 WHERE monthKey = ? AND employeeId = ? AND day = ?'
+          );
+          for (const rec of existingRows) {
+            if (rec.day >= 1 && rec.day <= totalDays) {
+              const dow = new Date(year, month - 1, rec.day).getDay();
+              // Preserve Government Holiday (G) and Approved Leave (L) when syncing weekly holidays
+              if (holidaySet.has(dow) && (rec.status === 'P' || rec.status === 'A' || rec.status === 'H')) {
+                updateAtt.run('W', monthKey, rec.employeeId, rec.day);
+                syncAttendanceCompOffCredit({
+                  monthKey,
+                  employeeId: rec.employeeId,
+                  day: rec.day,
+                  status: 'W',
+                  compOffDays: 0,
+                });
+              } else if (!holidaySet.has(dow) && rec.status === 'W') {
+                updateAtt.run('P', monthKey, rec.employeeId, rec.day);
+                syncAttendanceCompOffCredit({
+                  monthKey,
+                  employeeId: rec.employeeId,
+                  day: rec.day,
+                  status: 'P',
+                  compOffDays: 0,
+                });
+              }
+            }
+          }
+        }
+
+        refreshMonthHashIfUnlocked(monthKey);
+        addAuditLog(
+          monthKey,
+          'MONTH_CONFIG_UPDATE',
+          msg(`${monthKey} মাসের বেতন সেটিংস আপডেট করা হয়েছে`, `Updated monthly salary settings for ${monthKey}`)
+        );
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+
+      res.json({
+        monthConfig: getOrCreateMonthConfig(year, month),
+        attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
+      });
+    } catch (err) {
+      res.status(400).json({error: err instanceof Error ? err.message : msg('মাসের সেটিংস আপডেট করা যায়নি।', 'Failed to update monthly settings.')});
+    }
+  });
+
+  app.post('/api/month-config/toggle-lock', requireReauth(), (req: AuthenticatedRequest, res) => {
+    try {
+      const year = Number(req.body.year);
+      const month = Number(req.body.month);
+      if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+        res.status(400).json({error: msg('সঠিক মাস ও বছর নির্বাচন করুন।', 'Select a valid month and year.')});
+        return;
+      }
+      const lock = Boolean(req.body.lock);
+      const monthKey = getMonthKey(year, month);
+      getOrCreateMonthConfig(year, month);
+
+      let autoPostedEmis = {postedCount: 0, totalAmount: 0, skippedCount: 0};
+      let autoPostedPf = {postedCount: 0, totalEmployeeShare: 0, totalEmployerShare: 0};
+      let autoPostedArrears = {postedCount: 0, totalAmount: 0};
+      const actor = req.authUser?.username || 'system';
+
+      db.exec('BEGIN');
+      try {
+        if (lock) {
+          autoPostedEmis = applyMonthLoanEmis(monthKey, actor, null, {useExistingTransaction: true});
+          if (autoPostedEmis.postedCount > 0) {
+            addAuditLog(
+              monthKey,
+              'LOAN_EMIS_AUTO_POSTED_ON_LOCK',
+              msg(
+                `${monthKey} লক করার পূর্বে স্বয়ংক্রিয়ভাবে ${autoPostedEmis.postedCount}টি লোনের কিস্তি (${autoPostedEmis.totalAmount}) সমন্বয় করা হয়েছে`,
+                `Auto-posted ${autoPostedEmis.postedCount} pending loan EMI(s) totaling ${autoPostedEmis.totalAmount} before locking ${monthKey}`
+              ),
+              req.authUser?.username || ''
+            );
+          }
+          autoPostedPf = applyMonthPfContributions(monthKey, actor);
+          if (autoPostedPf.postedCount > 0) {
+            addAuditLog(
+              monthKey,
+              'PF_AUTO_POSTED_ON_LOCK',
+              `Auto-posted PF contributions for ${autoPostedPf.postedCount} employee(s) (Emp: ${autoPostedPf.totalEmployeeShare}, Er: ${autoPostedPf.totalEmployerShare})`,
+              req.authUser?.username || ''
+            );
+          }
+          autoPostedArrears = postPendingArrearsForMonth(monthKey);
+          if (autoPostedArrears.postedCount > 0) {
+            addAuditLog(
+              monthKey,
+              'ARREARS_AUTO_POSTED_ON_LOCK',
+              `Auto-posted ${autoPostedArrears.postedCount} pending arrear(s) totaling ${autoPostedArrears.totalAmount}`,
+              req.authUser?.username || ''
+            );
+          }
+          freezeMonthPayrollSnapshots(monthKey, actor, true);
+        } else {
+          clearMonthPayrollSnapshots(monthKey);
+        }
+
+        const hash = computeMonthDataHash(monthKey);
+        db.prepare('UPDATE month_configs SET isLocked = ?, dataHash = ?, updatedAt = ? WHERE monthKey = ?').run(
+          lock ? 1 : 0,
+          hash,
+          new Date().toISOString(),
+          monthKey
+        );
+
+        addAuditLog(
+          monthKey,
+          lock ? 'MONTH_LOCKED' : 'MONTH_UNLOCKED',
+          lock
+            ? msg(`${monthKey} মাসের হিসাব চূড়ান্ত ও লক করা হয়েছে`, `Finalized and locked payroll for ${monthKey}`)
+            : msg(`${monthKey} মাসের হিসাব সম্পাদনার জন্য আনলক করা হয়েছে`, `Unlocked payroll for editing in ${monthKey}`),
+          req.authUser?.username || ''
+        );
+        db.exec('COMMIT');
+      } catch (txErr) {
+        db.exec('ROLLBACK');
+        throw txErr;
+      }
+
+      bumpDataRevision();
+      res.json({
+        monthConfig: getOrCreateMonthConfig(year, month),
+        autoPostedEmis,
+        autoPostedPf,
+        autoPostedArrears,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : msg('লক অবস্থা পরিবর্তন করা যায়নি।', 'Failed to toggle lock status.'),
+      });
+    }
+  });
+
+  // 6. Monthly Adjustments (Extra OT, 5 Bonuses, Other Deduction)
+  app.put('/api/adjustments', (req: AuthenticatedRequest, res) => {
+    try {
+      const body = req.body as Partial<MonthlyAdjustment>;
+      const monthKey = sanitizeString(body.monthKey, 10);
+      const employeeId = sanitizeString(body.employeeId, 40);
+      if (!isValidMonthKey(monthKey) || !employeeId) {
+        res.status(400).json({error: msg('মাস ও শ্রমিক নির্বাচন আবশ্যক।', 'Month and employee selection are required.')});
+        return;
+      }
+
+      const lockCheck = checkMonthUnlocked(monthKey);
+      if (!lockCheck.ok) {
+        res.status(423).json({error: lockCheck.message});
+        return;
+      }
+
+      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      if (!emp) {
+        res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
+        return;
+      }
+      if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+      const canManageOt =
+        req.authUser?.role === 'admin' ||
+        hasModulePermission(req.authUser?.permissions, 'overtime', 'manage');
+      const canManageBonus =
+        req.authUser?.role === 'admin' ||
+        hasModulePermission(req.authUser?.permissions, 'bonus', 'manage');
+
+      const existingAdj = db
+        .prepare('SELECT * FROM monthly_adjustments WHERE monthKey = ? AND employeeId = ?')
+        .get(monthKey, employeeId) as unknown as MonthlyAdjustment | undefined;
+
+      const extraRegularOtHours = canManageOt
+        ? assertNonNegativeNumber(body.extraRegularOtHours ?? 0, msg('অতিরিক্ত Regular OT', 'Extra Regular OT'))
+        : Number(existingAdj?.extraRegularOtHours ?? 0);
+      const extraHolidayOtHours = canManageOt
+        ? assertNonNegativeNumber(body.extraHolidayOtHours ?? 0, msg('অতিরিক্ত Holiday OT', 'Extra Holiday OT'))
+        : Number(existingAdj?.extraHolidayOtHours ?? 0);
+      const attendanceBonusOverride = canManageBonus
+        ? body.attendanceBonusOverride !== null &&
+          body.attendanceBonusOverride !== undefined &&
+          String(body.attendanceBonusOverride).trim() !== ''
+          ? assertNonNegativeNumber(body.attendanceBonusOverride, 'Attendance Bonus')
+          : null
+        : existingAdj?.attendanceBonusOverride ?? null;
+      const attendanceBonus = canManageBonus
+        ? attendanceBonusOverride !== null
+          ? attendanceBonusOverride
+          : assertNonNegativeNumber(body.attendanceBonus ?? 0, 'Attendance Bonus')
+        : Number(existingAdj?.attendanceBonus ?? 0);
+      const festivalBonus = canManageBonus
+        ? assertNonNegativeNumber(body.festivalBonus ?? 0, 'Festival Bonus')
+        : Number(existingAdj?.festivalBonus ?? 0);
+      const productionBonus = canManageBonus
+        ? assertNonNegativeNumber(body.productionBonus ?? 0, 'Production Bonus')
+        : Number(existingAdj?.productionBonus ?? 0);
+      const nightAllowance = canManageBonus
+        ? assertNonNegativeNumber(body.nightAllowance ?? 0, 'Night Allowance')
+        : Number(existingAdj?.nightAllowance ?? 0);
+      const otherBonus = canManageBonus
+        ? assertNonNegativeNumber(body.otherBonus ?? 0, 'Other Bonus')
+        : Number(existingAdj?.otherBonus ?? 0);
+      const otherDeduction = canManageBonus
+        ? assertNonNegativeNumber(body.otherDeduction ?? 0, 'Other Deduction')
+        : Number(existingAdj?.otherDeduction ?? 0);
+      const deductionNote = canManageBonus
+        ? sanitizeString(body.deductionNote, 200)
+        : String(existingAdj?.deductionNote || '');
+      const now = new Date().toISOString();
+
+      db.prepare(
+        `INSERT INTO monthly_adjustments (
+          monthKey, employeeId, extraRegularOtHours, extraHolidayOtHours,
+          attendanceBonus, attendanceBonusOverride, festivalBonus, productionBonus, nightAllowance,
+          otherBonus, otherDeduction, deductionNote, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(monthKey, employeeId) DO UPDATE SET
+          extraRegularOtHours = excluded.extraRegularOtHours,
+          extraHolidayOtHours = excluded.extraHolidayOtHours,
+          attendanceBonus = excluded.attendanceBonus,
+          attendanceBonusOverride = excluded.attendanceBonusOverride,
+          festivalBonus = excluded.festivalBonus,
+          productionBonus = excluded.productionBonus,
+          nightAllowance = excluded.nightAllowance,
+          otherBonus = excluded.otherBonus,
+          otherDeduction = excluded.otherDeduction,
+          deductionNote = excluded.deductionNote,
+          updatedAt = excluded.updatedAt`
+      ).run(
+        monthKey,
+        employeeId,
+        extraRegularOtHours,
+        extraHolidayOtHours,
+        attendanceBonus,
+        attendanceBonusOverride,
+        festivalBonus,
+        productionBonus,
+        nightAllowance,
+        otherBonus,
+        otherDeduction,
+        deductionNote,
+        now
+      );
+
+      refreshMonthHashIfUnlocked(monthKey);
+      res.json({adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey)});
+    } catch (err) {
+      res.status(400).json({error: err instanceof Error ? err.message : msg('সমন্বয় সংরক্ষণ করা যায়নি।', 'Failed to save adjustment.')});
+    }
+  });
+
+  app.put('/api/adjustments/bulk', (req: AuthenticatedRequest, res) => {
+    try {
+      const body = req.body as {
+        monthKey?: unknown;
+        items?: Array<Partial<MonthlyAdjustment>>;
+      };
+      const monthKey = sanitizeString(body.monthKey, 10);
+      if (!monthKey) {
+        res.status(400).json({error: msg('মাস নির্বাচন আবশ্যক।', 'Month selection is required.')});
+        return;
+      }
+
+      const lockCheck = checkMonthUnlocked(monthKey);
+      if (!lockCheck.ok) {
+        res.status(423).json({error: lockCheck.message});
+        return;
+      }
+
+      if (!Array.isArray(body.items) || body.items.length === 0) {
+        res.status(400).json({error: msg('আপডেট করার জন্য কমপক্ষে একটি কর্মীর তথ্য প্রয়োজন।', 'At least one employee item is required.')});
+        return;
+      }
+      if (body.items.length > 5000) {
+        res.status(400).json({error: msg('একসাথে সর্বোচ্চ ৫,০০০ জন কর্মীর ডাটা আপডেট করা যাবে।', 'Maximum 5,000 employee records can be updated at once.')});
+        return;
+      }
+
+      const allEmps = listEmployees();
+      const empById = new Map<string, Employee>();
+      allEmps.forEach((e) => empById.set(e.employeeId, e));
+
+      const canManageOt =
+        req.authUser?.role === 'admin' ||
+        hasModulePermission(req.authUser?.permissions, 'overtime', 'manage');
+      const canManageBonus =
+        req.authUser?.role === 'admin' ||
+        hasModulePermission(req.authUser?.permissions, 'bonus', 'manage');
+
+      const existingAdjMap = new Map<string, MonthlyAdjustment>();
+      getMonthAdjustments(monthKey).forEach((a) => existingAdjMap.set(a.employeeId, a));
+
+      for (const item of body.items) {
+        const employeeId = sanitizeString(item.employeeId, 40);
+        const emp = empById.get(employeeId);
+        if (!emp) {
+          res.status(404).json({error: msg(`অজানা শ্রমিক আইডি: ${employeeId || '(খালি)'}`, `Unknown employee ID: ${employeeId || '(empty)'}`)});
+          return;
+        }
+        if (!assertDepartmentAccess(req, res, emp.department)) return;
+      }
+
+      const now = new Date().toISOString();
+      const upsertStmt = db.prepare(
+        `INSERT INTO monthly_adjustments (
+          monthKey, employeeId, extraRegularOtHours, extraHolidayOtHours,
+          attendanceBonus, attendanceBonusOverride, festivalBonus, productionBonus, nightAllowance,
+          otherBonus, otherDeduction, deductionNote, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(monthKey, employeeId) DO UPDATE SET
+          extraRegularOtHours = excluded.extraRegularOtHours,
+          extraHolidayOtHours = excluded.extraHolidayOtHours,
+          attendanceBonus = excluded.attendanceBonus,
+          attendanceBonusOverride = excluded.attendanceBonusOverride,
+          festivalBonus = excluded.festivalBonus,
+          productionBonus = excluded.productionBonus,
+          nightAllowance = excluded.nightAllowance,
+          otherBonus = excluded.otherBonus,
+          otherDeduction = excluded.otherDeduction,
+          deductionNote = excluded.deductionNote,
+          updatedAt = excluded.updatedAt`
+      );
+
+      const validatedRows = body.items.map((item) => {
+        const employeeId = sanitizeString(item.employeeId, 40);
+        if (!employeeId) {
+          throw new Error(msg('প্রতিটি সারিতে বৈধ কর্মী আইডি থাকতে হবে।', 'Each row must include a valid Employee ID.'));
+        }
+        const existingAdj = existingAdjMap.get(employeeId);
+        const extraRegularOtHours = canManageOt
+          ? assertNonNegativeNumber(
+              item.extraRegularOtHours ?? 0,
+              msg('অতিরিক্ত Regular OT', 'Extra Regular OT')
+            )
+          : Number(existingAdj?.extraRegularOtHours ?? 0);
+        const extraHolidayOtHours = canManageOt
+          ? assertNonNegativeNumber(
+              item.extraHolidayOtHours ?? 0,
+              msg('অতিরিক্ত Holiday OT', 'Extra Holiday OT')
+            )
+          : Number(existingAdj?.extraHolidayOtHours ?? 0);
+        const attendanceBonusOverride = canManageBonus
+          ? item.attendanceBonusOverride !== null &&
+            item.attendanceBonusOverride !== undefined &&
+            String(item.attendanceBonusOverride).trim() !== ''
+            ? assertNonNegativeNumber(item.attendanceBonusOverride, 'Attendance Bonus')
+            : null
+          : existingAdj?.attendanceBonusOverride ?? null;
+        const attendanceBonus = canManageBonus
+          ? attendanceBonusOverride !== null
+            ? attendanceBonusOverride
+            : assertNonNegativeNumber(item.attendanceBonus ?? 0, 'Attendance Bonus')
+          : Number(existingAdj?.attendanceBonus ?? 0);
+        const festivalBonus = canManageBonus
+          ? assertNonNegativeNumber(item.festivalBonus ?? 0, 'Festival Bonus')
+          : Number(existingAdj?.festivalBonus ?? 0);
+        const productionBonus = canManageBonus
+          ? assertNonNegativeNumber(item.productionBonus ?? 0, 'Production Bonus')
+          : Number(existingAdj?.productionBonus ?? 0);
+        const nightAllowance = canManageBonus
+          ? assertNonNegativeNumber(item.nightAllowance ?? 0, 'Night Allowance')
+          : Number(existingAdj?.nightAllowance ?? 0);
+        const otherBonus = canManageBonus
+          ? assertNonNegativeNumber(item.otherBonus ?? 0, 'Other Bonus')
+          : Number(existingAdj?.otherBonus ?? 0);
+        const otherDeduction = canManageBonus
+          ? assertNonNegativeNumber(item.otherDeduction ?? 0, 'Other Deduction')
+          : Number(existingAdj?.otherDeduction ?? 0);
+        const deductionNote = canManageBonus
+          ? sanitizeString(item.deductionNote, 200)
+          : String(existingAdj?.deductionNote || '');
+        return {
+          employeeId,
+          extraRegularOtHours,
+          extraHolidayOtHours,
+          attendanceBonus,
+          attendanceBonusOverride,
+          festivalBonus,
+          productionBonus,
+          nightAllowance,
+          otherBonus,
+          otherDeduction,
+          deductionNote,
+        };
+      });
+
+      db.exec('BEGIN');
+      try {
+        for (const r of validatedRows) {
+          upsertStmt.run(
+            monthKey,
+            r.employeeId,
+            r.extraRegularOtHours,
+            r.extraHolidayOtHours,
+            r.attendanceBonus,
+            r.attendanceBonusOverride,
+            r.festivalBonus,
+            r.productionBonus,
+            r.nightAllowance,
+            r.otherBonus,
+            r.otherDeduction,
+            r.deductionNote,
+            now
+          );
+        }
+        db.exec('COMMIT');
+      } catch (txErr) {
+        db.exec('ROLLBACK');
+        throw txErr;
+      }
+
+      refreshMonthHashIfUnlocked(monthKey);
+      res.json({
+        adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
+        updatedCount: validatedRows.length,
+      });
+    } catch (err) {
+      res.status(400).json({error: err instanceof Error ? err.message : msg('বাল্ক সমন্বয় সংরক্ষণ করা যায়নি।', 'Failed to save bulk adjustments.')});
+    }
+  });
+}

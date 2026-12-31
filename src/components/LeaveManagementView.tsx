@@ -7,13 +7,18 @@ import {
   CheckCircle2,
   Plus,
   Search,
-  Settings2,
+  SlidersHorizontal,
+  Tags,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
 import {useEffect, useMemo, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
+import CreateLeaveModal from './leave/CreateLeaveModal';
+import LeaveCarryForwardModal from './leave/LeaveCarryForwardModal';
+import LeaveQuotaModal from './leave/LeaveQuotaModal';
+import LeaveTypesModal from './leave/LeaveTypesModal';
 import {usePagination} from '../hooks/usePagination';
 import {
   type AnnualLeaveCarryForwardPreviewItem,
@@ -876,41 +881,41 @@ export default function LeaveManagementView({
           </p>
         </div>
         {canManage && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => {
                 setTypeError('');
                 setTypesOpen(true);
               }}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span>{isEn ? 'Leave Types' : 'ছুটির ধরন'}</span>
+              <Tags className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+              <span className="truncate">{isEn ? 'Leave Types' : 'ছুটির ধরন'}</span>
             </button>
             <button
               type="button"
               onClick={openQuotaModal}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span>{isEn ? 'Leave Quotas' : 'ছুটির কোটা'}</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+              <span className="truncate">{isEn ? 'Leave Quotas' : 'ছুটির কোটা'}</span>
             </button>
             <button
               type="button"
               onClick={openCarryForwardModal}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              <ArrowRightLeft className="h-3.5 w-3.5" />
-              <span>{isEn ? 'Carry Forward' : 'ছুটি ক্যারি-ফরওয়ার্ড'}</span>
+              <ArrowRightLeft className="h-3.5 w-3.5 text-teal-700 shrink-0" aria-hidden="true" />
+              <span className="truncate">{isEn ? 'Carry Forward' : 'ছুটি ক্যারি-ফরওয়ার্ড'}</span>
             </button>
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{isEn ? 'New Leave Entry' : 'নতুন ছুটি যুক্ত করুন'}</span>
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{isEn ? 'New Leave Entry' : 'নতুন ছুটি যুক্ত করুন'}</span>
             </button>
           </div>
         )}
@@ -985,11 +990,17 @@ export default function LeaveManagementView({
       {/* Sub-tabs & Filters */}
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1">
+          <div
+            role="tablist"
+            aria-label={isEn ? 'Leave Management Views' : 'ছুটি ব্যবস্থাপনা বিভাগ'}
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'requests'}
               onClick={() => setSubTab('requests')}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 subTab === 'requests' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -997,8 +1008,10 @@ export default function LeaveManagementView({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'balances'}
               onClick={() => setSubTab('balances')}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 subTab === 'balances' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1006,8 +1019,10 @@ export default function LeaveManagementView({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'credits'}
               onClick={() => setSubTab('credits')}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 subTab === 'credits' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1016,21 +1031,21 @@ export default function LeaveManagementView({
           </div>
 
           {subTab === 'requests' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 sm:w-56">
+            <div className="grid grid-cols-2 gap-2 w-full lg:w-auto sm:flex sm:flex-wrap sm:items-center">
+              <div className="relative col-span-2 sm:w-56">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={isEn ? 'Search ID, name, dept...' : 'আইডি, নাম বা বিভাগ...'}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+                  className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
                 />
               </div>
               <select
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value as 'all' | LeaveType)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                className="min-h-[38px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
               >
                 <option value="all">{isEn ? 'All Types' : 'সকল ধরন'}</option>
                 {effectiveLeaveTypes.map((lt) => (
@@ -1042,7 +1057,7 @@ export default function LeaveManagementView({
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as 'all' | LeaveStatus)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                className="min-h-[38px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
               >
                 <option value="all">{isEn ? 'All Status' : 'সকল অবস্থা'}</option>
                 <option value="pending">{isEn ? 'Pending' : 'অপেক্ষমাণ'}</option>
@@ -1903,7 +1918,7 @@ export default function LeaveManagementView({
                         <td className="px-3 py-2.5 text-slate-600">
                           <div>{c.reason || '—'}</div>
                           {c.sourceRef?.startsWith('att:') && (
-                            <div className="mt-0.5 text-[10px] font-medium text-cyan-800">
+                            <div className="mt-0.5 text-[11px] font-medium text-cyan-800">
                               {isEn ? 'Linked from Attendance' : 'হাজিরা থেকে স্বয়ংক্রিয়ভাবে যুক্ত'}
                             </div>
                           )}
@@ -1950,582 +1965,71 @@ export default function LeaveManagementView({
           </div>
         </div>
       )}
+      <CreateLeaveModal
+        open={createOpen}
+        isEn={isEn}
+        language={settings.language}
+        busy={busy}
+        activeEmployees={activeEmployees}
+        effectiveLeaveTypes={effectiveLeaveTypes}
+        formEmpId={formEmpId}
+        setFormEmpId={setFormEmpId}
+        formType={formType}
+        setFormType={setFormType}
+        formStartDate={formStartDate}
+        setFormStartDate={setFormStartDate}
+        formEndDate={formEndDate}
+        setFormEndDate={setFormEndDate}
+        formHalfDay={formHalfDay}
+        setFormHalfDay={setFormHalfDay}
+        formExcludeHolidays={formExcludeHolidays}
+        setFormExcludeHolidays={setFormExcludeHolidays}
+        daysPreview={daysPreview}
+        previewLoading={previewLoading}
+        selectedFormIsPaid={selectedFormIsPaid}
+        selectedBalance={selectedBalance}
+        formDaysCount={formDaysCount}
+        formReason={formReason}
+        setFormReason={setFormReason}
+        formAutoApprove={formAutoApprove}
+        setFormAutoApprove={setFormAutoApprove}
+        formSyncAttendance={formSyncAttendance}
+        setFormSyncAttendance={setFormSyncAttendance}
+        formError={formError}
+        onSubmit={handleCreateLeave}
+        onClose={() => setCreateOpen(false)}
+      />
 
-      {/* Create Leave Modal */}
-      {createOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-lg font-bold text-slate-900">
-                {isEn ? 'New Leave Request / Entry' : 'নতুন ছুটির আবেদন / এন্ট্রি'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      <LeaveQuotaModal
+        open={quotaOpen}
+        isEn={isEn}
+        selectedYear={selectedYear}
+        busy={busy}
+        qAnnual={qAnnual}
+        setQAnnual={setQAnnual}
+        qCasual={qCasual}
+        setQCasual={setQCasual}
+        qSick={qSick}
+        setQSick={setQSick}
+        quotaError={quotaError}
+        onSubmit={handleSaveQuota}
+        onClose={() => setQuotaOpen(false)}
+      />
 
-            <form onSubmit={handleCreateLeave} className="mt-4 space-y-4">
-              {formError && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                  {formError}
-                </div>
-              )}
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  {isEn ? 'Employee' : 'কর্মী'}
-                </label>
-                <SearchableWorkerSelect
-                  employees={activeEmployees}
-                  value={formEmpId}
-                  onChange={setFormEmpId}
-                  language={isEn ? 'en' : 'bn'}
-                  placeholder={isEn ? 'Select Employee' : 'কর্মী নির্বাচন করুন'}
-                  ariaLabel={isEn ? 'Employee' : 'কর্মী'}
-                />
-                {selectedBalance && (
-                  <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-slate-600">
-                    <span>
-                      {isEn ? 'Annual left:' : 'বার্ষিক বাকি:'}{' '}
-                      <strong className="font-mono-num text-teal-800">{selectedBalance.annualRemaining}</strong>
-                    </span>
-                    <span>
-                      {isEn ? 'Casual left:' : 'নৈমিত্তিক বাকি:'}{' '}
-                      <strong className="font-mono-num text-teal-800">{selectedBalance.casualRemaining}</strong>
-                    </span>
-                    <span>
-                      {isEn ? 'Sick left:' : 'অসুস্থতা বাকি:'}{' '}
-                      <strong className="font-mono-num text-teal-800">{selectedBalance.sickRemaining}</strong>
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  {isEn ? 'Leave Type' : 'ছুটির ধরন'}
-                </label>
-                <select
-                  value={formType}
-                  onChange={(e) => setFormType(e.target.value as LeaveType)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                >
-                  {effectiveLeaveTypes
-                    .filter((lt) => lt.isActive)
-                    .map((lt) => (
-                      <option key={lt.code} value={lt.code}>
-                        {isEn ? lt.nameEn : lt.nameBn || lt.nameEn}{' '}
-                        ({lt.isPaid ? (isEn ? 'Paid' : 'সবেতন') : isEn ? 'Unpaid' : 'বিনা বেতন'})
-                        {lt.genderRule !== 'all' ? ` · ${lt.genderRule}` : ''}
-                      </option>
-                    ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    {isEn ? 'Start Date' : 'শুরুর তারিখ'}
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={formStartDate}
-                    onChange={(e) => {
-                      setFormStartDate(e.target.value);
-                      if (formHalfDay || e.target.value > formEndDate) setFormEndDate(e.target.value);
-                    }}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono-num text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    {isEn ? 'End Date' : 'শেষ তারিখ'}
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    disabled={formHalfDay}
-                    min={formStartDate}
-                    value={formHalfDay ? formStartDate : formEndDate}
-                    onChange={(e) => setFormEndDate(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono-num text-sm text-slate-900 focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formHalfDay}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setFormHalfDay(next);
-                      if (next) setFormEndDate(formStartDate);
-                    }}
-                    className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                  />
-                  <span className="font-medium">
-                    {isEn ? 'Half-Day Leave (0.5 day)' : 'অর্ধ-দিবস ছুটি (০.৫ দিন)'}
-                  </span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formExcludeHolidays}
-                    onChange={(e) => setFormExcludeHolidays(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                  />
-                  <span>
-                    {isEn ? 'Exclude weekly/public holidays (W/G)' : 'সাপ্তাহিক ও সরকারি ছুটি (W/G) বাদ দিন'}
-                  </span>
-                </label>
-              </div>
-
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    {isEn ? 'Counted Leave Duration:' : 'গণনাকৃত ছুটি:'}{' '}
-                    <strong className="font-mono-num text-teal-800">
-                      {previewLoading
-                        ? '...'
-                        : daysPreview
-                          ? daysPreview.effectiveDays
-                          : formHalfDay
-                            ? 0.5
-                            : formDaysCount}
-                    </strong>{' '}
-                    {isEn ? 'day(s)' : 'দিন'}
-                  </span>
-                  {daysPreview && daysPreview.excludedHolidayDays > 0 && (
-                    <span className="font-mono-num text-slate-500">
-                      {isEn
-                        ? `${daysPreview.calendarDays} calendar · ${daysPreview.excludedHolidayDays} holiday(s) excluded`
-                        : `মোট ${daysPreview.calendarDays} দিন · ${daysPreview.excludedHolidayDays} দিন ছুটি বাদ`}
-                    </span>
-                  )}
-                </div>
-                {daysPreview && daysPreview.spansMultipleYears && (
-                  <div className="text-[11px] text-teal-800">
-                    {isEn ? 'Year split: ' : 'বছর অনুযায়ী বিভাজন: '}
-                    {daysPreview.yearlyBreakdown.map((y) => `${y.year}: ${y.days}d`).join(' · ')}
-                  </div>
-                )}
-                {daysPreview && daysPreview.exceedsQuota && (
-                  <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
-                    {formType === 'comp_off'
-                      ? isEn
-                        ? `Advance Comp-Off: balance will become ${daysPreview.remainingQuotaAfter} day(s) due (before: ${daysPreview.remainingQuotaBefore}d). Adjust automatically when working a weekly off, roster off, or public holiday.`
-                        : `অগ্রিম বদলি ছুটি: নতুন স্থিতি হবে ${daysPreview.remainingQuotaAfter} দিন পাওনা (বর্তমান: ${daysPreview.remainingQuotaBefore} দিন)। পরে সাপ্তাহিক, রোস্টার বা সরকারি ছুটিতে ডিউটি করলে স্বয়ংক্রিয়ভাবে সমন্বয় হবে।`
-                      : isEn
-                        ? `Quota exceeded by ${daysPreview.excessDays} day(s) (Remaining before: ${daysPreview.remainingQuotaBefore}d).`
-                        : `বার্ষিক কোটার চেয়ে ${daysPreview.excessDays} দিন বেশি হচ্ছে (বর্তমান বাকি: ${daysPreview.remainingQuotaBefore} দিন)।`}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  {isEn ? 'Reason (Optional)' : 'কারণ (ঐচ্ছিক)'}
-                </label>
-                <input
-                  type="text"
-                  maxLength={300}
-                  value={formReason}
-                  onChange={(e) => setFormReason(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                />
-              </div>
-
-              <div className="space-y-2 pt-1 text-xs text-slate-700">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formAutoApprove}
-                    onChange={(e) => setFormAutoApprove(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                  />
-                  <span>{isEn ? 'Approve immediately' : 'সরাসরি অনুমোদন করুন'}</span>
-                </label>
-                {formAutoApprove && (
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formSyncAttendance}
-                      onChange={(e) => setFormSyncAttendance(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                    />
-                    <span>
-                      {formHalfDay
-                        ? !selectedFormIsPaid
-                          ? isEn
-                            ? 'Auto-mark attendance as Half Day (H) for unpaid 0.5 day'
-                            : 'বিনা বেতনে ০.৫ দিনের জন্য হাজিরায় অর্ধ-দিবস (H) চিহ্নিত করুন'
-                          : isEn
-                            ? 'Keep Paid Half-Day balance only (attendance stays Present)'
-                            : 'সবেতন অর্ধ-দিবস হিসেবে ব্যালেন্স আপডেট হবে (হাজিরা P থাকবে)'
-                        : isEn
-                          ? `Auto-mark attendance as ${!selectedFormIsPaid ? 'Absent (A)' : 'Paid Leave (L)'} for unlocked months`
-                          : `হাজিরায় স্বয়ংক্রিয়ভাবে ${!selectedFormIsPaid ? 'অনুপস্থিত (A)' : 'সবেতন ছুটি (L)'} চিহ্নিত করুন`}
-                    </span>
-                  </label>
-                )}
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(false)}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  {isEn ? 'Cancel' : 'বাতিল'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy || (daysPreview !== null && daysPreview.effectiveDays <= 0)}
-                  className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
-                >
-                  {busy ? (isEn ? 'Saving...' : 'সংরক্ষণ হচ্ছে...') : isEn ? 'Save Leave' : 'সংরক্ষণ করুন'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Quota Settings Modal */}
-      {quotaOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-lg font-bold text-slate-900">
-                {isEn ? `Leave Quotas (${selectedYear})` : `${selectedYear} সালের ছুটির কোটা`}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setQuotaOpen(false)}
-                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveQuota} className="mt-4 space-y-4">
-              {quotaError && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                  {quotaError}
-                </div>
-              )}
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  {isEn ? 'Annual / Earned Leave Quota (days)' : 'বার্ষিক / অর্জিত ছুটি (দিন)'}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.5"
-                  required
-                  value={qAnnual}
-                  onChange={(e) => setQAnnual(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono-num text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  {isEn ? 'Casual Leave Quota (days)' : 'নৈমিত্তিক ছুটি (দিন)'}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.5"
-                  required
-                  value={qCasual}
-                  onChange={(e) => setQCasual(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono-num text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  {isEn ? 'Sick Leave Quota (days)' : 'অসুস্থতা ছুটি (দিন)'}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.5"
-                  required
-                  value={qSick}
-                  onChange={(e) => setQSick(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono-num text-sm"
-                />
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setQuotaOpen(false)}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  {isEn ? 'Cancel' : 'বাতিল'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
-                >
-                  {busy ? (isEn ? 'Saving...' : 'সংরক্ষণ হচ্ছে...') : isEn ? 'Save Quotas' : 'কোটা সংরক্ষণ'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Custom Leave Types Manager Modal */}
-      {typesOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">
-                {isEn ? 'Universal Leave Types Configuration' : 'কাস্টম ছুটির ধরন ব্যবস্থাপনা'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setTypesOpen(false)}
-                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {typeError && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                {typeError}
-              </div>
-            )}
-            <form onSubmit={handleSaveLeaveType} className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-3">
-              <div className="text-xs font-semibold text-slate-700">
-                {typeEditingId
-                  ? isEn ? 'Edit Leave Type' : 'ছুটির ধরন সম্পাদনা'
-                  : isEn ? 'Add New Leave Type' : 'নতুন ছুটির ধরন যোগ করুন'}
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-end">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    {isEn ? 'Code' : 'কোড'}
-                  </label>
-                  <input
-                    type="text"
-                    disabled={Boolean(typeEditingId)}
-                    value={typeForm.code}
-                    onChange={(e) => setTypeForm({...typeForm, code: e.target.value})}
-                    placeholder={isEn ? 'e.g., marriage' : 'যেমন marriage'}
-                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs disabled:bg-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    {isEn ? 'Name (English)' : 'নাম (ইংরেজি)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={typeForm.nameEn}
-                    onChange={(e) => setTypeForm({...typeForm, nameEn: e.target.value})}
-                    placeholder={isEn ? 'Name (English)' : 'নাম (ইংরেজি)'}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    {isEn ? 'Name (Bengali)' : 'নাম (বাংলা)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={typeForm.nameBn}
-                    onChange={(e) => setTypeForm({...typeForm, nameBn: e.target.value})}
-                    placeholder={isEn ? 'Name (Bengali)' : 'নাম (বাংলা)'}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    {isEn ? 'Default Quota (days)' : 'ডিফল্ট কোটা (দিন)'}
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    value={typeForm.defaultQuota}
-                    onChange={(e) => setTypeForm({...typeForm, defaultQuota: e.target.value})}
-                    placeholder="0"
-                    className="font-mono-num w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    {isEn ? 'Gender Rule' : 'লিঙ্গভিত্তিক নিয়ম'}
-                  </label>
-                  <select
-                    value={typeForm.genderRule}
-                    onChange={(e) =>
-                      setTypeForm({
-                        ...typeForm,
-                        genderRule:
-                          e.target.value === 'female' || e.target.value === 'male'
-                            ? e.target.value
-                            : 'all',
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                  >
-                    <option value="all">{isEn ? 'All Employees' : 'সকল কর্মী'}</option>
-                    <option value="female">{isEn ? 'Female Only' : 'শুধু মহিলা'}</option>
-                    <option value="male">{isEn ? 'Male Only' : 'শুধু পুরুষ'}</option>
-                  </select>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 pb-2 text-xs text-slate-700">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={typeForm.isPaid}
-                      onChange={(e) => setTypeForm({...typeForm, isPaid: e.target.checked})}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
-                    />
-                    {isEn ? 'Paid' : 'সবেতন'}
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={typeForm.allowHalfDay}
-                      onChange={(e) => setTypeForm({...typeForm, allowHalfDay: e.target.checked})}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
-                    />
-                    {isEn ? 'Half-day' : 'হাফ-ডে'}
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={typeForm.isActive}
-                      onChange={(e) => setTypeForm({...typeForm, isActive: e.target.checked})}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
-                    />
-                    {isEn ? 'Active' : 'সক্রিয়'}
-                  </label>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2">
-                {typeEditingId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTypeEditingId(null);
-                      setTypeForm({code: '', nameEn: '', nameBn: '', defaultQuota: '0', isPaid: true, genderRule: 'all', allowHalfDay: true, isActive: true});
-                    }}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700"
-                  >
-                    {isEn ? 'Cancel' : 'বাতিল'}
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
-                >
-                  {typeEditingId ? (isEn ? 'Update Type' : 'আপডেট') : isEn ? 'Add Type' : 'যোগ করুন'}
-                </button>
-              </div>
-            </form>
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 text-slate-600">
-                  <tr>
-                    <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Code' : 'কোড'}</th>
-                    <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Name' : 'নাম'}</th>
-                    <th className="border-b border-slate-200 px-3 py-2 text-center">{isEn ? 'Quota' : 'কোটা'}</th>
-                    <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Pay / Rule' : 'নিয়ম'}</th>
-                    <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'Actions' : 'অ্যাকশন'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {effectiveLeaveTypes.map((lt) => (
-                    <tr key={lt.code}>
-                      <td className="px-3 py-2 font-mono-num text-slate-700">{lt.code}</td>
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-slate-900">{lt.nameEn}</div>
-                        <div className="text-[11px] text-slate-500">{lt.nameBn}</div>
-                      </td>
-                      <td className="px-3 py-2 text-center font-mono-num">{lt.defaultQuota}</td>
-                      <td className="px-3 py-2 text-slate-600">
-                        {lt.isPaid ? (isEn ? 'Paid' : 'সবেতন') : isEn ? 'Unpaid' : 'বিনা বেতন'}
-                        {lt.genderRule !== 'all' ? ` · ${lt.genderRule}` : ''}
-                        {!lt.isActive ? ` · ${isEn ? 'Inactive' : 'বন্ধ'}` : ''}
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap">
-                        {lt.id ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTypeEditingId(lt.id || null);
-                                setTypeForm({
-                                  code: lt.code,
-                                  nameEn: lt.nameEn,
-                                  nameBn: lt.nameBn,
-                                  defaultQuota: String(lt.defaultQuota),
-                                  isPaid: lt.isPaid,
-                                  genderRule: lt.genderRule,
-                                  allowHalfDay: lt.allowHalfDay,
-                                  isActive: lt.isActive,
-                                });
-                              }}
-                              className="mr-2 text-teal-700 hover:underline"
-                            >
-                              {isEn ? 'Edit' : 'সম্পাদনা'}
-                            </button>
-                            {!lt.isSystem && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmAction({
-                                    id: lt.id!,
-                                    employeeName: isEn ? lt.nameEn : lt.nameBn || lt.nameEn,
-                                    action: 'delete_leave_type',
-                                  })
-                                }
-                                className="text-rose-600 hover:underline"
-                              >
-                                {isEn ? 'Delete' : 'মুছুন'}
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">{isEn ? 'System' : 'সিস্টেম'}</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+      <LeaveTypesModal
+        open={typesOpen}
+        isEn={isEn}
+        busy={busy}
+        effectiveLeaveTypes={effectiveLeaveTypes}
+        typeEditingId={typeEditingId}
+        setTypeEditingId={setTypeEditingId}
+        typeForm={typeForm}
+        setTypeForm={setTypeForm}
+        typeError={typeError}
+        onSubmit={handleSaveLeaveType}
+        onDeleteRequest={(id, name) => setConfirmAction({action: 'delete_leave_type', id, employeeName: name})}
+        onClose={() => setTypesOpen(false)}
+      />
 
       {/* Confirm Status / Delete */}
       <ConfirmDialog
@@ -2581,172 +2085,22 @@ export default function LeaveManagementView({
         onCancel={() => setConfirmAction(null)}
       />
 
-      {/* Annual Leave Carry-Forward Modal */}
-      {carryOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  {isEn
-                    ? `Annual Leave Carry-Forward (${carrySourceYear} → ${selectedYear})`
-                    : `বার্ষিক ছুটি ক্যারি-ফরওয়ার্ড (${carrySourceYear} → ${selectedYear})`}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {isEn
-                    ? `Carry unused Annual Leave balance from ${carrySourceYear} into ${selectedYear} as Annual Leave credit.`
-                    : `${carrySourceYear} সালের অব্যবহৃত বার্ষিক ছুটি ${selectedYear} সালের বার্ষিক ছুটির সাথে যোগ করুন।`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => !busy && setCarryOpen(false)}
-                aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? 'From Source Year' : 'পূর্ববর্তী বছর'}
-                </label>
-                <input
-                  type="number"
-                  value={carrySourceYear}
-                  min={2000}
-                  max={selectedYear - 1}
-                  onChange={(e) => setCarrySourceYear(Number(e.target.value) || selectedYear - 1)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 font-mono-num text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isEn ? 'Max Carry Cap (0 = All)' : 'সর্বোচ্চ সীমা (0 = সম্পূর্ণ)'}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  value={carryCap}
-                  onChange={(e) => setCarryCap(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 font-mono-num text-sm"
-                />
-              </div>
-              <div>
-                <button
-                  type="button"
-                  disabled={carryLoading}
-                  onClick={() => loadCarryForwardPreview(carrySourceYear, carryCap)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                >
-                  {carryLoading
-                    ? isEn ? 'Calculating...' : 'হিসাব হচ্ছে...'
-                    : isEn ? 'Refresh Preview' : 'হিসাব রিফ্রেশ করুন'}
-                </button>
-              </div>
-            </div>
-
-            {carryError && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                {carryError}
-              </div>
-            )}
-
-            {carryPreview && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                  <div>
-                    <span className="text-slate-500">{isEn ? 'Eligible Staff:' : 'যোগ্য কর্মী:'}</span>{' '}
-                    <strong className="font-mono-num text-slate-900">{carryPreview.eligibleCount}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">{isEn ? 'Days to Credit:' : 'মোট যোগ হবে:'}</span>{' '}
-                    <strong className="font-mono-num text-teal-800">{carryPreview.totalCarryDays} d</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">{isEn ? 'Already Credited:' : 'পূর্বে যুক্ত:'}</span>{' '}
-                    <strong className="font-mono-num text-slate-700">{carryPreview.alreadyAppliedCount}</strong>
-                  </div>
-                </div>
-
-                <div className="max-h-64 overflow-auto rounded-lg border border-slate-200">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead className="sticky top-0 bg-slate-50 font-semibold text-slate-600">
-                      <tr>
-                        <th className="border-b border-slate-200 px-3 py-2">{isEn ? 'Employee' : 'কর্মী'}</th>
-                        <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? `Unused (${carrySourceYear})` : `অবশিষ্ট (${carrySourceYear})`}</th>
-                        <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'Carry Days' : 'যোগ হবে'}</th>
-                        <th className="border-b border-slate-200 px-3 py-2 text-center">{isEn ? 'Status' : 'অবস্থা'}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {carryPreview.items.length === 0 ? (
-                        <tr>
-                          <td colSpan={4} className="px-3 py-6 text-center text-slate-500">
-                            {isEn ? 'No unused annual leave found for eligible active staff.' : 'অব্যবহৃত বার্ষিক ছুটি আছে এমন সক্রিয় কর্মী পাওয়া যায়নি।'}
-                          </td>
-                        </tr>
-                      ) : (
-                        carryPreview.items.map((item) => (
-                          <tr key={item.employeeId} className="hover:bg-slate-50">
-                            <td className="px-3 py-2">
-                              <span className="font-medium text-slate-900">{item.employeeName}</span>
-                              <span className="ml-1.5 font-mono-num text-slate-500">({item.employeeId})</span>
-                            </td>
-                            <td className="px-3 py-2 text-right font-mono-num text-slate-700">{item.sourceUnusedDays}</td>
-                            <td className="px-3 py-2 text-right font-mono-num font-semibold text-teal-800">+{item.carryDays}</td>
-                            <td className="px-3 py-2 text-center">
-                              {item.alreadyCarriedForward ? (
-                                <span className="text-[11px] font-medium text-slate-500">
-                                  {isEn ? 'Already Credited' : 'যুক্ত আছে'}
-                                </span>
-                              ) : (
-                                <span className="text-[11px] font-semibold text-emerald-700">
-                                  {isEn ? 'Ready' : 'প্রস্তুত'}
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setCarryOpen(false)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                {isEn ? 'Cancel' : 'বাতিল'}
-              </button>
-              <button
-                type="button"
-                disabled={busy || carryLoading || !carryPreview || carryPreview.eligibleCount === 0}
-                onClick={handleExecuteCarryForward}
-                className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-              >
-                {busy
-                  ? isEn ? 'Applying...' : 'সংরক্ষণ হচ্ছে...'
-                  : isEn
-                    ? `Credit ${carryPreview?.totalCarryDays || 0} Days to ${selectedYear}`
-                    : `${selectedYear} সালে ${carryPreview?.totalCarryDays || 0} দিন যোগ করুন`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <LeaveCarryForwardModal
+        open={carryOpen}
+        isEn={isEn}
+        selectedYear={selectedYear}
+        busy={busy}
+        carrySourceYear={carrySourceYear}
+        setCarrySourceYear={setCarrySourceYear}
+        carryCap={carryCap}
+        setCarryCap={setCarryCap}
+        carryLoading={carryLoading}
+        carryError={carryError}
+        carryPreview={carryPreview}
+        onLoadPreview={loadCarryForwardPreview}
+        onExecute={handleExecuteCarryForward}
+        onClose={() => setCarryOpen(false)}
+      />
     </div>
   );
 }

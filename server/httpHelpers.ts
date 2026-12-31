@@ -155,18 +155,23 @@ export function createGzipMiddleware() {
       if (!buf || buf.length < 1024) {
         return origSend(body);
       }
-      try {
-        const compressed = zlib.gzipSync(buf, {level: 6});
-        if (compressed.length < buf.length) {
+      zlib.gzip(buf, {level: 6}, (err, compressed) => {
+        if (res.destroyed || res.writableEnded || res.headersSent) {
+          return;
+        }
+        if (!err && compressed && compressed.length < buf.length) {
+          if (!contentType && typeof body === 'string') {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          }
           res.setHeader('Content-Encoding', 'gzip');
           res.setHeader('Vary', 'Accept-Encoding');
           res.setHeader('Content-Length', String(compressed.length));
-          return origSend(compressed);
+          origSend(compressed);
+          return;
         }
-      } catch {
-        // Fall back safely to uncompressed body
-      }
-      return origSend(body);
+        origSend(body);
+      });
+      return res;
     };
     next();
   };

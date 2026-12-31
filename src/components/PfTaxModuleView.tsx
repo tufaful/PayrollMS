@@ -260,13 +260,13 @@ export default function PfTaxModuleView({
                 role="tab"
                 aria-selected={subTab === id}
                 onClick={() => setSubTab(id)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                   subTab === id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${subTab === id ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
                 <span>{isEn ? en : bn}</span>
               </button>
             ))}

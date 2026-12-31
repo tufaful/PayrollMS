@@ -525,15 +525,21 @@ export default function UserManagementTab({
           </p>
         </div>
 
-        <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-lg bg-slate-100 p-1 self-stretch lg:self-auto">
+        <div
+          role="tablist"
+          aria-label={isEn ? 'User Management Sections' : 'ইউজার ম্যানেজমেন্ট বিভাগ'}
+          className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 self-stretch lg:self-auto"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'users'}
             onClick={() => {
               setSubTab('users');
               setErrorMsg('');
               setSuccessMsg('');
             }}
-            className={`min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate ${
+            className={`min-w-0 min-h-[36px] px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               subTab === 'users'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -544,12 +550,14 @@ export default function UserManagementTab({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'roles'}
             onClick={() => {
               setSubTab('roles');
               setErrorMsg('');
               setSuccessMsg('');
             }}
-            className={`min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate ${
+            className={`min-w-0 min-h-[36px] px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               subTab === 'roles'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -560,12 +568,14 @@ export default function UserManagementTab({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'security'}
             onClick={() => {
               setSubTab('security');
               setErrorMsg('');
               setSuccessMsg('');
             }}
-            className={`min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate ${
+            className={`min-w-0 min-h-[36px] px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors truncate cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
               subTab === 'security'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -699,15 +709,15 @@ export default function UserManagementTab({
 
           {/* Search, Filter Toolbar & Action Buttons */}
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center flex-1 min-w-0">
+              <div className="relative col-span-2 sm:w-56">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={isEn ? 'Search user, role, dept...' : 'ইউজার, রোল বা বিভাগ খুঁজুন...'}
-                  className="w-48 sm:w-56 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                  className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -715,7 +725,7 @@ export default function UserManagementTab({
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
                 aria-label={isEn ? 'Filter by role' : 'রোল অনুযায়ী ফিল্টার'}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+                className="min-h-[38px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
               >
                 <option value="ALL">{isEn ? 'All Roles' : 'সকল রোল'}</option>
                 {roles.map((r) => (
@@ -729,7 +739,7 @@ export default function UserManagementTab({
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as UserStatusFilter)}
                 aria-label={isEn ? 'Filter by status' : 'অবস্থা অনুযায়ী ফিল্টার'}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+                className="min-h-[38px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
               >
                 <option value="ALL">{isEn ? 'All Statuses' : 'সকল অবস্থা'}</option>
                 <option value="active">{isEn ? 'Active' : 'সক্রিয়'}</option>
@@ -745,7 +755,7 @@ export default function UserManagementTab({
                 value={twoFactorFilter}
                 onChange={(e) => setTwoFactorFilter(e.target.value as TwoFactorFilter)}
                 aria-label={isEn ? 'Filter by 2FA' : '২এফএ অনুযায়ী ফিল্টার'}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+                className="min-h-[38px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
               >
                 <option value="ALL">{isEn ? 'All 2FA' : 'সকল ২এফএ'}</option>
                 <option value="2fa_on">{isEn ? '2FA Enabled' : '২এফএ চালু'}</option>
@@ -757,7 +767,7 @@ export default function UserManagementTab({
                   value={deptFilter}
                   onChange={(e) => setDeptFilter(e.target.value)}
                   aria-label={isEn ? 'Filter by department scope' : 'ডিপার্টমেন্ট অনুযায়ী ফিল্টার'}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+                  className="min-h-[38px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
                 >
                   <option value="ALL">{isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}</option>
                   {departmentNames.map((dep) => (
@@ -772,38 +782,38 @@ export default function UserManagementTab({
                 <button
                   type="button"
                   onClick={clearAllFilters}
-                  className="px-2 py-1 text-xs font-medium text-teal-700 hover:underline whitespace-nowrap"
+                  className="col-span-2 justify-self-start sm:col-span-1 px-2 py-1 text-xs font-medium text-teal-700 hover:underline whitespace-nowrap"
                 >
                   {isEn ? 'Clear' : 'মুছুন'}
                 </button>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center shrink-0">
               <button
                 type="button"
                 onClick={loadUsersAndRoles}
                 disabled={loading}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
                 {isEn ? 'Refresh' : 'রিফ্রেশ'}
               </button>
               <button
                 type="button"
                 onClick={handleExportDirectoryCsv}
                 disabled={filteredUsers.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                <Download className="h-3.5 w-3.5" />
+                <Download className="h-3.5 w-3.5 shrink-0" />
                 {isEn ? 'Export CSV' : 'সিএসভি এক্সপোর্ট'}
               </button>
               <button
                 type="button"
                 onClick={openAddModal}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+                className="col-span-2 sm:col-span-1 inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-4 w-4 shrink-0" />
                 {isEn ? 'Add User' : 'নতুন ইউজার'}
               </button>
             </div>

@@ -740,44 +740,46 @@ export default function DailyInOutSheet({
         {/* Day Selector Bar */}
         <div className="flex flex-col gap-3 border-t border-slate-100 pt-3.5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-600">
+            <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
               {isEn ? 'Select Date:' : 'তারিখ নির্বাচন:'}
             </span>
-            <button
-              type="button"
-              disabled={selectedDay <= 1}
-              onClick={() => requestDayChange(selectedDay - 1)}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-              title={isEn ? 'Previous Day' : 'আগের দিন'}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <select
-              value={selectedDay}
-              onChange={(e) => requestDayChange(Number(e.target.value))}
-              className="font-mono-num rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
-            >
-              {Array.from({length: calStats.totalCalendarDays}, (_, i) => i + 1).map((d) => {
-                const dow = new Date(monthConfig.year, monthConfig.month - 1, d).getDay();
-                const isHol = monthConfig.weeklyHolidays.includes(dow);
-                return (
-                  <option key={d} value={d}>
-                    {isEn ? 'Day' : 'তারিখ'} {String(d).padStart(2, '0')} ·{' '}
-                    {(isEn ? ENGLISH_WEEKDAYS : BENGALI_WEEKDAYS)[dow]}
-                    {isHol ? (isEn ? ' (Off)' : ' (ছুটি)') : ''}
-                  </option>
-                );
-              })}
-            </select>
-            <button
-              type="button"
-              disabled={selectedDay >= calStats.totalCalendarDays}
-              onClick={() => requestDayChange(selectedDay + 1)}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-              title={isEn ? 'Next Day' : 'পরের দিন'}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={selectedDay <= 1}
+                onClick={() => requestDayChange(selectedDay - 1)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 shrink-0"
+                title={isEn ? 'Previous Day' : 'আগের দিন'}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <select
+                value={selectedDay}
+                onChange={(e) => requestDayChange(Number(e.target.value))}
+                className="font-mono-num min-h-[36px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+              >
+                {Array.from({length: calStats.totalCalendarDays}, (_, i) => i + 1).map((d) => {
+                  const dow = new Date(monthConfig.year, monthConfig.month - 1, d).getDay();
+                  const isHol = monthConfig.weeklyHolidays.includes(dow);
+                  return (
+                    <option key={d} value={d}>
+                      {isEn ? 'Day' : 'তারিখ'} {String(d).padStart(2, '0')} ·{' '}
+                      {(isEn ? ENGLISH_WEEKDAYS : BENGALI_WEEKDAYS)[dow]}
+                      {isHol ? (isEn ? ' (Off)' : ' (ছুটি)') : ''}
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                disabled={selectedDay >= calStats.totalCalendarDays}
+                onClick={() => requestDayChange(selectedDay + 1)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 shrink-0"
+                title={isEn ? 'Next Day' : 'পরের দিন'}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
             <span className="font-mono-num text-xs text-slate-500">
               {selectedDateYmd} · {selectedWeekday}
               {isMonthHoliday ? (isEn ? ' · Weekly Holiday' : ' · সাপ্তাহিক ছুটি') : ''}
@@ -890,8 +892,8 @@ export default function DailyInOutSheet({
         )}
 
         {/* Search, Dept & Shift Filter */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-          <div className="relative md:col-span-2">
+        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+          <div className="relative col-span-2">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -902,13 +904,13 @@ export default function DailyInOutSheet({
                   ? 'Search ID, punch card, name, or section...'
                   : 'আইডি, পাঞ্চ কার্ড, নাম বা লাইন খুঁজুন...'
               }
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
             />
           </div>
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}</option>
             {departments.map((d) => (
@@ -920,7 +922,7 @@ export default function DailyInOutSheet({
           <select
             value={shiftFilter}
             onChange={(e) => setShiftFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Shifts' : 'সকল শিফট'}</option>
             {shifts.map((s) => (

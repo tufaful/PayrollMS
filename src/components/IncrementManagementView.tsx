@@ -18,6 +18,7 @@ import {usePagination} from '../hooks/usePagination';
 import {formatBDT} from '../shared/formatters';
 import {
   calculateGrossSalary,
+  getEmployeeGradeVariance,
   round2,
   type AppSettings,
   type Department,
@@ -350,9 +351,9 @@ export default function IncrementManagementView({
           <button
             type="button"
             onClick={openModal}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-teal-800"
+            className="inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             <span>{isEn ? 'New Increment / Promotion' : 'নতুন ইনক্রিমেন্ট / পদোন্নতি'}</span>
           </button>
         )}
@@ -421,7 +422,7 @@ export default function IncrementManagementView({
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between no-print">
+      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between no-print">
         <div className="relative flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -429,14 +430,14 @@ export default function IncrementManagementView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={isEn ? 'Search employee, designation, reason...' : 'কর্মী, পদবি বা কারণ খুঁজুন...'}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as 'all' | IncrementChangeType)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="all">{isEn ? 'All Change Types' : 'সকল ধরন'}</option>
             <option value="increment">{isEn ? 'Salary Increment' : 'বেতন বৃদ্ধি'}</option>
@@ -447,7 +448,7 @@ export default function IncrementManagementView({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | IncrementStatus)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="all">{isEn ? 'All Status' : 'সকল অবস্থা'}</option>
             <option value="applied">{isEn ? 'Applied' : 'কার্যকর'}</option>
@@ -920,6 +921,32 @@ export default function IncrementManagementView({
                     </button>
                   ))}
                 </div>
+                {formGradeId && (() => {
+                  const selectedG = salaryGrades.find((g) => String(g.id) === formGradeId);
+                  if (!selectedG) return null;
+                  const gv = getEmployeeGradeVariance(
+                    {
+                      basicSalary: Number(formBasic) || 0,
+                      houseRent: Number(formHouseRent) || 0,
+                      medicalAllowance: Number(formMedical) || 0,
+                      transportAllowance: Number(formTransport) || 0,
+                      otherAllowance: Number(formOtherAllow) || 0,
+                    },
+                    selectedG
+                  );
+                  if (!gv?.hasCustomVariance) return null;
+                  return (
+                    <div className="w-full text-[11px] text-amber-700 font-medium">
+                      {gv.isAboveGrade
+                        ? isEn
+                          ? `Grade "${selectedG.gradeName}" stays linked · Marked as custom pay (+${formatBDT(gv.diffGross, settings.currency)} above grade).`
+                          : `"${selectedG.gradeName}" গ্রেড সংযুক্ত থাকবে · গ্রেডের চেয়ে +${formatBDT(gv.diffGross, settings.currency)} বেশি (কাস্টম/ইনক্রিমেন্ট বেতন হিসেবে চিহ্নিত থাকবে)।`
+                        : isEn
+                          ? `Grade "${selectedG.gradeName}" stays linked · Custom salary difference (${formatBDT(gv.diffGross, settings.currency)}).`
+                          : `"${selectedG.gradeName}" গ্রেড সংযুক্ত থাকবে · গ্রেড থেকে পার্থক্য (${formatBDT(gv.diffGross, settings.currency)})।`}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">

@@ -33,6 +33,7 @@ import {
   formatStructuredBankSummary,
   GENDER_OPTIONS,
   getDefaultOtEligibilityForCategory,
+  getEmployeeGradeVariance,
   normalizeStaffCategory,
   parseLegacyBankInfo,
   type AppSettings,
@@ -1362,14 +1363,57 @@ export default function EmployeeFormModal({
                 </div>
 
                 {selectedGrade ? (
-                  <div className="text-xs text-teal-800">
-                    <span className="font-semibold">{selectedGrade.gradeName}</span>{' '}
-                    {isEn ? 'selected:' : 'নির্বাচিত:'}{' '}
-                    {selectedGrade.designationHint ? `${selectedGrade.designationHint} · ` : ''}
-                    {isEn
-                      ? 'All salary components were auto-filled (you can adjust individual fields below if needed).'
-                      : 'সব বেতন-ভাতা অটো বসানো হয়েছে (প্রয়োজনে নিচের ঘরে পরিবর্তন করতে পারবেন)।'}
-                  </div>
+                  (() => {
+                    const formVariance = getEmployeeGradeVariance(
+                      {
+                        basicSalary: Number(form.basicSalary) || 0,
+                        houseRent: Number(form.houseRent) || 0,
+                        medicalAllowance: Number(form.medicalAllowance) || 0,
+                        transportAllowance: Number(form.transportAllowance) || 0,
+                        otherAllowance: Number(form.otherAllowance) || 0,
+                      },
+                      selectedGrade
+                    );
+                    if (formVariance?.hasCustomVariance) {
+                      return (
+                        <div className="text-xs text-slate-600">
+                          <span className="font-semibold text-slate-900">{selectedGrade.gradeName}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span
+                            className={`font-mono-num font-semibold ${
+                              formVariance.isAboveGrade
+                                ? 'text-amber-700'
+                                : formVariance.isBelowGrade
+                                  ? 'text-rose-600'
+                                  : 'text-slate-700'
+                            }`}
+                          >
+                            {formVariance.isAboveGrade
+                              ? isEn
+                                ? `Custom / Incremented Salary (+${formatBDT(formVariance.diffGross, settings.currency)} above grade)`
+                                : `কাস্টম / ইনক্রিমেন্ট বেতন (গ্রেডের চেয়ে +${formatBDT(formVariance.diffGross, settings.currency)} বেশি)`
+                              : formVariance.isBelowGrade
+                                ? isEn
+                                  ? `Custom Salary (${formatBDT(formVariance.diffGross, settings.currency)} vs grade)`
+                                  : `কাস্টম বেতন (গ্রেডের চেয়ে ${formatBDT(formVariance.diffGross, settings.currency)} কম)`
+                                : isEn
+                                  ? 'Custom Component Split (same gross as grade)'
+                                  : 'গ্রেডের সমান মোট বেতন, তবে উপাদান বিভাজন কাস্টম'}
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="text-xs text-teal-800">
+                        <span className="font-semibold">{selectedGrade.gradeName}</span>{' '}
+                        {isEn ? 'matched:' : 'সংযুক্ত:'}{' '}
+                        {selectedGrade.designationHint ? `${selectedGrade.designationHint} · ` : ''}
+                        {isEn
+                          ? 'Matches grade scale exactly (editable below for custom pay).'
+                          : 'বেতন-ভাতা গ্রেডের সমান রয়েছে (প্রয়োজনে নিচে পরিবর্তন করলে কাস্টম হিসেবে চিহ্নিত হবে)।'}
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div className="text-xs text-slate-500">
                     {isEn

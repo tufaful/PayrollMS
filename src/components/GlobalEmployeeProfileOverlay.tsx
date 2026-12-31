@@ -158,6 +158,7 @@ export default function GlobalEmployeeProfileOverlay({
   const isAdmin = (currentUser?.role || userRole) === 'admin';
 
   const canEditEmployee = isAdmin || hasModulePermission(effectivePermissions, 'employees', 'manage');
+  const canViewDocuments = isAdmin || hasModulePermission(effectivePermissions, 'employees', 'view');
   const canViewAttendance = isAdmin || hasModulePermission(effectivePermissions, 'attendance', 'view');
   const canViewLeaves = isAdmin || hasModulePermission(effectivePermissions, 'leaves', 'view');
   const canManageLeaves = isAdmin || hasModulePermission(effectivePermissions, 'leaves', 'manage');
@@ -1651,18 +1652,20 @@ export default function GlobalEmployeeProfileOverlay({
               </div>
 
               {/* Secure Employee Documents */}
-              <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
-                  <FileText className="h-4 w-4 text-teal-700" />
-                  {isEn ? 'Compliance Documents' : 'ডকুমেন্ট ও নথিপত্র'}
+              {canViewDocuments && (
+                <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                    <FileText className="h-4 w-4 text-teal-700" />
+                    {isEn ? 'Compliance Documents' : 'ডকুমেন্ট ও নথিপত্র'}
+                  </div>
+                  <EmployeeDocumentsPanel
+                    employeeId={employee.employeeId}
+                    settings={settings}
+                    canManage={canEditEmployee}
+                    compact
+                  />
                 </div>
-                <EmployeeDocumentsPanel
-                  employeeId={employee.employeeId}
-                  settings={settings}
-                  canManage={canEditEmployee}
-                  compact
-                />
-              </div>
+              )}
             </div>
           )}
         </div>

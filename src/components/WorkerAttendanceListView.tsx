@@ -433,29 +433,37 @@ export default function WorkerAttendanceListView({
               <span className="block text-[11px] font-semibold text-slate-500 mb-1">
                 {isEn ? 'Date Range Mode' : 'তারিখ নির্ধারণ মোড'}
               </span>
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <div
+                role="tablist"
+                aria-label={isEn ? 'Date Range Mode' : 'তারিখ নির্ধারণ মোড'}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={mode === 'month'}
                   onClick={() => setMode('month')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                     mode === 'month'
-                      ? 'bg-teal-700 text-white'
+                      ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Calendar className="h-3.5 w-3.5" />
+                  <Calendar className={`h-3.5 w-3.5 shrink-0 ${mode === 'month' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
                   {isEn ? 'Monthly' : 'মাসিক'}
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={mode === 'custom'}
                   onClick={() => setMode('custom')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                     mode === 'custom'
-                      ? 'bg-teal-700 text-white'
+                      ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <CalendarRange className="h-3.5 w-3.5" />
+                  <CalendarRange className={`h-3.5 w-3.5 shrink-0 ${mode === 'custom' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
                   {isEn ? 'Custom Dates' : 'কাস্টম তারিখ'}
                 </button>
               </div>
@@ -471,7 +479,7 @@ export default function WorkerAttendanceListView({
                   <select
                     value={month}
                     onChange={(e) => setMonth(Number(e.target.value))}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
+                    className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
                   >
                     {(settings.language === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map(
                       (mName, idx) => (
@@ -489,7 +497,7 @@ export default function WorkerAttendanceListView({
                   <select
                     value={year}
                     onChange={(e) => setYear(Number(e.target.value))}
-                    className="font-mono-num rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
+                    className="font-mono-num min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
                   >
                     {Array.from(
                       new Set([

@@ -176,8 +176,8 @@ export default function WorkerFilterBar({
 
   return (
     <div className={`space-y-3 ${className}`}>
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-        <div className="relative flex-1 min-w-0">
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2.5">
+        <div className="relative col-span-2 sm:flex-1 min-w-0">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
@@ -188,14 +188,14 @@ export default function WorkerFilterBar({
                 ? 'Search ID, punch card, name, line or designation...'
                 : 'আইডি, পাঞ্চ কার্ড, নাম, লাইন বা পদবি খুঁজুন...'
             }
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
           />
         </div>
 
         <select
           value={filters.deptFilter}
           onChange={(e) => onChange({...filters, deptFilter: e.target.value})}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none sm:w-52 shrink-0"
+          className="min-h-[40px] w-full min-w-0 sm:w-52 shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
         >
           <option value="ALL">{isEn ? 'All Departments' : 'সকল ডিপার্টমেন্ট'}</option>
           {departments.map((d) => (
@@ -209,7 +209,7 @@ export default function WorkerFilterBar({
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
             expanded || secondaryActiveCount > 0
               ? 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
               : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -231,11 +231,11 @@ export default function WorkerFilterBar({
       </div>
 
       {expanded && (
-        <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2 lg:grid-cols-4">
           <select
             value={filters.shiftFilter}
             onChange={(e) => onChange({...filters, shiftFilter: e.target.value})}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Shifts' : 'সকল শিফট'}</option>
             {shifts.map((s) => (
@@ -249,7 +249,7 @@ export default function WorkerFilterBar({
           <select
             value={filters.sectionFilter}
             onChange={(e) => onChange({...filters, sectionFilter: e.target.value})}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Sections / Lines' : 'সকল সেকশন / লাইন'}</option>
             {sections.map((sec) => (
@@ -264,7 +264,7 @@ export default function WorkerFilterBar({
             onChange={(e) =>
               onChange({...filters, categoryFilter: e.target.value as 'ALL' | StaffCategory})
             }
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Categories' : 'সকল বিভাগ (ক্যাটাগরি)'}</option>
             <option value="worker">{isEn ? 'Worker' : 'শ্রমিক (Worker)'}</option>
@@ -275,7 +275,7 @@ export default function WorkerFilterBar({
           <select
             value={filters.designationFilter}
             onChange={(e) => onChange({...filters, designationFilter: e.target.value})}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">{isEn ? 'All Designations' : 'সকল পদবি (Designation)'}</option>
             {designations.map((des) => (
@@ -289,7 +289,7 @@ export default function WorkerFilterBar({
             <select
               value={filters.conditionFilter}
               onChange={(e) => onChange({...filters, conditionFilter: e.target.value})}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none sm:col-span-2 lg:col-span-1"
+              className="col-span-2 lg:col-span-1 min-h-[40px] w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
             >
               <option value="ALL">{resolvedConditionDefault}</option>
               {conditionOptions.map((opt) => (

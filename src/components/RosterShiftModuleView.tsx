@@ -93,13 +93,13 @@ export default function RosterShiftModuleView({
               role="tab"
               aria-selected={subTab === 'roster'}
               onClick={() => setSubTab('roster')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 subTab === 'roster'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <CalendarRange className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+              <CalendarRange className={`h-3.5 w-3.5 shrink-0 ${subTab === 'roster' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
               <span>{isEn ? 'Duty Roster Calendar' : 'ডিউটি রোস্টার ক্যালেন্ডার'}</span>
             </button>
             <button
@@ -107,13 +107,13 @@ export default function RosterShiftModuleView({
               role="tab"
               aria-selected={subTab === 'shifts'}
               onClick={() => setSubTab('shifts')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 subTab === 'shifts'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Clock className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+              <Clock className={`h-3.5 w-3.5 shrink-0 ${subTab === 'shifts' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
               <span>
                 {canManageShifts
                   ? isEn

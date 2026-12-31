@@ -508,17 +508,17 @@ export default function LoanManagementView({
           </p>
         </div>
         {canManage && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 gap-2 w-full sm:w-auto sm:flex sm:items-center">
             <button
               type="button"
               disabled={monthConfig.isLocked || summary.unpostedDueCount === 0 || busy}
               onClick={() => setConfirmApplyMonth(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2 text-sm font-medium text-teal-800 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
             >
               {monthConfig.isLocked ? (
-                <Lock className="h-4 w-4" />
+                <Lock className="h-4 w-4 text-slate-500 shrink-0" />
               ) : (
-                <CalendarClock className="h-4 w-4" />
+                <CalendarClock className="h-4 w-4 text-teal-700 shrink-0" />
               )}
               <span>
                 {isEn
@@ -529,9 +529,9 @@ export default function LoanManagementView({
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-teal-800"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 shrink-0" />
               <span>{isEn ? 'New Advance / Loan' : 'নতুন অগ্রিম / লোন'}</span>
             </button>
           </div>
@@ -623,7 +623,7 @@ export default function LoanManagementView({
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -631,14 +631,14 @@ export default function LoanManagementView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={isEn ? 'Search ID, name, department, reason...' : 'আইডি, নাম, ডিপার্টমেন্ট বা কারণ খুঁজুন...'}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as 'all' | LoanType)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="all">{isEn ? 'All Types' : 'সকল ধরন'}</option>
             <option value="advance">{isEn ? 'Advance' : 'অগ্রিম বেতন'}</option>
@@ -647,7 +647,7 @@ export default function LoanManagementView({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | LoanStatus)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+            className="min-h-[40px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="all">{isEn ? 'All Status' : 'সকল অবস্থা'}</option>
             <option value="active">{isEn ? 'Active' : 'চলমান'}</option>

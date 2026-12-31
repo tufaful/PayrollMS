@@ -287,11 +287,11 @@ export default function MonthlySalarySettingsView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="grid grid-cols-2 gap-2.5 w-full sm:w-auto sm:flex sm:items-center sm:gap-3">
             <select
               value={selectedMonth}
               onChange={(e) => onChangeMonthYear(selectedYear, Number(e.target.value))}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800"
+              className="min-h-[40px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
             >
               {(isEn ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
                 <option key={mName} value={idx + 1}>
@@ -302,7 +302,7 @@ export default function MonthlySalarySettingsView({
             <select
               value={selectedYear}
               onChange={(e) => onChangeMonthYear(Number(e.target.value), selectedMonth)}
-              className="font-mono-num rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800"
+              className="font-mono-num min-h-[40px] w-full min-w-0 sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
             >
               {Array.from(
                 new Set([

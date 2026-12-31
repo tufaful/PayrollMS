@@ -451,7 +451,7 @@ export default function SalarySheetView({
         <div
           role="tablist"
           aria-label={isEn ? 'Salary Sheet Views' : 'বেতন শিট বিভাগ'}
-          className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 no-print"
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 no-print"
         >
           {(
             [
@@ -468,10 +468,10 @@ export default function SalarySheetView({
               role="tab"
               aria-selected={sheetSubTab === tab.id}
               onClick={() => setSheetSubTab(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
+              className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 sheetSubTab === tab.id
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {isEn ? tab.en : tab.bn}

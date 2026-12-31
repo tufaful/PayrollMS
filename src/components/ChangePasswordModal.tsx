@@ -355,15 +355,21 @@ export default function ChangePasswordModal({
 
         {/* Clean 2-tab switch when not forced password reset */}
         {canManage2fa && (
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+          <div
+            role="tablist"
+            aria-label={isEn ? 'Security Options' : 'নিরাপত্তা অপশন'}
+            className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'password'}
               onClick={() => {
                 setActiveTab('password');
                 setErrorMsg('');
                 setSuccessMsg('');
               }}
-              className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 activeTab === 'password'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -373,12 +379,14 @@ export default function ChangePasswordModal({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === '2fa'}
               onClick={() => {
                 setActiveTab('2fa');
                 setErrorMsg('');
                 setSuccessMsg('');
               }}
-              className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 activeTab === '2fa'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'

@@ -148,13 +148,13 @@ export default function PayrollAdjustmentsModuleView({
               role="tab"
               aria-selected={subTab === 'recurring'}
               onClick={() => setSubTab('recurring')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 subTab === 'recurring'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Layers className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+              <Layers className={`h-3.5 w-3.5 shrink-0 ${subTab === 'recurring' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
               <span>{isEn ? 'Recurring Items' : 'স্থায়ী ভাতা ও কর্তন'}</span>
             </button>
             <button
@@ -162,13 +162,13 @@ export default function PayrollAdjustmentsModuleView({
               role="tab"
               aria-selected={subTab === 'arrears'}
               onClick={() => setSubTab('arrears')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
                 subTab === 'arrears'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <CalendarClock className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+              <CalendarClock className={`h-3.5 w-3.5 shrink-0 ${subTab === 'arrears' ? 'text-teal-700' : 'text-slate-400'}`} aria-hidden="true" />
               <span>{isEn ? 'Salary Arrears' : 'বেতন বকেয়া'}</span>
             </button>
           </div>

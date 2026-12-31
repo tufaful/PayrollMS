@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import express, {type NextFunction, type Response} from 'express';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,11 +21,13 @@ import {
   LOGIN_CHALLENGE_TTL_MS,
   LOGIN_LOCKOUT_MS,
   MAX_FAILED_LOGIN_ATTEMPTS,
+  PASSWORD_RESET_TOKEN_TTL_MS,
   REAUTH_DESTRUCTIVE_TTL_MS,
   requireAnyPermission,
   requireAuth,
   requireReauth,
   signLoginChallengeToken,
+  signPasswordResetToken,
   signReauthToken,
   signTotpSetupToken,
   validatePasswordStrength,
@@ -32,22 +35,47 @@ import {
   verifyConstantTimePasscode,
   verifyLoginChallengeToken,
   verifyPassword,
+  verifyPasswordResetToken,
   verifyTotpCode,
   verifyTotpSetupToken,
   type AuthenticatedRequest,
 } from './server/auth.ts';
 import {
   addAuditLog,
+  addLeaveCredit,
+  addManualPfEntry,
+  applyDueScheduledIncrements,
+  applyIncrementRecord,
+  applyMonthLoanEmis,
+  applyMonthPfContributions,
   bulkAssignDefaultShiftAndOffDays,
   bumpDataRevision,
   clearFutureAttendance,
+  computeEmployeeLeaveBalances,
   computeMonthDataHash,
+  computeSettlementPreview,
   consumeLoginChallenge,
   countActiveAdmins,
   countUsers,
   countUsersWithRole,
+  createIncrementRecord,
+  createLeaveRequest,
+  createLoan,
   createLoginChallenge,
+  createSalaryArrear,
   db,
+  deleteEmployeeCascade,
+  deleteEmployeeDocument,
+  deleteIncrementRecord,
+  deleteLeaveCredit,
+  deleteLeaveRequest,
+  deleteLeaveType,
+  deleteLoanRepayment,
+  deletePfEntry,
+  deleteRecurringItem,
+  deleteSalaryArrear,
+  deleteSettlement,
+  EMPLOYEE_DOCS_DIR,
   ensureDepartmentsInitialized,
   ensureDesignationsInitialized,
   ensureSalaryGradesInitialized,
@@ -60,13 +88,23 @@ import {
   findUserById,
   findUserByUsername,
   getDatabaseResetSummary,
+  getEmployeeDocumentById,
+  getLeaveCreditById,
+  getLeaveQuotaConfig,
+  getLeaveRequestById,
+  getLoanById,
   getMonthAdjustments,
   getMonthAttendance,
   getMonthDisbursements,
+  getMonthLoanDeductionsMap,
   getMonthRosterEntries,
   getOnboardingStatus,
   getOrCreateMonthConfig,
   getPaymentMethodById,
+  getPfEntryById,
+  getRecurringItemById,
+  getSalaryArrearById,
+  getSettlementById,
   getSettings,
   getCurrentDataRevision,
   incrementLoginChallengeFailure,
@@ -74,33 +112,62 @@ import {
   listCompanyPaymentAccounts,
   listDepartments,
   listDesignations,
+  listEmployeeDocuments,
+  listEmployeeDocumentSummary,
   listEmployees,
+  listIncrements,
+  listLeaveCredits,
+  listLeaveRequests,
+  listLeaveTypes,
+  listLoans,
   listLoginHistory,
   listPaymentMethods,
+  listPfLedger,
+  listRecurringItems,
   listRoles,
+  listSalaryArrears,
   listSalaryGrades,
   listSecurityAuditLogs,
+  listSettlements,
   listShifts,
   listUsers,
   loadDemoDatabase,
+  rollbackMonthPayrollAdjustmentsTx,
+  LOG_DISPLAY_LIMITS,
   markOnboardingChoice,
   normalizeIdleTimeoutMinutes,
+  normalizeLatePolicyConfig,
+  normalizePfConfig,
   normalizeRolePermissions,
   normalizeShiftColor,
+  normalizeTaxConfig,
   parseAllowedDepartments,
   parseDefaultOffDays,
+  postPendingArrearsForMonth,
+  previewLeaveRequestDays,
   readValidatedSqliteBackup,
+  recordLoanRepayment,
   recordLoginHistory,
   refreshMonthHashIfUnlocked,
   resetAllApplicationData,
   resetSalaryGradesToGazette2023,
+  resolveConfinedDocumentPath,
   restorePayrollDataPayload,
+  revertIncrementRecord,
   revokeAllSessionsForUser,
   revokeSessionByJti,
+  saveEmployeeDocument,
+  saveLeaveQuotaConfig,
+  saveLeaveType,
+  saveRecurringItem,
   saveSettings,
+  saveSettlement,
   seedInitialDataIfNeeded,
+  syncRenamedEmployeeIdTables,
   syncRosterToAttendanceAndNightAllowance,
   toAuthUser,
+  updateLeaveRequestStatus,
+  updateLoan,
   upsertDisbursementsBatch,
   type CustomResetCategories,
   type PayrollBackupData,
@@ -115,9 +182,11 @@ import {
 import {
   calculateAttendanceTimeMetrics,
   calculateEmployeeSalary,
+  computeRecurringTotalsForMonth,
   formatStructuredBankSummary,
   FULL_ADMIN_PERMISSIONS,
   getDaysInMonth,
+  getDefaultOtEligibilityForCategory,
   getMonthKey,
   hasModulePermission,
   normalizeStaffCategory,
@@ -139,6 +208,15 @@ import {
   type Employee,
   type EmployeeAttendanceLogRow,
   type EmployeeAttendanceLogSummary,
+  type EmployeeDocumentType,
+  type EmploymentType,
+  type IncrementChangeType,
+  type LeaveStatus,
+  type LeaveType,
+  type LoanRepaymentSource,
+  type LoanStatus,
+  type LoanType,
+  type MaritalStatus,
   type MonthConfig,
   type MonthlyAdjustment,
   type MultiMonthPayrollSummaryItem,
@@ -146,6 +224,7 @@ import {
   type PermissionModule,
   type RosterEntry,
   type SalaryGrade,
+  type SettlementSeparationType,
   type ShiftDefinition,
   type SingleDayAttendanceReportRow,
   type StaffCategory,
@@ -954,6 +1033,254 @@ app.post('/api/auth/login/2fa', (req, res) => {
   }
 });
 
+// Self-service Forgot Password via 2FA (works for all users including Admins when 2FA is enabled)
+app.post('/api/auth/forgot-password/verify-2fa', (req, res) => {
+  try {
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const isRecoveryMode = Boolean(req.body?.isRecoveryCode);
+    const meta = extractClientMeta(req);
+
+    if (!username || !code) {
+      res.status(400).json({
+        error: msg(
+          'অনুগ্রহ করে ইউজারনেম এবং যাচাইকরণ কোড লিখুন।',
+          'Please enter both your username and verification code.'
+        ),
+      });
+      return;
+    }
+
+    const rateKey = `pwreset:${meta.ipAddress || 'unknown'}`;
+    const rateStatus = isAuthRateLimited(rateKey);
+    if (rateStatus.limited) {
+      res.status(429).json({
+        error: msg(
+          `অতিরিক্ত ভুল চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। ${rateStatus.remainingMins} মিনিট পর আবার চেষ্টা করুন।`,
+          `Too many failed attempts. Please wait ${rateStatus.remainingMins} minute(s) and try again.`
+        ),
+      });
+      return;
+    }
+
+    const neutralError = msg(
+      'ইউজারনেম বা কোড সঠিক নয়, অথবা এই অ্যাকাউন্টে ২এফএ চালু নেই। সহায়তার জন্য অ্যাডমিনের সাথে যোগাযোগ করুন।',
+      'Invalid username or code, or 2FA is not enabled on this account. Contact an admin for assistance.'
+    );
+
+    const userRow = findUserByUsername(username);
+    if (!userRow || !userRow.isActive || !userRow.totpEnabled || !userRow.totpSecretEnc) {
+      recordAuthFailure(rateKey);
+      res.status(401).json({error: neutralError});
+      return;
+    }
+
+    if (userRow.lockedUntil) {
+      const lockExpiry = Date.parse(userRow.lockedUntil);
+      if (Number.isFinite(lockExpiry) && lockExpiry > Date.now()) {
+        const remainingMins = Math.max(1, Math.ceil((lockExpiry - Date.now()) / 60_000));
+        res.status(423).json({
+          error: msg(
+            `অ্যাকাউন্টটি সাময়িকভাবে লক করা আছে। ${remainingMins} মিনিট পর চেষ্টা করুন।`,
+            `Account temporarily locked. Try again in ${remainingMins} minute(s).`
+          ),
+        });
+        return;
+      }
+    }
+
+    const secret = decryptTotpSecret(userRow.totpSecretEnc);
+    if (!secret) {
+      res.status(500).json({error: msg('২এফএ যাচাই করা যায়নি।', 'Could not verify 2FA configuration.')});
+      return;
+    }
+
+    const cleanDigits = code.replace(/\s|-/g, '');
+    let verifiedViaTotp = false;
+    let verifiedViaBackup = false;
+    let nextBackupHashes = userRow.totpBackupCodesHash;
+
+    if (!isRecoveryMode && /^\d{6}$/.test(cleanDigits)) {
+      verifiedViaTotp = verifyTotpCode(secret, cleanDigits, 1);
+    } else {
+      const backupRes = verifyAndConsumeBackupCode(code, userRow.totpBackupCodesHash);
+      verifiedViaBackup = backupRes.matched;
+      nextBackupHashes = backupRes.remainingHashes;
+    }
+
+    if (!verifiedViaTotp && !verifiedViaBackup) {
+      recordAuthFailure(rateKey);
+      const nextAttempts =
+        userRow.lockedUntil && Date.parse(userRow.lockedUntil) <= Date.now()
+          ? 1
+          : userRow.failedLoginAttempts + 1;
+
+      if (nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+        const lockedUntil = new Date(Date.now() + LOGIN_LOCKOUT_MS).toISOString();
+        db.prepare('UPDATE users SET failedLoginAttempts = ?, lockedUntil = ? WHERE id = ?').run(
+          nextAttempts,
+          lockedUntil,
+          userRow.id
+        );
+        recordLoginHistory({
+          userId: userRow.id,
+          username: userRow.username,
+          eventType: 'ACCOUNT_LOCKED',
+          details: `Locked for 15 minutes after ${nextAttempts} failed password-reset 2FA attempts`,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        res.status(423).json({
+          error: msg(
+            'পরপর ৫ বার ভুল কোড দেওয়ার কারণে অ্যাকাউন্টটি ১৫ মিনিটের জন্য লক করা হয়েছে।',
+            'Account locked for 15 minutes after 5 consecutive failed verification attempts.'
+          ),
+        });
+        return;
+      }
+
+      db.prepare('UPDATE users SET failedLoginAttempts = ?, lockedUntil = NULL WHERE id = ?').run(
+        nextAttempts,
+        userRow.id
+      );
+      recordLoginHistory({
+        userId: userRow.id,
+        username: userRow.username,
+        eventType: 'LOGIN_FAILED',
+        details: `Invalid password-reset 2FA code (attempt ${nextAttempts} of ${MAX_FAILED_LOGIN_ATTEMPTS})`,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      res.status(401).json({error: neutralError});
+      return;
+    }
+
+    clearAuthFailures(rateKey);
+    const now = new Date().toISOString();
+    if (verifiedViaBackup) {
+      db.prepare(
+        'UPDATE users SET totpBackupCodesHash = ?, updatedAt = ? WHERE id = ?'
+      ).run(JSON.stringify(nextBackupHashes), now, userRow.id);
+      recordLoginHistory({
+        userId: userRow.id,
+        username: userRow.username,
+        eventType: 'TOTP_BACKUP_USED',
+        details: `Backup recovery code used for password reset (${nextBackupHashes.length} remaining)`,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+    }
+
+    const challengeId = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TOKEN_TTL_MS).toISOString();
+    createLoginChallenge({
+      id: challengeId,
+      userId: userRow.id,
+      username: userRow.username,
+      isEnvAdmin: false,
+      expiresAt,
+    });
+    const resetToken = signPasswordResetToken(challengeId, userRow.id);
+
+    res.json({
+      resetToken,
+      username: userRow.username,
+      usedRecoveryCode: verifiedViaBackup,
+      backupCodesRemaining: nextBackupHashes.length,
+    });
+  } catch {
+    res.status(500).json({error: msg('২এফএ যাচাই সম্পন্ন করা যায়নি।', 'Failed to verify 2FA code.')});
+  }
+});
+
+app.post('/api/auth/forgot-password/reset', (req, res) => {
+  try {
+    const resetToken = typeof req.body?.resetToken === 'string' ? req.body.resetToken.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    const meta = extractClientMeta(req);
+
+    if (!resetToken) {
+      res.status(400).json({
+        error: msg(
+          'পাসওয়ার্ড রিসেট সেশন মেয়াদোত্তীর্ণ হয়েছে। আবার শুরু করুন।',
+          'Password reset session expired or missing. Please start again.'
+        ),
+      });
+      return;
+    }
+
+    const pwCheck = validatePasswordStrength(newPassword);
+    if (!pwCheck.ok) {
+      res.status(400).json({error: pwCheck.message});
+      return;
+    }
+
+    const payload = verifyPasswordResetToken(resetToken);
+    const challenge = payload ? findActiveLoginChallenge(payload.cid) : null;
+    if (!payload || !challenge || challenge.userId !== payload.sub) {
+      res.status(401).json({
+        error: msg(
+          'রিসেট সেশনের মেয়াদ শেষ বা ইতিমধ্যে ব্যবহৃত হয়েছে। আবার ২এফএ যাচাই করুন।',
+          'Password reset session expired or already used. Please verify 2FA again.'
+        ),
+      });
+      return;
+    }
+
+    const userRow = findUserById(challenge.userId);
+    if (!userRow || !userRow.isActive || !userRow.totpEnabled) {
+      res.status(401).json({
+        error: msg('অ্যাকাউন্ট সক্রিয় নয় বা ২এফএ চালু নেই।', 'Account unavailable or 2FA not enabled.'),
+      });
+      return;
+    }
+
+    if (!consumeLoginChallenge(challenge.id)) {
+      res.status(401).json({
+        error: msg(
+          'এই রিসেট লিংকটি ইতিমধ্যে ব্যবহৃত হয়েছে।',
+          'This password reset session has already been used.'
+        ),
+      });
+      return;
+    }
+
+    const nextHash = hashPassword(newPassword);
+    const nextTokenVersion = userRow.tokenVersion + 1;
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE users
+       SET passwordHash = ?, mustChangePassword = 0, failedLoginAttempts = 0, lockedUntil = NULL, tokenVersion = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(nextHash, nextTokenVersion, now, userRow.id);
+
+    revokeAllSessionsForUser(userRow.id);
+
+    recordLoginHistory({
+      userId: userRow.id,
+      username: userRow.username,
+      eventType: 'PASSWORD_CHANGED',
+      details: 'Password reset via 2FA from sign-in screen',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'USER_PASSWORD_RESET_2FA',
+      msg(
+        `ইউজার ${userRow.username} ২এফএ যাচাই করে নিজেই পাসওয়ার্ড রিসেট করেছেন`,
+        `${userRow.username} reset their password via 2FA from the sign-in screen`
+      ),
+      userRow.username,
+      userRow.username
+    );
+
+    res.json({success: true});
+  } catch {
+    res.status(500).json({error: msg('পাসওয়ার্ড রিসেট সম্পন্ন করা যায়নি।', 'Failed to reset password.')});
+  }
+});
+
 // Centralized Authentication & Dynamic Module-Based RBAC for all /api/* routes
 function getRequiredChecksForRoute(
   method: string,
@@ -1018,6 +1345,71 @@ function getRequiredChecksForRoute(
     ];
   }
 
+  if (p === '/loans' && m === 'GET') {
+    return [
+      {module: 'loans', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/loans' || p.startsWith('/loans/')) {
+    return [{module: 'loans', level: 'manage'}];
+  }
+
+  if (p === '/leaves/preview-days' && m === 'POST') {
+    return [{module: 'leaves', level: 'view'}];
+  }
+  if ((p === '/leaves' || p.startsWith('/leaves/')) && m === 'GET') {
+    return [
+      {module: 'leaves', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/leaves' || p.startsWith('/leaves/')) {
+    return [{module: 'leaves', level: 'manage'}];
+  }
+
+  if ((p === '/increments' || p.startsWith('/increments/')) && m === 'GET') {
+    return [
+      {module: 'increments', level: 'view'},
+      {module: 'employees', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/increments' || p.startsWith('/increments/')) {
+    return [{module: 'increments', level: 'manage'}];
+  }
+
+  if ((p === '/settlements' || p.startsWith('/settlements/')) && m === 'GET') {
+    return [
+      {module: 'settlements', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/settlements' || p.startsWith('/settlements/')) {
+    return [{module: 'settlements', level: 'manage'}];
+  }
+  if ((p === '/leave-types' || p.startsWith('/leave-types/') || p === '/leave-credits' || p.startsWith('/leave-credits/')) && m === 'GET') {
+    return [
+      {module: 'leaves', level: 'view'},
+      {module: 'employees', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/leave-types' || p.startsWith('/leave-types/') || p === '/leave-credits' || p.startsWith('/leave-credits/')) {
+    return [{module: 'leaves', level: 'manage'}];
+  }
+  if ((p === '/recurring-items' || p.startsWith('/recurring-items/') || p === '/arrears' || p.startsWith('/arrears/') || p === '/pf-ledger' || p.startsWith('/pf-ledger/')) && m === 'GET') {
+    return [
+      {module: 'payroll', level: 'view'},
+      {module: 'employees', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/recurring-items' || p.startsWith('/recurring-items/') || p === '/arrears' || p.startsWith('/arrears/') || p === '/pf-ledger' || p.startsWith('/pf-ledger/')) {
+    return [{module: 'payroll', level: 'manage'}];
+  }
+
   if (p === '/employees' && m === 'GET') {
     return [
       {module: 'employees', level: 'view'},
@@ -1029,6 +1421,15 @@ function getRequiredChecksForRoute(
     ];
   }
   if (p === '/employees' || p.startsWith('/employees/')) {
+    return [{module: 'employees', level: 'manage'}];
+  }
+  if ((p === '/employee-documents' || /^\/employee-documents\/\d+\/download$/.test(p)) && m === 'GET') {
+    return [
+      {module: 'employees', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/employee-documents' || p.startsWith('/employee-documents/')) {
     return [{module: 'employees', level: 'manage'}];
   }
 
@@ -1078,8 +1479,34 @@ function getRequiredChecksForRoute(
   if (p === '/month-config' || p === '/month-config/toggle-lock') {
     return [{module: 'payroll', level: 'manage'}];
   }
-  if (p === '/month-config/selective') {
-    return [{module: 'system', level: 'manage'}];
+  if (
+    p === '/roles' ||
+    p.startsWith('/roles/') ||
+    p === '/users' ||
+    p.startsWith('/users/') ||
+    p === '/sessions' ||
+    p.startsWith('/sessions/') ||
+    p === '/security/logs'
+  ) {
+    return [{module: 'users_security', level: 'manage'}];
+  }
+  if (
+    p === '/month-config/selective' ||
+    p === '/backup' ||
+    p === '/backup/db' ||
+    p === '/restore' ||
+    p === '/restore/db' ||
+    p === '/system/reset-all' ||
+    p === '/system/custom-reset' ||
+    p === '/system/reset-summary'
+  ) {
+    return [{module: 'backup', level: 'manage'}];
+  }
+  if (p === '/system/onboarding/load-demo' || p === '/system/onboarding/skip') {
+    return [
+      {module: 'system', level: 'manage'},
+      {module: 'backup', level: 'manage'},
+    ];
   }
 
   if (p.startsWith('/employee-history/')) {
@@ -1663,7 +2090,7 @@ app.post('/api/auth/change-password', (req: AuthenticatedRequest, res) => {
 });
 
 // 0B. Custom Roles & Permission Matrix CRUD (System Admin)
-app.get('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]), (_req, res) => {
+app.get('/api/roles', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (_req, res) => {
   try {
     res.json({roles: listRoles()});
   } catch {
@@ -1671,7 +2098,7 @@ app.get('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]
   }
 });
 
-app.post('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.post('/api/roles', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const nameEn = sanitizeString(req.body?.nameEn, 60);
     const nameBn = sanitizeString(req.body?.nameBn, 60) || nameEn;
@@ -1727,7 +2154,7 @@ app.post('/api/roles', requireAnyPermission([{module: 'system', level: 'manage'}
   }
 });
 
-app.put('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.put('/api/roles/:id', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1774,7 +2201,7 @@ app.put('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manag
   }
 });
 
-app.delete('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.delete('/api/roles/:id', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1821,7 +2248,7 @@ app.delete('/api/roles/:id', requireAnyPermission([{module: 'system', level: 'ma
 });
 
 // 0C. Admin User & Access Control Management
-app.get('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]), (_req, res) => {
+app.get('/api/users', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (_req, res) => {
   try {
     res.json({users: listUsers(), roles: listRoles()});
   } catch {
@@ -1829,7 +2256,7 @@ app.get('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]
   }
 });
 
-app.post('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.post('/api/users', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const username = sanitizeString(req.body?.username, 40);
     const displayName = sanitizeString(req.body?.displayName, 100);
@@ -1913,7 +2340,7 @@ app.post('/api/users', requireAnyPermission([{module: 'system', level: 'manage'}
   }
 });
 
-app.put('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.put('/api/users/:id', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -2025,7 +2452,7 @@ app.put('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manag
   }
 });
 
-app.post('/api/users/:id/toggle-status', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/toggle-status', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -2079,7 +2506,7 @@ app.post('/api/users/:id/toggle-status', requireAnyPermission([{module: 'system'
   }
 });
 
-app.post('/api/users/:id/unlock', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/unlock', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
@@ -2106,7 +2533,7 @@ app.post('/api/users/:id/unlock', requireAnyPermission([{module: 'system', level
   }
 });
 
-app.post('/api/users/:id/force-password-reset', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/force-password-reset', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
@@ -2160,7 +2587,7 @@ app.post('/api/users/:id/force-password-reset', requireAnyPermission([{module: '
   }
 });
 
-app.post('/api/users/:id/reset-2fa', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/reset-2fa', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
@@ -2210,7 +2637,7 @@ app.post('/api/users/:id/reset-2fa', requireAnyPermission([{module: 'system', le
   }
 });
 
-app.post('/api/users/:id/revoke-sessions', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.post('/api/users/:id/revoke-sessions', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
@@ -2248,7 +2675,7 @@ app.post('/api/users/:id/revoke-sessions', requireAnyPermission([{module: 'syste
   }
 });
 
-app.delete('/api/users/:id', requireAnyPermission([{module: 'system', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
+app.delete('/api/users/:id', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -2295,7 +2722,7 @@ app.delete('/api/users/:id', requireAnyPermission([{module: 'system', level: 'ma
 });
 
 // 0D. Active Sessions & Security Logs (System Admin)
-app.get('/api/sessions', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.get('/api/sessions', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
   try {
     res.json({sessions: listActiveSessions(req.authSessionJti)});
   } catch {
@@ -2303,7 +2730,7 @@ app.get('/api/sessions', requireAnyPermission([{module: 'system', level: 'manage
   }
 });
 
-app.delete('/api/sessions/:jti', requireAnyPermission([{module: 'system', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+app.delete('/api/sessions/:jti', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
   try {
     const jti = sanitizeString(req.params.jti, 80);
     if (!jti) {
@@ -2349,11 +2776,20 @@ app.delete('/api/sessions/:jti', requireAnyPermission([{module: 'system', level:
   }
 });
 
-app.get('/api/security/logs', requireAnyPermission([{module: 'system', level: 'manage'}]), (_req, res) => {
+app.get('/api/security/logs', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req, res) => {
   try {
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(LOG_DISPLAY_LIMITS.securityLogsApi, Math.floor(rawLimit))
+        : LOG_DISPLAY_LIMITS.securityLogsApi;
+    const username = typeof req.query.username === 'string' ? req.query.username.trim().slice(0, 60) : '';
+    const rawUserId = Number(req.query.userId);
+    const userId = Number.isFinite(rawUserId) && rawUserId > 0 ? Math.floor(rawUserId) : null;
+
     res.json({
-      loginHistory: listLoginHistory(150),
-      securityAuditLogs: listSecurityAuditLogs(150),
+      loginHistory: listLoginHistory(limit, username || userId ? {userId, username} : undefined),
+      securityAuditLogs: listSecurityAuditLogs(limit, username ? {username} : undefined),
     });
   } catch {
     res.status(500).json({error: msg('সিকিউরিটি লগ লোড করা যায়নি।', 'Failed to load security logs.')});
@@ -2396,6 +2832,8 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
       hasModulePermission(perms, 'reports', 'view') ||
       hasModulePermission(perms, 'dashboard', 'view');
 
+    applyDueScheduledIncrements();
+
     const settings = getSettings();
     const departments = listDepartments();
     const designations = listDesignations();
@@ -2431,6 +2869,46 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
     const rawRoster = canSeeAttendance ? getMonthRosterEntries(monthKey) : [];
     const rawAdjustments = canSeeAdjustments ? getMonthAdjustments(monthKey) : [];
     const rawDisbursements = canSeePayrollOrReports ? getMonthDisbursements(monthKey) : [];
+    const canSeeLoans =
+      isAdmin ||
+      hasModulePermission(perms, 'loans', 'view') ||
+      hasModulePermission(perms, 'payroll', 'view') ||
+      hasModulePermission(perms, 'reports', 'view');
+    const canSeeLeaves =
+      isAdmin ||
+      hasModulePermission(perms, 'leaves', 'view') ||
+      hasModulePermission(perms, 'employees', 'view') ||
+      hasModulePermission(perms, 'reports', 'view');
+    const canSeeIncrements =
+      isAdmin ||
+      hasModulePermission(perms, 'increments', 'view') ||
+      hasModulePermission(perms, 'employees', 'view') ||
+      hasModulePermission(perms, 'reports', 'view');
+    const canSeeSettlements =
+      isAdmin ||
+      hasModulePermission(perms, 'settlements', 'view') ||
+      hasModulePermission(perms, 'employees', 'view') ||
+      hasModulePermission(perms, 'reports', 'view');
+
+    const rawLoans = canSeeLoans
+      ? listLoans({monthKey, includeRepayments: true})
+      : [];
+    const leaveQuota = canSeeLeaves ? getLeaveQuotaConfig(year) : undefined;
+    const rawLeaveRequests = canSeeLeaves ? listLeaveRequests(year) : [];
+    const leaveBalances = canSeeLeaves ? computeEmployeeLeaveBalances(year, scopedEmployees) : [];
+    const rawIncrements = canSeeIncrements ? listIncrements() : [];
+    const rawSettlements = canSeeSettlements ? listSettlements() : [];
+    const leaveTypes = canSeeLeaves ? listLeaveTypes(false) : [];
+    const rawLeaveCredits = canSeeLeaves ? listLeaveCredits({year}) : [];
+    const rawRecurringItems = canSeePayrollOrReports ? listRecurringItems() : [];
+    const rawSalaryArrears = canSeePayrollOrReports ? listSalaryArrears() : [];
+    const rawPfLedger = canSeePayrollOrReports || canSeeSettlements ? listPfLedger() : [];
+
+    const canSeeEmpDocs =
+      isAdmin ||
+      hasModulePermission(perms, 'employees', 'view') ||
+      hasModulePermission(perms, 'reports', 'view');
+    const rawEmpDocSummary = canSeeEmpDocs ? listEmployeeDocumentSummary() : [];
 
     const attendance = allowedEmpIds
       ? rawAttendance.filter((a) => allowedEmpIds.has(a.employeeId))
@@ -2444,26 +2922,56 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
     const disbursements = allowedEmpIds
       ? rawDisbursements.filter((d) => allowedEmpIds.has(d.employeeId))
       : rawDisbursements;
+    const loans = allowedEmpIds
+      ? rawLoans.filter((l) => allowedEmpIds.has(l.employeeId))
+      : rawLoans;
+    const leaveRequests = allowedEmpIds
+      ? rawLeaveRequests.filter((lr) => allowedEmpIds.has(lr.employeeId))
+      : rawLeaveRequests;
+    const leaveCredits = allowedEmpIds
+      ? rawLeaveCredits.filter((lc) => allowedEmpIds.has(lc.employeeId))
+      : rawLeaveCredits;
+    const increments = allowedEmpIds
+      ? rawIncrements.filter((inc) => allowedEmpIds.has(inc.employeeId))
+      : rawIncrements;
+    const settlements = allowedEmpIds
+      ? rawSettlements.filter((s) => allowedEmpIds.has(s.employeeId))
+      : rawSettlements;
+    const recurringItems = allowedEmpIds
+      ? rawRecurringItems.filter((ri) => allowedEmpIds.has(ri.employeeId))
+      : rawRecurringItems;
+    const salaryArrears = allowedEmpIds
+      ? rawSalaryArrears.filter((sa) => allowedEmpIds.has(sa.employeeId))
+      : rawSalaryArrears;
+    const pfLedger = allowedEmpIds
+      ? rawPfLedger.filter((pf) => allowedEmpIds.has(pf.employeeId))
+      : rawPfLedger;
+    const employeeDocumentSummary = allowedEmpIds
+      ? rawEmpDocSummary.filter((d) => allowedEmpIds.has(d.employeeId))
+      : rawEmpDocSummary;
 
     const canSeeSecurityLogs =
       isAdmin ||
-      hasModulePermission(perms, 'system', 'manage');
+      hasModulePermission(perms, 'users_security', 'manage');
     const auditLogs = canSeeSecurityLogs
       ? db
-          .prepare('SELECT id, monthKey, action, details, createdAt FROM audit_logs ORDER BY id DESC LIMIT 40')
-          .all()
+          .prepare('SELECT id, monthKey, action, details, createdAt FROM audit_logs ORDER BY id DESC LIMIT ?')
+          .all(LOG_DISPLAY_LIMITS.bootstrapAuditLogs)
       : db
           .prepare(
             `SELECT id, monthKey, action, details, createdAt
              FROM audit_logs
              WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
-             ORDER BY id DESC LIMIT 40`
+             ORDER BY id DESC LIMIT ?`
           )
-          .all();
+          .all(LOG_DISPLAY_LIMITS.bootstrapAuditLogs);
 
     const {revision, lastModifiedAt} = getCurrentDataRevision();
     const onboarding = getOnboardingStatus();
-    const canManageSystem = isAdmin || hasModulePermission(perms, 'system', 'manage');
+    const canManageSystem =
+      isAdmin ||
+      hasModulePermission(perms, 'backup', 'manage') ||
+      hasModulePermission(perms, 'system', 'manage');
     res.json({
       revision,
       lastModifiedAt,
@@ -2485,6 +2993,18 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
       rosterEntries,
       adjustments,
       disbursements,
+      loans,
+      leaveQuota,
+      leaveTypes,
+      leaveCredits,
+      leaveRequests,
+      leaveBalances,
+      increments,
+      settlements,
+      recurringItems,
+      salaryArrears,
+      pfLedger,
+      employeeDocumentSummary,
       auditLogs,
     });
   } catch (err) {
@@ -2640,7 +3160,46 @@ app.post('/api/employees', (req: AuthenticatedRequest, res) => {
       String(body.attendanceBonusAmount).trim() !== ''
         ? assertNonNegativeNumber(body.attendanceBonusAmount, msg('হাজিরা বোনাসের পরিমাণ', 'Attendance Bonus Amount'))
         : null;
-
+    const isPfEnrolled = body.isPfEnrolled !== false ? 1 : 0;
+    const isTaxExempt = body.isTaxExempt ? 1 : 0;
+    const monthlyTaxOverride =
+      body.monthlyTaxOverride !== null &&
+      body.monthlyTaxOverride !== undefined &&
+      String(body.monthlyTaxOverride).trim() !== ''
+        ? assertNonNegativeNumber(body.monthlyTaxOverride, msg('মাসিক কর নির্ধারণ', 'Monthly Tax Override'))
+        : null;
+    const isOvertimeEligible =
+      body.isOvertimeEligible === undefined
+        ? (getDefaultOtEligibilityForCategory(staffCategory) ? 1 : 0)
+        : (body.isOvertimeEligible ? 1 : 0);
+    const email = sanitizeString(body.email, 120);
+    const validMarital: MaritalStatus[] = ['', 'Single', 'Married', 'Divorced', 'Widowed'];
+    const maritalStatus: MaritalStatus = validMarital.includes(body.maritalStatus as MaritalStatus)
+      ? (body.maritalStatus as MaritalStatus)
+      : '';
+    const nationality = sanitizeString(body.nationality, 60);
+    const passportOrBirthNo = sanitizeString(body.passportOrBirthNo, 60);
+    const religion = sanitizeString(body.religion, 40);
+    const validEmpTypes: EmploymentType[] = ['permanent', 'probation', 'contractual', 'intern', 'part_time', 'daily_wage'];
+    const employmentType: EmploymentType = validEmpTypes.includes(body.employmentType as EmploymentType)
+      ? (body.employmentType as EmploymentType)
+      : 'permanent';
+    const confirmationDate = sanitizeString(body.confirmationDate, 20);
+    const contractEndDate = sanitizeString(body.contractEndDate, 20);
+    const noticePeriodDays =
+      body.noticePeriodDays !== null &&
+      body.noticePeriodDays !== undefined &&
+      String(body.noticePeriodDays).trim() !== ''
+        ? Math.min(365, Math.max(0, Math.floor(assertNonNegativeNumber(body.noticePeriodDays, msg('নোটিশ পিরিয়ড (দিন)', 'Notice Period (days)')))))
+        : null;
+    const workLocation = sanitizeString(body.workLocation, 100);
+    const rawManagerId = sanitizeString(body.reportingManagerId, 40);
+    const reportingManagerId =
+      rawManagerId && rawManagerId.toLowerCase() !== employeeId.toLowerCase() ? rawManagerId : '';
+    const tinNumber = sanitizeString(body.tinNumber, 40);
+    const taxZone = sanitizeString(body.taxZone, 60);
+    const pfJoinDate = sanitizeString(body.pfJoinDate, 20);
+    const pfMemberId = sanitizeString(body.pfMemberId, 60);
     const allPaymentMethods = listPaymentMethods();
     let paymentMethodId: number | null = null;
     if (body.paymentMethodId != null && Number.isInteger(Number(body.paymentMethodId)) && Number(body.paymentMethodId) > 0) {
@@ -2675,11 +3234,23 @@ app.post('/api/employees', (req: AuthenticatedRequest, res) => {
           staffCategory, salaryGradeId, defaultShiftId, defaultOffDays, department, designation, section, joiningDate, basicSalary, houseRent,
           medicalAllowance, transportAllowance, otherAllowance, bankInfo,
           paymentMethodId, bankName, branchName, accountHolderName, accountNumber, routingNumber,
-          isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount, status,
+          isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount,
+          isPfEnrolled, isTaxExempt, monthlyTaxOverride, isOvertimeEligible, status,
           photo, dob, gender, bloodGroup, emergencyContactName, emergencyContactMobile, emergencyContactRelation,
           nomineeName, nomineeRelation, nomineeMobile, nomineeNid, education, experienceDetails, punchCardId,
+          email, maritalStatus, nationality, passportOrBirthNo, religion,
+          employmentType, confirmationDate, contractEndDate, noticePeriodDays, workLocation, reportingManagerId,
+          tinNumber, taxZone, pfJoinDate, pfMemberId,
           createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?
+        )`
       )
       .run(
         employeeId,
@@ -2712,6 +3283,10 @@ app.post('/api/employees', (req: AuthenticatedRequest, res) => {
         isNightAllowanceEligible,
         isAttendanceBonusEligible,
         attendanceBonusAmount,
+        isPfEnrolled,
+        isTaxExempt,
+        monthlyTaxOverride,
+        isOvertimeEligible,
         status,
         photo,
         dob,
@@ -2727,6 +3302,21 @@ app.post('/api/employees', (req: AuthenticatedRequest, res) => {
         education,
         experienceDetails,
         punchCardId,
+        email,
+        maritalStatus,
+        nationality,
+        passportOrBirthNo,
+        religion,
+        employmentType,
+        confirmationDate,
+        contractEndDate,
+        noticePeriodDays,
+        workLocation,
+        reportingManagerId,
+        tinNumber,
+        taxZone,
+        pfJoinDate,
+        pfMemberId,
         now,
         now
       );
@@ -2867,7 +3457,54 @@ app.put('/api/employees/:id', (req: AuthenticatedRequest, res) => {
         : body.attendanceBonusAmount === null || String(body.attendanceBonusAmount).trim() === ''
           ? null
           : assertNonNegativeNumber(body.attendanceBonusAmount, msg('হাজিরা বোনাসের পরিমাণ', 'Attendance Bonus Amount'));
-
+    const isPfEnrolled =
+      body.isPfEnrolled === undefined
+        ? (current.isPfEnrolled !== false ? 1 : 0)
+        : (body.isPfEnrolled !== false ? 1 : 0);
+    const isTaxExempt =
+      body.isTaxExempt === undefined
+        ? (current.isTaxExempt ? 1 : 0)
+        : (body.isTaxExempt ? 1 : 0);
+    const monthlyTaxOverride =
+      body.monthlyTaxOverride === undefined
+        ? (current.monthlyTaxOverride ?? null)
+        : body.monthlyTaxOverride === null || String(body.monthlyTaxOverride).trim() === ''
+          ? null
+          : assertNonNegativeNumber(body.monthlyTaxOverride, msg('মাসিক কর নির্ধারণ', 'Monthly Tax Override'));
+    const isOvertimeEligible =
+      body.isOvertimeEligible === undefined
+        ? (current.isOvertimeEligible !== false && Number(current.isOvertimeEligible) !== 0 ? 1 : 0)
+        : (body.isOvertimeEligible ? 1 : 0);
+    const email = body.email !== undefined ? sanitizeString(body.email, 120) : (current.email || '');
+    const validMarital: MaritalStatus[] = ['', 'Single', 'Married', 'Divorced', 'Widowed'];
+    const maritalStatus: MaritalStatus =
+      body.maritalStatus === undefined
+        ? (validMarital.includes(current.maritalStatus as MaritalStatus) ? (current.maritalStatus as MaritalStatus) : '')
+        : (validMarital.includes(body.maritalStatus as MaritalStatus) ? (body.maritalStatus as MaritalStatus) : '');
+    const nationality = body.nationality !== undefined ? sanitizeString(body.nationality, 60) : (current.nationality || '');
+    const passportOrBirthNo = body.passportOrBirthNo !== undefined ? sanitizeString(body.passportOrBirthNo, 60) : (current.passportOrBirthNo || '');
+    const religion = body.religion !== undefined ? sanitizeString(body.religion, 40) : (current.religion || '');
+    const validEmpTypes: EmploymentType[] = ['permanent', 'probation', 'contractual', 'intern', 'part_time', 'daily_wage'];
+    const employmentType: EmploymentType =
+      body.employmentType === undefined
+        ? (validEmpTypes.includes(current.employmentType as EmploymentType) ? (current.employmentType as EmploymentType) : 'permanent')
+        : (validEmpTypes.includes(body.employmentType as EmploymentType) ? (body.employmentType as EmploymentType) : 'permanent');
+    const confirmationDate = body.confirmationDate !== undefined ? sanitizeString(body.confirmationDate, 20) : (current.confirmationDate || '');
+    const contractEndDate = body.contractEndDate !== undefined ? sanitizeString(body.contractEndDate, 20) : (current.contractEndDate || '');
+    const noticePeriodDays =
+      body.noticePeriodDays === undefined
+        ? (current.noticePeriodDays ?? null)
+        : body.noticePeriodDays === null || String(body.noticePeriodDays).trim() === ''
+          ? null
+          : Math.min(365, Math.max(0, Math.floor(assertNonNegativeNumber(body.noticePeriodDays, msg('নোটিশ পিরিয়ড (দিন)', 'Notice Period (days)')))));
+    const workLocation = body.workLocation !== undefined ? sanitizeString(body.workLocation, 100) : (current.workLocation || '');
+    const rawManagerId = body.reportingManagerId !== undefined ? sanitizeString(body.reportingManagerId, 40) : (current.reportingManagerId || '');
+    const reportingManagerId =
+      rawManagerId && rawManagerId.toLowerCase() !== employeeId.toLowerCase() ? rawManagerId : '';
+    const tinNumber = body.tinNumber !== undefined ? sanitizeString(body.tinNumber, 40) : (current.tinNumber || '');
+    const taxZone = body.taxZone !== undefined ? sanitizeString(body.taxZone, 60) : (current.taxZone || '');
+    const pfJoinDate = body.pfJoinDate !== undefined ? sanitizeString(body.pfJoinDate, 20) : (current.pfJoinDate || '');
+    const pfMemberId = body.pfMemberId !== undefined ? sanitizeString(body.pfMemberId, 60) : (current.pfMemberId || '');
     const allPaymentMethods = listPaymentMethods();
     let paymentMethodId: number | null =
       body.paymentMethodId === undefined
@@ -2916,7 +3553,6 @@ app.put('/api/employees/:id', (req: AuthenticatedRequest, res) => {
     );
 
     const now = new Date().toISOString();
-
     db.prepare(
       `UPDATE employees SET
         employeeId = ?, name = ?, guardianName = ?, mobile = ?, nidNumber = ?,
@@ -2926,10 +3562,15 @@ app.put('/api/employees/:id', (req: AuthenticatedRequest, res) => {
         medicalAllowance = ?, transportAllowance = ?, otherAllowance = ?, bankInfo = ?,
         paymentMethodId = ?, bankName = ?, branchName = ?, accountHolderName = ?, accountNumber = ?, routingNumber = ?,
         isNightAllowanceEligible = ?, isAttendanceBonusEligible = ?, attendanceBonusAmount = ?,
+        isPfEnrolled = ?, isTaxExempt = ?, monthlyTaxOverride = ?, isOvertimeEligible = ?,
         status = ?, photo = ?, dob = ?, gender = ?, bloodGroup = ?,
         emergencyContactName = ?, emergencyContactMobile = ?, emergencyContactRelation = ?,
         nomineeName = ?, nomineeRelation = ?, nomineeMobile = ?, nomineeNid = ?,
-        education = ?, experienceDetails = ?, punchCardId = ?, updatedAt = ?
+        education = ?, experienceDetails = ?, punchCardId = ?,
+        email = ?, maritalStatus = ?, nationality = ?, passportOrBirthNo = ?, religion = ?,
+        employmentType = ?, confirmationDate = ?, contractEndDate = ?, noticePeriodDays = ?, workLocation = ?, reportingManagerId = ?,
+        tinNumber = ?, taxZone = ?, pfJoinDate = ?, pfMemberId = ?,
+        updatedAt = ?
       WHERE id = ?`
     ).run(
       employeeId,
@@ -2962,6 +3603,10 @@ app.put('/api/employees/:id', (req: AuthenticatedRequest, res) => {
       isNightAllowanceEligible,
       isAttendanceBonusEligible,
       attendanceBonusAmount,
+      isPfEnrolled,
+      isTaxExempt,
+      monthlyTaxOverride,
+      isOvertimeEligible,
       status,
       photo,
       dob,
@@ -2977,9 +3622,77 @@ app.put('/api/employees/:id', (req: AuthenticatedRequest, res) => {
       education,
       experienceDetails,
       punchCardId,
+      email,
+      maritalStatus,
+      nationality,
+      passportOrBirthNo,
+      religion,
+      employmentType,
+      confirmationDate,
+      contractEndDate,
+      noticePeriodDays,
+      workLocation,
+      reportingManagerId,
+      tinNumber,
+      taxZone,
+      pfJoinDate,
+      pfMemberId,
       now,
       id
     );
+
+    if (current.employeeId !== employeeId) {
+      syncRenamedEmployeeIdTables(current.employeeId, employeeId);
+    }
+
+    const salaryChanged =
+      round2(Number(current.basicSalary) || 0) !== round2(basicSalary) ||
+      round2(Number(current.houseRent) || 0) !== round2(houseRent) ||
+      round2(Number(current.medicalAllowance) || 0) !== round2(medicalAllowance) ||
+      round2(Number(current.transportAllowance) || 0) !== round2(transportAllowance) ||
+      round2(Number(current.otherAllowance) || 0) !== round2(otherAllowance);
+    const roleChanged =
+      String(current.designation || '') !== designation ||
+      (current.salaryGradeId ?? null) !== salaryGradeId;
+    const deptChanged = String(current.department || '') !== department;
+
+    if (salaryChanged || roleChanged || deptChanged) {
+      const changeType: IncrementChangeType =
+        salaryChanged && roleChanged
+          ? 'both'
+          : roleChanged
+            ? 'promotion'
+            : salaryChanged
+              ? 'increment'
+              : 'transfer';
+      createIncrementRecord({
+        employeeId,
+        changeType,
+        effectiveDate: now.slice(0, 10),
+        newBasic: basicSalary,
+        newHouseRent: houseRent,
+        newMedical: medicalAllowance,
+        newTransport: transportAllowance,
+        newOtherAllowance: otherAllowance,
+        newDesignation: designation,
+        newDepartment: department,
+        newSalaryGradeId: salaryGradeId,
+        reason: 'Updated via Employee Profile',
+        applyToProfile: true,
+        skipEmployeeUpdate: true,
+        recordedBy: req.authUser?.username || '',
+        prevSnapshot: {
+          basicSalary: Number(current.basicSalary) || 0,
+          houseRent: Number(current.houseRent) || 0,
+          medicalAllowance: Number(current.medicalAllowance) || 0,
+          transportAllowance: Number(current.transportAllowance) || 0,
+          otherAllowance: Number(current.otherAllowance) || 0,
+          designation: String(current.designation || ''),
+          department: String(current.department || ''),
+          salaryGradeId: current.salaryGradeId ?? null,
+        },
+      });
+    }
 
     const updated = listEmployees().find((e) => e.id === id);
     res.json({employee: updated});
@@ -3004,7 +3717,7 @@ app.delete('/api/employees/:id', (req: AuthenticatedRequest, res) => {
     }
     if (!assertDepartmentAccess(req, res, current.department)) return;
 
-    db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+    deleteEmployeeCascade(id);
     addAuditLog(
       getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
       'EMPLOYEE_DELETE',
@@ -3013,6 +3726,246 @@ app.delete('/api/employees/:id', (req: AuthenticatedRequest, res) => {
     res.json({success: true});
   } catch {
     res.status(500).json({error: msg('শ্রমিক মুছতে সমস্যা হয়েছে।', 'Failed to delete employee.')});
+  }
+});
+
+// 2A-Docs. Secure Employee Document Uploads (Confined Disk Storage + Magic-Byte Check + RBAC)
+const MAX_EMPLOYEE_DOC_BYTES = 5 * 1024 * 1024;
+const ALLOWED_EMPLOYEE_DOC_TYPES: EmployeeDocumentType[] = [
+  'nid',
+  'passport',
+  'appointment_letter',
+  'etin',
+  'education_cert',
+  'medical_cert',
+  'other',
+];
+
+function detectAllowedDocumentType(buf: Buffer): {mimeType: string; ext: string} | null {
+  if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return {mimeType: 'application/pdf', ext: '.pdf'};
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return {mimeType: 'image/jpeg', ext: '.jpg'};
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return {mimeType: 'image/png', ext: '.png'};
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return {mimeType: 'image/webp', ext: '.webp'};
+  }
+  return null;
+}
+
+function sanitizeDownloadFilename(rawName: string, fallbackExt: string): string {
+  const base = path.basename(String(rawName || 'document')).replace(/[\r\n"\\/:*?<>|]+/g, '_').trim();
+  const clean = base.slice(0, 120) || `document${fallbackExt}`;
+  return clean.toLowerCase().endsWith(fallbackExt) ? clean : `${clean}${fallbackExt}`;
+}
+
+app.get('/api/employee-documents', (req: AuthenticatedRequest, res) => {
+  try {
+    const employeeId = sanitizeString(req.query.employeeId, 40);
+    if (!employeeId) {
+      res.status(400).json({error: msg('কর্মী আইডি প্রয়োজন।', 'Employee ID is required.')});
+      return;
+    }
+    const emp = db
+      .prepare('SELECT employeeId, department FROM employees WHERE employeeId = ?')
+      .get(employeeId) as {employeeId: string; department: string} | undefined;
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+    res.json({documents: listEmployeeDocuments(emp.employeeId)});
+  } catch {
+    res.status(500).json({error: msg('ডকুমেন্ট তালিকা লোড করা যায়নি।', 'Failed to load documents.')});
+  }
+});
+
+app.post('/api/employee-documents', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body as {
+      employeeId?: unknown;
+      docType?: unknown;
+      title?: unknown;
+      filename?: unknown;
+      contentBase64?: unknown;
+    };
+    const employeeId = sanitizeString(body.employeeId, 40);
+    if (!employeeId) {
+      res.status(400).json({error: msg('কর্মী আইডি প্রয়োজন।', 'Employee ID is required.')});
+      return;
+    }
+    const emp = db
+      .prepare('SELECT employeeId, name, department FROM employees WHERE employeeId = ?')
+      .get(employeeId) as {employeeId: string; name: string; department: string} | undefined;
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const rawDocType = sanitizeString(body.docType, 40) as EmployeeDocumentType;
+    const docType: EmployeeDocumentType = ALLOWED_EMPLOYEE_DOC_TYPES.includes(rawDocType)
+      ? rawDocType
+      : 'other';
+    const rawBase64 = typeof body.contentBase64 === 'string' ? body.contentBase64.trim() : '';
+    if (!rawBase64) {
+      res.status(400).json({error: msg('ফাইলের তথ্য পাওয়া যায়নি।', 'File content is required.')});
+      return;
+    }
+    const stripped = rawBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/=]+$/.test(stripped)) {
+      res.status(400).json({error: msg('অবৈধ ফাইল ফরম্যাট।', 'Invalid base64 file encoding.')});
+      return;
+    }
+    const buffer = Buffer.from(stripped, 'base64');
+    if (buffer.length === 0) {
+      res.status(400).json({error: msg('খালি ফাইল আপলোড করা যাবে না।', 'Empty files are not allowed.')});
+      return;
+    }
+    if (buffer.length > MAX_EMPLOYEE_DOC_BYTES) {
+      res.status(413).json({
+        error: msg('ফাইলের আকার সর্বোচ্চ ৫ এমবি হতে পারবে।', 'File size must not exceed 5 MB.'),
+      });
+      return;
+    }
+    const detected = detectAllowedDocumentType(buffer);
+    if (!detected) {
+      res.status(400).json({
+        error: msg(
+          'শুধুমাত্র PDF, JPG, PNG বা WEBP ফাইল আপলোড করা যাবে।',
+          'Only valid PDF, JPG, PNG, or WEBP files are allowed.'
+        ),
+      });
+      return;
+    }
+
+    const originalFilename = sanitizeDownloadFilename(
+      sanitizeString(body.filename, 140) || `document${detected.ext}`,
+      detected.ext
+    );
+    const title = sanitizeString(body.title, 120) || originalFilename;
+    const storedFilename = `${crypto.randomUUID()}${detected.ext}`;
+    fs.mkdirSync(EMPLOYEE_DOCS_DIR, {recursive: true});
+    const targetPath = resolveConfinedDocumentPath(storedFilename);
+    if (!targetPath) {
+      res.status(400).json({error: msg('নিরাপদ ফাইল পাথ তৈরি করা যায়নি।', 'Invalid document storage path.')});
+      return;
+    }
+    fs.writeFileSync(targetPath, buffer, {flag: 'wx'});
+
+    const doc = saveEmployeeDocument({
+      employeeId: emp.employeeId,
+      docType,
+      title,
+      originalFilename,
+      storedFilename,
+      mimeType: detected.mimeType,
+      sizeBytes: buffer.length,
+      uploadedBy: req.authUser?.username || '',
+    });
+
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'EMPLOYEE_DOC_UPLOAD',
+      msg(
+        `${emp.employeeId} (${emp.name})-এর ডকুমেন্ট আপলোড: ${title}`,
+        `Uploaded document for ${emp.employeeId} (${emp.name}): ${title}`
+      )
+    );
+    res.status(201).json({document: doc});
+  } catch {
+    res.status(500).json({error: msg('ডকুমেন্ট আপলোড করা যায়নি।', 'Failed to upload document.')});
+  }
+});
+
+app.get('/api/employee-documents/:id/download', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ ডকুমেন্ট আইডি।', 'Invalid document ID.')});
+      return;
+    }
+    const doc = getEmployeeDocumentById(id);
+    if (!doc) {
+      res.status(404).json({error: msg('ডকুমেন্ট পাওয়া যায়নি।', 'Document not found.')});
+      return;
+    }
+    const emp = db
+      .prepare('SELECT department FROM employees WHERE employeeId = ?')
+      .get(doc.employeeId) as {department: string} | undefined;
+    if (!emp) {
+      res.status(404).json({error: msg('সংশ্লিষ্ট কর্মী পাওয়া যায়নি।', 'Associated employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const resolvedPath = resolveConfinedDocumentPath(doc.storedFilename);
+    if (!resolvedPath || !fs.existsSync(resolvedPath)) {
+      res.status(404).json({error: msg('ফাইলটি সার্ভারে পাওয়া যায়নি।', 'Document file not found on server.')});
+      return;
+    }
+
+    const ext = path.extname(doc.storedFilename) || '';
+    const safeName = sanitizeDownloadFilename(doc.originalFilename, ext);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', doc.mimeType || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${safeName.replace(/[^A-Za-z0-9._ -]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+    );
+    fs.createReadStream(resolvedPath).pipe(res);
+  } catch {
+    res.status(500).json({error: msg('ডকুমেন্ট ডাউনলোড করা যায়নি।', 'Failed to download document.')});
+  }
+});
+
+app.delete('/api/employee-documents/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ ডকুমেন্ট আইডি।', 'Invalid document ID.')});
+      return;
+    }
+    const doc = getEmployeeDocumentById(id);
+    if (!doc) {
+      res.status(404).json({error: msg('ডকুমেন্ট পাওয়া যায়নি।', 'Document not found.')});
+      return;
+    }
+    const emp = db
+      .prepare('SELECT employeeId, name, department FROM employees WHERE employeeId = ?')
+      .get(doc.employeeId) as {employeeId: string; name: string; department: string} | undefined;
+    if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
+
+    deleteEmployeeDocument(id);
+    addAuditLog(
+      getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
+      'EMPLOYEE_DOC_DELETE',
+      msg(
+        `${doc.employeeId}-এর ডকুমেন্ট মুছে ফেলা হয়েছে: ${doc.title}`,
+        `Deleted document for ${doc.employeeId}: ${doc.title}`
+      )
+    );
+    res.json({success: true});
+  } catch {
+    res.status(500).json({error: msg('ডকুমেন্ট মুছে ফেলা যায়নি।', 'Failed to delete document.')});
   }
 });
 
@@ -4280,6 +5233,18 @@ app.put('/api/settings', (req, res) => {
             defaultFooterNote: sanitizeString(body.bankAdvice.defaultFooterNote, 300),
           }
         : currentSettings.bankAdvice,
+      taxConfig:
+        body.taxConfig !== undefined
+          ? normalizeTaxConfig(body.taxConfig)
+          : currentSettings.taxConfig,
+      pfConfig:
+        body.pfConfig !== undefined
+          ? normalizePfConfig(body.pfConfig)
+          : currentSettings.pfConfig,
+      latePolicyConfig:
+        body.latePolicyConfig !== undefined
+          ? normalizeLatePolicyConfig(body.latePolicyConfig)
+          : currentSettings.latePolicyConfig,
     });
 
     // Keep unlocked month configs synced with global defaultAttendanceBonus
@@ -4905,7 +5870,7 @@ app.put('/api/month-config', (req, res) => {
   }
 });
 
-app.post('/api/month-config/toggle-lock', requireReauth(), (req, res) => {
+app.post('/api/month-config/toggle-lock', requireReauth(), (req: AuthenticatedRequest, res) => {
   try {
     const year = Number(req.body.year);
     const month = Number(req.body.month);
@@ -4917,25 +5882,79 @@ app.post('/api/month-config/toggle-lock', requireReauth(), (req, res) => {
     const monthKey = getMonthKey(year, month);
     getOrCreateMonthConfig(year, month);
 
-    const hash = computeMonthDataHash(monthKey);
-    db.prepare('UPDATE month_configs SET isLocked = ?, dataHash = ?, updatedAt = ? WHERE monthKey = ?').run(
-      lock ? 1 : 0,
-      hash,
-      new Date().toISOString(),
-      monthKey
-    );
+    let autoPostedEmis = {postedCount: 0, totalAmount: 0, skippedCount: 0};
+    let autoPostedPf = {postedCount: 0, totalEmployeeShare: 0, totalEmployerShare: 0};
+    let autoPostedArrears = {postedCount: 0, totalAmount: 0};
+    const actor = req.authUser?.username || 'system';
 
-    addAuditLog(
-      monthKey,
-      lock ? 'MONTH_LOCKED' : 'MONTH_UNLOCKED',
-      lock
-        ? msg(`${monthKey} মাসের হিসাব চূড়ান্ত ও লক করা হয়েছে`, `Finalized and locked payroll for ${monthKey}`)
-        : msg(`${monthKey} মাসের হিসাব সম্পাদনার জন্য আনলক করা হয়েছে`, `Unlocked payroll for editing in ${monthKey}`)
-    );
+    db.exec('BEGIN');
+    try {
+      if (lock) {
+        autoPostedEmis = applyMonthLoanEmis(monthKey, actor, null, {useExistingTransaction: true});
+        if (autoPostedEmis.postedCount > 0) {
+          addAuditLog(
+            monthKey,
+            'LOAN_EMIS_AUTO_POSTED_ON_LOCK',
+            msg(
+              `${monthKey} লক করার পূর্বে স্বয়ংক্রিয়ভাবে ${autoPostedEmis.postedCount}টি লোনের কিস্তি (${autoPostedEmis.totalAmount}) সমন্বয় করা হয়েছে`,
+              `Auto-posted ${autoPostedEmis.postedCount} pending loan EMI(s) totaling ${autoPostedEmis.totalAmount} before locking ${monthKey}`
+            ),
+            req.authUser?.username || ''
+          );
+        }
+        autoPostedPf = applyMonthPfContributions(monthKey, actor);
+        if (autoPostedPf.postedCount > 0) {
+          addAuditLog(
+            monthKey,
+            'PF_AUTO_POSTED_ON_LOCK',
+            `Auto-posted PF contributions for ${autoPostedPf.postedCount} employee(s) (Emp: ${autoPostedPf.totalEmployeeShare}, Er: ${autoPostedPf.totalEmployerShare})`,
+            req.authUser?.username || ''
+          );
+        }
+        autoPostedArrears = postPendingArrearsForMonth(monthKey);
+        if (autoPostedArrears.postedCount > 0) {
+          addAuditLog(
+            monthKey,
+            'ARREARS_AUTO_POSTED_ON_LOCK',
+            `Auto-posted ${autoPostedArrears.postedCount} pending arrear(s) totaling ${autoPostedArrears.totalAmount}`,
+            req.authUser?.username || ''
+          );
+        }
+      }
 
-    res.json({monthConfig: getOrCreateMonthConfig(year, month)});
-  } catch {
-    res.status(400).json({error: msg('লক অবস্থা পরিবর্তন করা যায়নি।', 'Failed to toggle lock status.')});
+      const hash = computeMonthDataHash(monthKey);
+      db.prepare('UPDATE month_configs SET isLocked = ?, dataHash = ?, updatedAt = ? WHERE monthKey = ?').run(
+        lock ? 1 : 0,
+        hash,
+        new Date().toISOString(),
+        monthKey
+      );
+
+      addAuditLog(
+        monthKey,
+        lock ? 'MONTH_LOCKED' : 'MONTH_UNLOCKED',
+        lock
+          ? msg(`${monthKey} মাসের হিসাব চূড়ান্ত ও লক করা হয়েছে`, `Finalized and locked payroll for ${monthKey}`)
+          : msg(`${monthKey} মাসের হিসাব সম্পাদনার জন্য আনলক করা হয়েছে`, `Unlocked payroll for editing in ${monthKey}`),
+        req.authUser?.username || ''
+      );
+      db.exec('COMMIT');
+    } catch (txErr) {
+      db.exec('ROLLBACK');
+      throw txErr;
+    }
+
+    bumpDataRevision();
+    res.json({
+      monthConfig: getOrCreateMonthConfig(year, month),
+      autoPostedEmis,
+      autoPostedPf,
+      autoPostedArrears,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : msg('লক অবস্থা পরিবর্তন করা যায়নি।', 'Failed to toggle lock status.'),
+    });
   }
 });
 
@@ -6147,10 +7166,26 @@ app.get('/api/employee-history/:employeeId', (req: AuthenticatedRequest, res) =>
       const adj = db
         .prepare('SELECT * FROM monthly_adjustments WHERE monthKey = ? AND employeeId = ?')
         .get(monthKey, employeeId) as unknown as MonthlyAdjustment | undefined;
+      const loanDedMap = getMonthLoanDeductionsMap(monthKey);
+      const loanDeduction = loanDedMap.get(employeeId) ?? 0;
+      const appSettings = getSettings();
+      const recItems = listRecurringItems(employeeId);
+      const recTotals = computeRecurringTotalsForMonth(recItems, employee, monthKey);
+      const empArrears = listSalaryArrears({employeeId}).filter(
+        (a) => (a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey)
+      );
+      const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
 
       const calc = calculateEmployeeSalary(idx + 1, employee, cfg, att, adj, {
         rosterEntries,
         shifts,
+        loanDeduction,
+        recurringAllowance: recTotals.recurringAllowance,
+        recurringDeduction: recTotals.recurringDeduction,
+        arrearAmount,
+        taxConfig: appSettings.taxConfig,
+        pfConfig: appSettings.pfConfig,
+        latePolicyConfig: appSettings.latePolicyConfig,
       });
       return {
         monthKey,
@@ -6476,6 +7511,1193 @@ app.get('/api/employee-attendance-log', (req: AuthenticatedRequest, res) => {
   }
 });
 
+// 7b. Advance & Loan (EMI) Management Endpoints
+function isLoanMonthLocked(monthKey: string): boolean {
+  const parts = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!parts) return false;
+  const cfg = getOrCreateMonthConfig(Number(parts[1]), Number(parts[2]));
+  return Boolean(cfg.isLocked);
+}
+
+app.get('/api/loans', (req: AuthenticatedRequest, res) => {
+  try {
+    const rawYear = Number(req.query.year);
+    const rawMonth = Number(req.query.month);
+    const monthKey =
+      Number.isInteger(rawYear) &&
+      rawYear >= 2000 &&
+      rawYear <= 2100 &&
+      Number.isInteger(rawMonth) &&
+      rawMonth >= 1 &&
+      rawMonth <= 12
+        ? getMonthKey(rawYear, rawMonth)
+        : undefined;
+
+    const allLoans = listLoans({monthKey, includeRepayments: true});
+    const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : null;
+
+    let loans = allowedEmpIds ? allLoans.filter((l) => allowedEmpIds.has(l.employeeId)) : allLoans;
+
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    if (statusFilter && ['active', 'paused', 'paid', 'cancelled'].includes(statusFilter)) {
+      loans = loans.filter((l) => l.status === statusFilter);
+    }
+    const typeFilter = typeof req.query.type === 'string' ? req.query.type.trim() : '';
+    if (typeFilter && ['advance', 'loan'].includes(typeFilter)) {
+      loans = loans.filter((l) => l.loanType === typeFilter);
+    }
+
+    res.json({loans});
+  } catch (err) {
+    console.error('List loans error:', err);
+    res.status(500).json({error: msg('লোন ও অগ্রিম তালিকা লোড করা যায়নি।', 'Failed to load loans and advances.')});
+  }
+});
+
+app.post('/api/loans', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    if (!employeeId) {
+      res.status(400).json({error: msg('অনুগ্রহ করে একজন কর্মী নির্বাচন করুন।', 'Please select an employee.')});
+      return;
+    }
+
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!isDepartmentAllowed(req.authUser, emp.department)) {
+      res.status(403).json({error: msg('এই ডিপার্টমেন্টের কর্মীর জন্য অনুমতি নেই।', 'Access denied for this employee department.')});
+      return;
+    }
+
+    const loanType: LoanType = body.loanType === 'loan' ? 'loan' : 'advance';
+    const principalAmount = assertNonNegativeNumber(body.principalAmount, msg('মোট পরিমাণ', 'Principal Amount'));
+    const monthlyInstallment = assertNonNegativeNumber(body.monthlyInstallment, msg('মাসিক কিস্তি', 'Monthly Installment'));
+    if (principalAmount <= 0) {
+      res.status(400).json({error: msg('মোট পরিমাণ শূন্যের বেশি হতে হবে।', 'Principal amount must be greater than zero.')});
+      return;
+    }
+    if (monthlyInstallment <= 0) {
+      res.status(400).json({error: msg('মাসিক কিস্তি শূন্যের বেশি হতে হবে।', 'Monthly installment must be greater than zero.')});
+      return;
+    }
+    const startMonthKey = String(body.startMonthKey || '').trim();
+    if (!isValidMonthKey(startMonthKey)) {
+      res.status(400).json({error: msg('শুরুর মাস সঠিক ফরম্যাটে (YYYY-MM) দিন।', 'Start month must be in YYYY-MM format.')});
+      return;
+    }
+    const reason = String(body.reason || '').trim().slice(0, 300);
+
+    const created = createLoan({
+      employeeId,
+      loanType,
+      principalAmount,
+      monthlyInstallment,
+      startMonthKey,
+      reason,
+      createdBy: req.authUser?.username || '',
+    });
+
+    addAuditLog(
+      startMonthKey,
+      'LOAN_CREATED',
+      `${loanType === 'loan' ? 'Loan' : 'Advance'} of ${created.principalAmount} (EMI ${created.monthlyInstallment}) issued to ${employeeId}`,
+      req.authUser?.username || ''
+    );
+
+    res.status(201).json({loan: created});
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to create loan.';
+    res.status(400).json({error: message});
+  }
+});
+
+app.post('/api/loans/apply-month', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const monthKey = String(body.monthKey || '').trim();
+    if (!isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস (YYYY-MM) নির্বাচন করুন।', 'Valid month (YYYY-MM) is required.')});
+      return;
+    }
+    if (isLoanMonthLocked(monthKey)) {
+      res.status(409).json({error: msg('এই মাসটি লক করা আছে। কিস্তি পোস্ট করতে হলে আগে মাস আনলক করুন।', 'This month is locked. Unlock the month before posting EMIs.')});
+      return;
+    }
+
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts
+      ? new Set(filterEmployeesForUser(req.authUser, listEmployees()).map((e) => e.employeeId))
+      : null;
+
+    const result = applyMonthLoanEmis(monthKey, req.authUser?.username || '', allowedEmpIds);
+    if (result.postedCount > 0) {
+      addAuditLog(
+        monthKey,
+        'LOAN_EMIS_POSTED',
+        `Posted ${result.postedCount} monthly EMI repayment(s) totaling ${result.totalAmount} for ${monthKey}`,
+        req.authUser?.username || ''
+      );
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Apply month EMIs error:', err);
+    res.status(500).json({error: msg('মাসিক কিস্তি পোস্ট করা যায়নি।', 'Failed to post monthly EMIs.')});
+  }
+});
+
+app.put('/api/loans/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ লোন আইডি।', 'Invalid loan ID.')});
+      return;
+    }
+    const existing = getLoanById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('লোন বা অগ্রিম পাওয়া যায়নি।', 'Loan record not found.')});
+      return;
+    }
+    if (!isDepartmentAllowed(req.authUser, existing.department || '')) {
+      res.status(403).json({error: msg('এই ডিপার্টমেন্টের রেকর্ড সম্পাদনার অনুমতি নেই।', 'Access denied for this department.')});
+      return;
+    }
+
+    const body = req.body || {};
+    const patch: {
+      monthlyInstallment?: number;
+      startMonthKey?: string;
+      reason?: string;
+      status?: LoanStatus;
+    } = {};
+
+    if (body.monthlyInstallment !== undefined) {
+      const nextInst = assertNonNegativeNumber(body.monthlyInstallment, msg('মাসিক কিস্তি', 'Monthly Installment'));
+      if (nextInst <= 0) {
+        res.status(400).json({error: msg('মাসিক কিস্তি শূন্যের বেশি হতে হবে।', 'Monthly installment must be greater than zero.')});
+        return;
+      }
+      patch.monthlyInstallment = nextInst;
+    }
+    if (body.startMonthKey !== undefined) {
+      const mk = String(body.startMonthKey || '').trim();
+      if (!isValidMonthKey(mk)) {
+        res.status(400).json({error: msg('শুরুর মাস সঠিক ফরম্যাটে (YYYY-MM) দিন।', 'Start month must be in YYYY-MM format.')});
+        return;
+      }
+      patch.startMonthKey = mk;
+    }
+    if (body.reason !== undefined) {
+      patch.reason = String(body.reason || '').trim().slice(0, 300);
+    }
+    if (body.status !== undefined) {
+      const s = String(body.status);
+      if (!['active', 'paused', 'paid', 'cancelled'].includes(s)) {
+        res.status(400).json({error: msg('অবৈধ স্ট্যাটাস।', 'Invalid loan status.')});
+        return;
+      }
+      patch.status = s as LoanStatus;
+    }
+
+    const updated = updateLoan(id, patch);
+    if (!updated) {
+      res.status(404).json({error: msg('লোন রেকর্ড পাওয়া যায়নি।', 'Loan record not found.')});
+      return;
+    }
+
+    addAuditLog(
+      updated.startMonthKey,
+      'LOAN_UPDATED',
+      `Updated loan #${id} (${updated.employeeId}): status=${updated.status}, EMI=${updated.monthlyInstallment}`,
+      req.authUser?.username || ''
+    );
+    res.json({loan: updated});
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to update loan.';
+    res.status(400).json({error: message});
+  }
+});
+
+app.post('/api/loans/:id/repayments', (req: AuthenticatedRequest, res) => {
+  try {
+    const loanId = Number(req.params.id);
+    if (!Number.isInteger(loanId) || loanId <= 0) {
+      res.status(400).json({error: msg('অবৈধ লোন আইডি।', 'Invalid loan ID.')});
+      return;
+    }
+    const existing = getLoanById(loanId);
+    if (!existing) {
+      res.status(404).json({error: msg('লোন বা অগ্রিম পাওয়া যায়নি।', 'Loan record not found.')});
+      return;
+    }
+    if (!isDepartmentAllowed(req.authUser, existing.department || '')) {
+      res.status(403).json({error: msg('এই ডিপার্টমেন্টে পরিশোধ এন্ট্রির অনুমতি নেই।', 'Access denied for this department.')});
+      return;
+    }
+
+    const body = req.body || {};
+    const monthKey = String(body.monthKey || '').trim();
+    if (!isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস (YYYY-MM) নির্বাচন করুন।', 'Valid month (YYYY-MM) is required.')});
+      return;
+    }
+    const source: LoanRepaymentSource = body.source === 'payroll' ? 'payroll' : 'manual';
+    if (source === 'payroll' && isLoanMonthLocked(monthKey)) {
+      res.status(409).json({error: msg('এই মাসটি লক করা আছে। বেতন কর্তনের কিস্তি যোগ করতে আগে মাস আনলক করুন।', 'This month is locked. Unlock it before recording a payroll EMI.')});
+      return;
+    }
+    const amount = assertNonNegativeNumber(body.amount, msg('পরিশোধের পরিমাণ', 'Repayment Amount'));
+    if (amount <= 0) {
+      res.status(400).json({error: msg('পরিশোধের পরিমাণ শূন্যের বেশি হতে হবে।', 'Repayment amount must be greater than zero.')});
+      return;
+    }
+
+    const result = recordLoanRepayment({
+      loanId,
+      monthKey,
+      amount,
+      source,
+      paymentMethod: String(body.paymentMethod || (source === 'payroll' ? 'Salary Deduction' : 'Cash')),
+      note: String(body.note || ''),
+      recordedBy: req.authUser?.username || '',
+    });
+
+    addAuditLog(
+      monthKey,
+      'LOAN_REPAYMENT_RECORDED',
+      `Recorded ${source} repayment of ${result.repayment.amount} for loan #${loanId} (${existing.employeeId}), remaining=${result.loan.remainingBalance}`,
+      req.authUser?.username || ''
+    );
+
+    res.status(201).json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to record repayment.';
+    res.status(400).json({error: message});
+  }
+});
+
+app.delete('/api/loans/:id/repayments/:repaymentId', (req: AuthenticatedRequest, res) => {
+  try {
+    const loanId = Number(req.params.id);
+    const repaymentId = Number(req.params.repaymentId);
+    if (!Number.isInteger(loanId) || loanId <= 0 || !Number.isInteger(repaymentId) || repaymentId <= 0) {
+      res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid ID.')});
+      return;
+    }
+    const existing = getLoanById(loanId);
+    if (!existing) {
+      res.status(404).json({error: msg('লোন রেকর্ড পাওয়া যায়নি।', 'Loan record not found.')});
+      return;
+    }
+    if (!isDepartmentAllowed(req.authUser, existing.department || '')) {
+      res.status(403).json({error: msg('এই ডিপার্টমেন্টের রেকর্ড মুছতে অনুমতি নেই।', 'Access denied for this department.')});
+      return;
+    }
+
+    const rep = (existing.repayments || []).find((r) => r.id === repaymentId);
+    if (!rep) {
+      res.status(404).json({error: msg('পরিশোধের রেকর্ড পাওয়া যায়নি।', 'Repayment record not found.')});
+      return;
+    }
+    if (rep.source === 'payroll' && isLoanMonthLocked(rep.monthKey)) {
+      res.status(409).json({error: msg('লক করা মাসের বেতন কিস্তি বাতিল করা যাবে না।', 'Cannot undo a payroll EMI from a locked month.')});
+      return;
+    }
+
+    const updated = deleteLoanRepayment(loanId, repaymentId);
+    if (!updated) {
+      res.status(404).json({error: msg('পরিশোধের রেকর্ড পাওয়া যায়নি।', 'Repayment record not found.')});
+      return;
+    }
+
+    addAuditLog(
+      rep.monthKey,
+      'LOAN_REPAYMENT_UNDONE',
+      `Undid ${rep.source} repayment of ${rep.amount} from loan #${loanId} (${existing.employeeId})`,
+      req.authUser?.username || ''
+    );
+    res.json({loan: updated});
+  } catch (err) {
+    console.error('Delete loan repayment error:', err);
+    res.status(500).json({error: msg('পরিশোধের রেকর্ড বাতিল করা যায়নি।', 'Failed to undo repayment.')});
+  }
+});
+
+// 7b-2. Leave Management Endpoints
+app.get('/api/leaves', (req: AuthenticatedRequest, res) => {
+  try {
+    const rawYear = Number(req.query.year);
+    const year =
+      Number.isInteger(rawYear) && rawYear >= 2000 && rawYear <= 2100
+        ? rawYear
+        : new Date().getFullYear();
+
+    const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : null;
+
+    const quota = getLeaveQuotaConfig(year);
+    let requests = listLeaveRequests(year);
+    if (allowedEmpIds) {
+      requests = requests.filter((r) => allowedEmpIds.has(r.employeeId));
+    }
+    const balances = computeEmployeeLeaveBalances(year, scopedEmployees);
+    res.json({year, quota, requests, balances});
+  } catch (err) {
+    console.error('List leaves error:', err);
+    res.status(500).json({error: msg('ছুটির তথ্য লোড করা যায়নি।', 'Failed to load leave records.')});
+  }
+});
+
+app.put('/api/leaves/quotas', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const year = Number(body.year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      res.status(400).json({error: msg('সঠিক বছর নির্বাচন করুন।', 'Valid year is required.')});
+      return;
+    }
+    const annualQuota = assertNonNegativeNumber(body.annualQuota ?? 18, 'Annual Quota');
+    const casualQuota = assertNonNegativeNumber(body.casualQuota ?? 10, 'Casual Quota');
+    const sickQuota = assertNonNegativeNumber(body.sickQuota ?? 14, 'Sick Quota');
+
+    const quota = saveLeaveQuotaConfig({year, annualQuota, casualQuota, sickQuota});
+    addAuditLog(
+      getMonthKey(year, 1),
+      'LEAVE_QUOTA_UPDATED',
+      `Updated ${year} leave quotas: Annual=${quota.annualQuota}, Casual=${quota.casualQuota}, Sick=${quota.sickQuota}`,
+      req.authUser?.username || ''
+    );
+    res.json({quota});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('কোটা সংরক্ষণ করা যায়নি।', 'Failed to update leave quotas.')});
+  }
+});
+
+app.post('/api/leaves/preview-days', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const leaveType: LeaveType = String(body.leaveType || 'casual').trim().toLowerCase() || 'casual';
+    const startDate = String(body.startDate || '').trim();
+    const endDate = String(body.endDate || '').trim();
+    const isHalfDay = Boolean(body.isHalfDay);
+    const excludeHolidays = body.excludeHolidays !== false;
+
+    const preview = previewLeaveRequestDays({
+      employeeId,
+      leaveType,
+      startDate,
+      endDate,
+      isHalfDay,
+      excludeHolidays,
+    });
+    res.json({preview});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('দিন গণনা করা যায়নি।', 'Failed to preview leave days.')});
+  }
+});
+
+app.post('/api/leaves', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const leaveType: LeaveType = String(body.leaveType || 'casual').trim().toLowerCase() || 'casual';
+    const startDate = String(body.startDate || '').trim();
+    const endDate = String(body.endDate || '').trim();
+    const isHalfDay = Boolean(body.isHalfDay);
+    const excludeHolidays = body.excludeHolidays !== false;
+    const totalDays =
+      !isHalfDay && body.totalDays !== undefined && body.totalDays !== ''
+        ? assertNonNegativeNumber(body.totalDays, msg('ছুটির দিনসংখ্যা', 'Leave Days'))
+        : undefined;
+    const autoApprove = Boolean(body.autoApprove);
+    const syncAttendance = body.syncAttendance !== false;
+
+    const result = createLeaveRequest({
+      employeeId,
+      leaveType,
+      startDate,
+      endDate,
+      totalDays,
+      isHalfDay,
+      excludeHolidays,
+      reason: String(body.reason || ''),
+      autoApprove,
+      syncAttendance,
+      createdBy: req.authUser?.username || '',
+    });
+
+    addAuditLog(
+      startDate.slice(0, 7),
+      autoApprove ? 'LEAVE_APPROVED' : 'LEAVE_REQUESTED',
+      `${leaveType} leave (${startDate} to ${endDate}, ${result.leave.totalDays}d${isHalfDay ? ' half-day' : ''}) for ${employeeId} [${result.leave.status}]`,
+      req.authUser?.username || ''
+    );
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ছুটির আবেদন সংরক্ষণ করা যায়নি।', 'Failed to create leave request.')});
+  }
+});
+
+app.put('/api/leaves/:id/status', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid leave ID.')});
+      return;
+    }
+    const existing = getLeaveRequestById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('ছুটির আবেদন পাওয়া যায়নি।', 'Leave request not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, existing.department || '')) return;
+
+    const body = req.body || {};
+    const status = String(body.status || '') as LeaveStatus;
+    if (!['pending', 'approved', 'rejected', 'cancelled'].includes(status)) {
+      res.status(400).json({error: msg('অবৈধ স্ট্যাটাস।', 'Invalid leave status.')});
+      return;
+    }
+
+    const result = updateLeaveRequestStatus({
+      id,
+      status,
+      reviewNote: String(body.reviewNote || ''),
+      reviewedBy: req.authUser?.username || '',
+      syncAttendance: body.syncAttendance !== false,
+    });
+
+    addAuditLog(
+      existing.startDate.slice(0, 7),
+      `LEAVE_${status.toUpperCase()}`,
+      `Leave #${id} (${existing.employeeId}, ${existing.startDate}..${existing.endDate}) marked ${status}`,
+      req.authUser?.username || ''
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('স্ট্যাটাস আপডেট করা যায়নি।', 'Failed to update leave status.')});
+  }
+});
+
+app.delete('/api/leaves/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid leave ID.')});
+      return;
+    }
+    const existing = getLeaveRequestById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('ছুটির আবেদন পাওয়া যায়নি।', 'Leave request not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, existing.department || '')) return;
+
+    deleteLeaveRequest(id);
+    addAuditLog(
+      existing.startDate.slice(0, 7),
+      'LEAVE_DELETED',
+      `Deleted leave request #${id} (${existing.employeeId}, ${existing.startDate}..${existing.endDate})`,
+      req.authUser?.username || ''
+    );
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : msg('ছুটির আবেদন মুছা যায়নি।', 'Failed to delete leave request.'),
+    });
+  }
+});
+
+// 7b-3. Increment & Promotion History Endpoints
+app.get('/api/increments', (req: AuthenticatedRequest, res) => {
+  try {
+    applyDueScheduledIncrements();
+    const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : undefined;
+    const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : null;
+
+    let increments = listIncrements(employeeId || undefined);
+    if (allowedEmpIds) {
+      increments = increments.filter((inc) => allowedEmpIds.has(inc.employeeId));
+    }
+    res.json({increments});
+  } catch (err) {
+    console.error('List increments error:', err);
+    res.status(500).json({error: msg('ইনক্রিমেন্ট ও পদোন্নতি ইতিহাস লোড করা যায়নি।', 'Failed to load increment history.')});
+  }
+});
+
+app.post('/api/increments', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const rawType = String(body.changeType || 'increment');
+    const changeType: IncrementChangeType =
+      rawType === 'promotion' || rawType === 'both' || rawType === 'transfer'
+        ? rawType
+        : 'increment';
+    const effectiveDate = String(body.effectiveDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)) {
+      res.status(400).json({error: msg('সঠিক কার্যকর তারিখ (YYYY-MM-DD) দিন।', 'Effective date must be YYYY-MM-DD.')});
+      return;
+    }
+
+    const newBasic = assertNonNegativeNumber(body.newBasic ?? emp.basicSalary, 'New Basic Salary');
+    const newHouseRent = assertNonNegativeNumber(body.newHouseRent ?? emp.houseRent, 'New House Rent');
+    const newMedical = assertNonNegativeNumber(body.newMedical ?? emp.medicalAllowance, 'New Medical Allowance');
+    const newTransport = assertNonNegativeNumber(body.newTransport ?? emp.transportAllowance, 'New Transport Allowance');
+    const newOtherAllowance = assertNonNegativeNumber(body.newOtherAllowance ?? emp.otherAllowance, 'New Other Allowance');
+    const newDesignation = sanitizeString(body.newDesignation, 80) || emp.designation;
+    const newDepartment = sanitizeString(body.newDepartment, 80) || emp.department;
+    if (!assertDepartmentAccess(req, res, newDepartment)) return;
+
+    const newSalaryGradeId =
+      body.newSalaryGradeId != null && Number.isInteger(Number(body.newSalaryGradeId)) && Number(body.newSalaryGradeId) > 0
+        ? Number(body.newSalaryGradeId)
+        : emp.salaryGradeId ?? null;
+
+    const scheduleForEffectiveDate = Boolean(body.scheduleForEffectiveDate);
+    const applyToProfile = scheduleForEffectiveDate ? false : body.applyToProfile !== false;
+    const created = createIncrementRecord({
+      employeeId,
+      changeType,
+      effectiveDate,
+      newBasic,
+      newHouseRent,
+      newMedical,
+      newTransport,
+      newOtherAllowance,
+      newDesignation,
+      newDepartment,
+      newSalaryGradeId,
+      reason: String(body.reason || ''),
+      applyToProfile,
+      scheduleForEffectiveDate,
+      recordedBy: req.authUser?.username || '',
+    });
+
+    addAuditLog(
+      effectiveDate.slice(0, 7),
+      created.status === 'scheduled' ? 'EMPLOYEE_INCREMENT_SCHEDULED' : 'EMPLOYEE_INCREMENT_RECORDED',
+      `${created.status === 'scheduled' ? 'Scheduled' : 'Recorded'} ${changeType} for ${employeeId}: Gross ${created.prevGross} -> ${created.newGross}, Desig ${created.prevDesignation} -> ${created.newDesignation}`,
+      req.authUser?.username || ''
+    );
+    res.status(201).json({increment: created});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ইনক্রিমেন্ট রেকর্ড সংরক্ষণ করা যায়নি।', 'Failed to record increment/promotion.')});
+  }
+});
+
+app.post('/api/increments/:id/apply', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid ID.')});
+      return;
+    }
+    const existing = listIncrements().find((i) => i.id === id);
+    if (!existing) {
+      res.status(404).json({error: msg('রেকর্ড পাওয়া যায়নি।', 'Record not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, existing.department || existing.newDepartment || '')) return;
+
+    const updated = applyIncrementRecord(id);
+    addAuditLog(
+      updated.effectiveDate.slice(0, 7),
+      'EMPLOYEE_INCREMENT_APPLIED',
+      `Applied scheduled increment #${id} for ${updated.employeeId}`,
+      req.authUser?.username || ''
+    );
+    res.json({increment: updated});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ইনক্রিমেন্ট প্রয়োগ করা যায়নি।', 'Failed to apply scheduled increment.')});
+  }
+});
+
+app.post('/api/increments/:id/revert', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid ID.')});
+      return;
+    }
+    const existing = listIncrements().find((i) => i.id === id);
+    if (!existing) {
+      res.status(404).json({error: msg('রেকর্ড পাওয়া যায়নি।', 'Record not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, existing.department || existing.newDepartment || '')) return;
+
+    const updated = revertIncrementRecord(id);
+    addAuditLog(
+      updated.effectiveDate.slice(0, 7),
+      'EMPLOYEE_INCREMENT_REVERTED',
+      `Reverted increment #${id} for ${updated.employeeId}: Gross ${updated.newGross} -> ${updated.prevGross}`,
+      req.authUser?.username || ''
+    );
+    res.json({increment: updated});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ইনক্রিমেন্ট রিভার্ট করা যায়নি।', 'Failed to revert increment.')});
+  }
+});
+
+app.delete('/api/increments/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid ID.')});
+      return;
+    }
+    const item = listIncrements().find((i) => i.id === id);
+    if (!item) {
+      res.status(404).json({error: msg('রেকর্ড পাওয়া যায়নি।', 'Record not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, item.department || item.newDepartment || '')) return;
+
+    deleteIncrementRecord(id);
+    addAuditLog(
+      item.effectiveDate.slice(0, 7),
+      'EMPLOYEE_INCREMENT_DELETED',
+      `Deleted increment/promotion record #${id} for ${item.employeeId}`,
+      req.authUser?.username || ''
+    );
+    res.json({success: true});
+  } catch (err) {
+    res.status(500).json({error: msg('রেকর্ড মুছা যায়নি।', 'Failed to delete record.')});
+  }
+});
+
+// 7b-4. Full & Final Settlement Endpoints
+app.get('/api/settlements', (req: AuthenticatedRequest, res) => {
+  try {
+    const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : null;
+
+    let settlements = listSettlements();
+    if (allowedEmpIds) {
+      settlements = settlements.filter((s) => allowedEmpIds.has(s.employeeId));
+    }
+    res.json({settlements});
+  } catch (err) {
+    console.error('List settlements error:', err);
+    res.status(500).json({error: msg('চূড়ান্ত হিসাবের তালিকা লোড করা যায়নি।', 'Failed to load settlements.')});
+  }
+});
+
+app.get('/api/settlements/preview', (req: AuthenticatedRequest, res) => {
+  try {
+    const employeeId = String(req.query.employeeId || '').trim();
+    const lastWorkingDay = String(req.query.lastWorkingDay || '').trim();
+    const leaveEncashmentDivisor: 30 | 26 = Number(req.query.divisor) === 26 ? 26 : 30;
+    if (!employeeId || !lastWorkingDay) {
+      res.status(400).json({error: msg('কর্মী এবং শেষ কর্মদিবস নির্বাচন করুন।', 'Employee and last working day are required.')});
+      return;
+    }
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+    const preview = computeSettlementPreview(employeeId, lastWorkingDay, leaveEncashmentDivisor);
+    res.json({preview});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('হিসাব প্রিভিউ তৈরি করা যায়নি।', 'Failed to compute settlement preview.')});
+  }
+});
+
+app.post(
+  '/api/settlements',
+  (req: AuthenticatedRequest, res: Response, next: NextFunction) =>
+    req.body?.finalize ? requireReauth()(req, res, next) : next(),
+  (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const body = req.body || {};
+      const employeeId = String(body.employeeId || '').trim();
+      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      if (!emp) {
+        res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+        return;
+      }
+      if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+      const rawSep = String(body.separationType || 'resigned');
+      const separationType: SettlementSeparationType =
+        rawSep === 'terminated' || rawSep === 'retired' || rawSep === 'other' ? rawSep : 'resigned';
+      const leaveEncashmentDivisor: 30 | 26 = Number(body.leaveEncashmentDivisor) === 26 ? 26 : 30;
+
+      const saved = saveSettlement({
+        id: body.id ? Number(body.id) : undefined,
+        employeeId,
+        separationType,
+        lastWorkingDay: String(body.lastWorkingDay || '').trim(),
+        workedDaysInMonth: assertNonNegativeNumber(body.workedDaysInMonth ?? 0, 'Worked Days'),
+        payableDaysInMonth: assertNonNegativeNumber(body.payableDaysInMonth ?? 30, 'Payable Days'),
+        proRataBasic: assertNonNegativeNumber(body.proRataBasic ?? 0, 'Pro-rata Basic'),
+        proRataGross: assertNonNegativeNumber(body.proRataGross ?? 0, 'Pro-rata Salary'),
+        overtimeAmount: assertNonNegativeNumber(body.overtimeAmount ?? 0, 'Overtime Amount'),
+        bonusAmount: assertNonNegativeNumber(body.bonusAmount ?? 0, 'Bonus Amount'),
+        leaveEncashmentDays: assertNonNegativeNumber(body.leaveEncashmentDays ?? 0, 'Leave Encashment Days'),
+        leaveEncashmentDivisor,
+        leaveEncashmentAmount: assertNonNegativeNumber(body.leaveEncashmentAmount ?? 0, 'Leave Encashment'),
+        serviceBenefitAmount: assertNonNegativeNumber(body.serviceBenefitAmount ?? 0, 'Service Benefit'),
+        otherAddition: assertNonNegativeNumber(body.otherAddition ?? 0, 'Other Addition'),
+        pfPayoutAmount: assertNonNegativeNumber(body.pfPayoutAmount ?? 0, 'PF Payout'),
+        attendanceDeduction: assertNonNegativeNumber(body.attendanceDeduction ?? 0, 'Attendance Deduction'),
+        loanRecoveryAmount: assertNonNegativeNumber(body.loanRecoveryAmount ?? 0, 'Loan Recovery'),
+        otherDeduction: assertNonNegativeNumber(body.otherDeduction ?? 0, 'Other Deduction'),
+        note: String(body.note || ''),
+        finalize: Boolean(body.finalize),
+        settleLoans: body.settleLoans !== false,
+        settlePf: body.settlePf !== false,
+        deactivateEmployee: body.deactivateEmployee !== false,
+        actorUsername: req.authUser?.username || '',
+      });
+
+      addAuditLog(
+        saved.settlementMonthKey,
+        saved.status === 'finalized' ? 'SETTLEMENT_FINALIZED' : 'SETTLEMENT_SAVED',
+        `Full & Final Settlement #${saved.id} for ${saved.employeeId} (${saved.status}): Net=${saved.netPayable}, LoanRecovery=${saved.loanRecoveryAmount}`,
+        req.authUser?.username || ''
+      );
+      res.status(body.id ? 200 : 201).json({settlement: saved});
+    } catch (err) {
+      res.status(400).json({error: err instanceof Error ? err.message : msg('চূড়ান্ত হিসাব সংরক্ষণ করা যায়নি।', 'Failed to save settlement.')});
+    }
+  }
+);
+
+app.delete('/api/settlements/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: msg('অবৈধ আইডি।', 'Invalid ID.')});
+      return;
+    }
+    const existing = getSettlementById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('চূড়ান্ত হিসাব পাওয়া যায়নি।', 'Settlement not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, existing.department || '')) return;
+
+    deleteSettlement(id);
+    addAuditLog(
+      existing.settlementMonthKey,
+      'SETTLEMENT_DELETED',
+      `Deleted draft settlement #${id} for ${existing.employeeId}`,
+      req.authUser?.username || ''
+    );
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('চূড়ান্ত হিসাব মুছা যায়নি।', 'Failed to delete settlement.')});
+  }
+});
+
+// =========================================================================
+// 7b-2. Custom Leave Types & Credits
+// =========================================================================
+app.get('/api/leave-types', (req: AuthenticatedRequest, res) => {
+  try {
+    const activeOnly = req.query.activeOnly === '1' || req.query.activeOnly === 'true';
+    res.json({leaveTypes: listLeaveTypes(activeOnly)});
+  } catch (err) {
+    res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load leave types.'});
+  }
+});
+
+app.post('/api/leave-types', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const saved = saveLeaveType({
+      id: body.id ? Number(body.id) : undefined,
+      code: String(body.code || ''),
+      nameEn: String(body.nameEn || ''),
+      nameBn: String(body.nameBn || ''),
+      defaultQuota: assertNonNegativeNumber(body.defaultQuota ?? 0, 'Default Quota'),
+      isPaid: body.isPaid !== false,
+      genderRule: body.genderRule === 'female' || body.genderRule === 'male' ? body.genderRule : 'all',
+      allowHalfDay: body.allowHalfDay !== false,
+      isActive: body.isActive !== false,
+      sortOrder: body.sortOrder !== undefined ? Number(body.sortOrder) : undefined,
+    });
+    addAuditLog(new Date().toISOString().slice(0, 7), 'LEAVE_TYPE_SAVED', `Leave type ${saved.code} (${saved.nameEn}) saved`, req.authUser?.username || '');
+    res.status(body.id ? 200 : 201).json({leaveType: saved});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save leave type.'});
+  }
+});
+
+app.delete('/api/leave-types/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: 'Invalid ID.'});
+      return;
+    }
+    deleteLeaveType(id);
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete leave type.'});
+  }
+});
+
+app.get('/api/leave-credits', (req: AuthenticatedRequest, res) => {
+  try {
+    const year = req.query.year ? Number(req.query.year) : undefined;
+    const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+    const credits = listLeaveCredits({year, employeeId});
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    res.json({
+      credits: allowedDepts
+        ? credits.filter((c) => !c.department || isDepartmentAllowed(req.authUser, c.department))
+        : credits,
+    });
+  } catch (err) {
+    res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load leave credits.'});
+  }
+});
+
+app.post('/api/leave-credits', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+    const credit = addLeaveCredit({
+      employeeId,
+      year: Number(body.year) || new Date().getFullYear(),
+      leaveTypeCode: String(body.leaveTypeCode || 'comp_off'),
+      days: assertNonNegativeNumber(body.days, 'Credit Days'),
+      reason: String(body.reason || ''),
+      grantedBy: req.authUser?.username || '',
+    });
+    addAuditLog(`${credit.year}-01`, 'LEAVE_CREDIT_GRANTED', `Granted ${credit.days}d ${credit.leaveTypeCode} to ${employeeId}`, req.authUser?.username || '');
+    res.status(201).json({credit});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to grant leave credit.'});
+  }
+});
+
+app.delete('/api/leave-credits/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: 'Invalid ID.'});
+      return;
+    }
+    const existing = getLeaveCreditById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('ছুটি ক্রেডিট রেকর্ড পাওয়া যায়নি।', 'Leave credit record not found.')});
+      return;
+    }
+    if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+    deleteLeaveCredit(id);
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete leave credit.'});
+  }
+});
+
+// =========================================================================
+// 7b-3. Recurring Allowances & Deductions
+// =========================================================================
+app.get('/api/recurring-items', (req: AuthenticatedRequest, res) => {
+  try {
+    const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+    const items = listRecurringItems(employeeId);
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    res.json({
+      items: allowedDepts
+        ? items.filter((i) => !i.department || isDepartmentAllowed(req.authUser, i.department))
+        : items,
+    });
+  } catch (err) {
+    res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load recurring items.'});
+  }
+});
+
+app.post('/api/recurring-items', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+    const item = saveRecurringItem({
+      id: body.id ? Number(body.id) : undefined,
+      employeeId,
+      itemType: body.itemType === 'deduction' ? 'deduction' : 'allowance',
+      name: String(body.name || ''),
+      calcMode: body.calcMode === 'percent_basic' ? 'percent_basic' : 'fixed',
+      amount: assertNonNegativeNumber(body.amount, 'Amount'),
+      startMonthKey: String(body.startMonthKey || new Date().toISOString().slice(0, 7)),
+      endMonthKey: body.endMonthKey ? String(body.endMonthKey) : null,
+      isActive: body.isActive !== false,
+      note: String(body.note || ''),
+      actorUsername: req.authUser?.username || '',
+    });
+    addAuditLog(item.startMonthKey, 'RECURRING_ITEM_SAVED', `Recurring ${item.itemType} "${item.name}" (${item.amount}) for ${employeeId}`, req.authUser?.username || '');
+    res.status(body.id ? 200 : 201).json({item});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save recurring item.'});
+  }
+});
+
+app.delete('/api/recurring-items/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: 'Invalid ID.'});
+      return;
+    }
+    const existing = getRecurringItemById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('রিকারিং আইটেম পাওয়া যায়নি।', 'Recurring item not found.')});
+      return;
+    }
+    if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+    deleteRecurringItem(id);
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete recurring item.'});
+  }
+});
+
+// =========================================================================
+// 7b-4. Salary Arrears
+// =========================================================================
+app.get('/api/arrears', (req: AuthenticatedRequest, res) => {
+  try {
+    const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+    const status = req.query.status === 'pending' || req.query.status === 'posted' ? req.query.status : undefined;
+    const items = listSalaryArrears({employeeId, status});
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    res.json({
+      arrears: allowedDepts
+        ? items.filter((a) => !a.department || isDepartmentAllowed(req.authUser, a.department))
+        : items,
+    });
+  } catch (err) {
+    res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load salary arrears.'});
+  }
+});
+
+app.post('/api/arrears', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+    const targetMonthKey = String(body.targetMonthKey || new Date().toISOString().slice(0, 7)).trim();
+    if (!isValidMonthKey(targetMonthKey)) {
+      res.status(400).json({error: msg('সঠিক লক্ষ্য মাস (YYYY-MM) নির্বাচন করুন।', 'Select a valid target month (YYYY-MM).')});
+      return;
+    }
+    const lock = checkMonthUnlocked(targetMonthKey);
+    if (!lock.ok) {
+      res.status(409).json({error: lock.message});
+      return;
+    }
+    const arrear = createSalaryArrear({
+      employeeId,
+      fromDate: String(body.fromDate || ''),
+      toDate: String(body.toDate || ''),
+      monthsCount: assertNonNegativeNumber(body.monthsCount ?? 1, 'Months'),
+      monthlyDiff: Number(body.monthlyDiff) || 0,
+      amount: assertNonNegativeNumber(body.amount, 'Amount'),
+      targetMonthKey,
+      note: String(body.note || ''),
+      createdBy: req.authUser?.username || '',
+    });
+    addAuditLog(arrear.targetMonthKey, 'ARREAR_CREATED', `Created arrear ${arrear.amount} for ${employeeId}`, req.authUser?.username || '');
+    res.status(201).json({arrear});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to create arrear.'});
+  }
+});
+
+app.delete('/api/arrears/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: 'Invalid ID.'});
+      return;
+    }
+    const existing = getSalaryArrearById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('বকেয়া রেকর্ড পাওয়া যায়নি।', 'Salary arrear not found.')});
+      return;
+    }
+    if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+    if (isValidMonthKey(existing.targetMonthKey)) {
+      const lock = checkMonthUnlocked(existing.targetMonthKey);
+      if (!lock.ok) {
+        res.status(409).json({error: lock.message});
+        return;
+      }
+    }
+    deleteSalaryArrear(id);
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete arrear.'});
+  }
+});
+
+// =========================================================================
+// 7b-5. Provident Fund (PF) Ledger
+// =========================================================================
+app.get('/api/pf-ledger', (req: AuthenticatedRequest, res) => {
+  try {
+    const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+    const monthKey = req.query.monthKey ? String(req.query.monthKey) : undefined;
+    const entries = listPfLedger({employeeId, monthKey});
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    res.json({
+      entries: allowedDepts
+        ? entries.filter((e) => !e.department || isDepartmentAllowed(req.authUser, e.department))
+        : entries,
+    });
+  } catch (err) {
+    res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load PF ledger.'});
+  }
+});
+
+app.post('/api/pf-ledger', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+    const monthKey = String(body.monthKey || new Date().toISOString().slice(0, 7)).trim();
+    if (!isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস (YYYY-MM) নির্বাচন করুন।', 'Select a valid month (YYYY-MM).')});
+      return;
+    }
+    const lock = checkMonthUnlocked(monthKey);
+    if (!lock.ok) {
+      res.status(409).json({error: lock.message});
+      return;
+    }
+    const entry = addManualPfEntry({
+      monthKey,
+      employeeId,
+      employeeShare: Number(body.employeeShare) || 0,
+      employerShare: Number(body.employerShare) || 0,
+      note: String(body.note || ''),
+      recordedBy: req.authUser?.username || '',
+    });
+    addAuditLog(entry.monthKey, 'PF_ENTRY_ADDED', `Manual PF entry for ${employeeId}: Emp=${entry.employeeShare}, Er=${entry.employerShare}`, req.authUser?.username || '');
+    res.status(201).json({entry});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to add PF entry.'});
+  }
+});
+
+app.post('/api/pf-ledger/apply-month', (req: AuthenticatedRequest, res) => {
+  try {
+    const monthKey = String(req.body?.monthKey || '').trim();
+    if (!isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস নির্বাচন করুন।', 'Select a valid month.')});
+      return;
+    }
+    const lock = checkMonthUnlocked(monthKey);
+    if (!lock.ok) {
+      res.status(409).json({error: lock.message});
+      return;
+    }
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts
+      ? new Set(filterEmployeesForUser(req.authUser, listEmployees()).map((e) => e.employeeId))
+      : null;
+    const result = applyMonthPfContributions(monthKey, req.authUser?.username || '', allowedEmpIds);
+    addAuditLog(
+      monthKey,
+      'PF_MONTH_POSTED',
+      `Posted monthly PF contributions for ${result.postedCount} employee(s) (Emp: ${result.totalEmployeeShare}, Er: ${result.totalEmployerShare})`,
+      req.authUser?.username || ''
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to post PF contributions.'});
+  }
+});
+
+app.delete('/api/pf-ledger/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: 'Invalid ID.'});
+      return;
+    }
+    const existing = getPfEntryById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('PF এন্ট্রি পাওয়া যায়নি।', 'PF ledger entry not found.')});
+      return;
+    }
+    if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+    if (isValidMonthKey(existing.monthKey)) {
+      const lock = checkMonthUnlocked(existing.monthKey);
+      if (!lock.ok) {
+        res.status(409).json({error: lock.message});
+        return;
+      }
+    }
+    deletePfEntry(id);
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete PF entry.'});
+  }
+});
+
 // 7c. Multi-month Payroll Comparison Summary
 app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => {
   try {
@@ -6503,6 +8725,7 @@ app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => 
       const monthAtt = getMonthAttendance(monthKey);
       const monthRoster = getMonthRosterEntries(monthKey);
       const monthAdj = getMonthAdjustments(monthKey);
+      const monthLoanDedMap = getMonthLoanDeductionsMap(monthKey);
 
       const attByEmp = new Map<string, AttendanceRecord[]>();
       for (const rec of monthAtt) {
@@ -6525,14 +8748,34 @@ app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => 
       let totalDeduction = 0;
       let totalNetPayable = 0;
 
+      const appSettings = getSettings();
+      const allRecurring = listRecurringItems();
+      const allArrears = listSalaryArrears();
       activeEmployees.forEach((emp, idx) => {
+        const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
+        const empArrears = allArrears.filter(
+          (a) =>
+            a.employeeId === emp.employeeId &&
+            ((a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey))
+        );
+        const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
         const calc = calculateEmployeeSalary(
           idx + 1,
           emp,
           cfg,
           attByEmp.get(emp.employeeId) || [],
           adjByEmp.get(emp.employeeId),
-          {rosterEntries: monthRoster, shifts}
+          {
+            rosterEntries: monthRoster,
+            shifts,
+            loanDeduction: monthLoanDedMap.get(emp.employeeId) || 0,
+            recurringAllowance: recTotals.recurringAllowance,
+            recurringDeduction: recTotals.recurringDeduction,
+            arrearAmount,
+            taxConfig: appSettings.taxConfig,
+            pfConfig: appSettings.pfConfig,
+            latePolicyConfig: appSettings.latePolicyConfig,
+          }
         );
         totalBasic += emp.basicSalary;
         totalGross += calc.grossSalary;
@@ -6984,11 +9227,23 @@ app.get('/api/backup', requireReauth(), (_req, res) => {
     const rosterEntries = db.prepare('SELECT * FROM roster_entries').all();
     const monthlyAdjustments = db.prepare('SELECT * FROM monthly_adjustments').all();
     const salaryDisbursements = db.prepare('SELECT * FROM salary_disbursements').all();
+    const employeeLoans = db.prepare('SELECT * FROM employee_loans ORDER BY id ASC').all();
+    const loanRepayments = db.prepare('SELECT * FROM loan_repayments ORDER BY id ASC').all();
+    const leaveQuotas = db.prepare('SELECT * FROM leave_quotas ORDER BY year ASC').all();
+    const leaveTypes = db.prepare('SELECT * FROM leave_types ORDER BY sortOrder ASC, id ASC').all();
+    const leaveCredits = db.prepare('SELECT * FROM leave_credits ORDER BY id ASC').all();
+    const leaveRequests = db.prepare('SELECT * FROM leave_requests ORDER BY id ASC').all();
+    const employeeIncrements = db.prepare('SELECT * FROM employee_increments ORDER BY id ASC').all();
+    const employeeSettlements = db.prepare('SELECT * FROM employee_settlements ORDER BY id ASC').all();
+    const recurringItems = db.prepare('SELECT * FROM employee_recurring_items ORDER BY id ASC').all();
+    const salaryArrears = db.prepare('SELECT * FROM salary_arrears ORDER BY id ASC').all();
+    const pfLedger = db.prepare('SELECT * FROM pf_ledger ORDER BY id ASC').all();
+    const employeeDocuments = db.prepare('SELECT * FROM employee_documents ORDER BY id ASC').all();
     const auditLogs = db.prepare('SELECT * FROM audit_logs').all();
 
     res.json({
       app: 'Garments Payroll Management System BD',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       data: {
         settings,
@@ -7004,6 +9259,18 @@ app.get('/api/backup', requireReauth(), (_req, res) => {
         rosterEntries,
         monthlyAdjustments,
         salaryDisbursements,
+        employeeLoans,
+        loanRepayments,
+        leaveQuotas,
+        leaveTypes,
+        leaveCredits,
+        leaveRequests,
+        employeeIncrements,
+        employeeSettlements,
+        recurringItems,
+        salaryArrears,
+        pfLedger,
+        employeeDocuments,
         auditLogs,
       },
     });
@@ -7466,20 +9733,33 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
 });
 
 // Selective month cleanup endpoint
-app.delete('/api/month-config/selective', (req, res) => {
-  try {
-    const year = Number(req.body?.year);
-    const month = Number(req.body?.month);
-    const removeSummary = Boolean(req.body?.removeSummary);
-    const removeAttendance = Boolean(req.body?.removeAttendance);
-    const removeAdjustments = Boolean(req.body?.removeAdjustments);
+app.delete(
+  '/api/month-config/selective',
+  requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
+  (req: AuthenticatedRequest, res) => {
+    try {
+      const year = Number(req.body?.year);
+      const month = Number(req.body?.month);
+      const removeSummary = Boolean(req.body?.removeSummary);
+      const removeAttendance = Boolean(req.body?.removeAttendance);
+      const removeAdjustments = Boolean(req.body?.removeAdjustments);
 
-    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
-      res.status(400).json({error: msg('সঠিক মাস ও বছর নির্বাচন করুন।', 'Select a valid month and year.')});
-      return;
-    }
+      if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+        res.status(400).json({error: msg('সঠিক মাস ও বছর নির্বাচন করুন।', 'Select a valid month and year.')});
+        return;
+      }
 
-    const monthKey = getMonthKey(year, month);
+      if (!removeSummary && !removeAttendance && !removeAdjustments) {
+        res.status(400).json({error: msg('অন্তত একটি অংশ নির্বাচন করুন।', 'Select at least one record category to clear.')});
+        return;
+      }
+
+      const monthKey = getMonthKey(year, month);
+      const lock = checkMonthUnlocked(monthKey);
+      if (!lock.ok) {
+        res.status(423).json({error: lock.message});
+        return;
+      }
 
     db.exec('BEGIN');
     try {
@@ -7491,7 +9771,10 @@ app.delete('/api/month-config/selective', (req, res) => {
         db.prepare('DELETE FROM roster_entries WHERE monthKey = ?').run(monthKey);
       }
       if (removeAdjustments) {
-        db.prepare('DELETE FROM monthly_adjustments WHERE monthKey = ?').run(monthKey);
+        rollbackMonthPayrollAdjustmentsTx(monthKey);
+      }
+      if (!removeSummary) {
+        refreshMonthHashIfUnlocked(monthKey);
       }
 
       addAuditLog(
@@ -7500,7 +9783,8 @@ app.delete('/api/month-config/selective', (req, res) => {
         msg(
           `${monthKey} মাসের রেকর্ড সিলেক্টিভলি রিসেট/মুছে ফেলা হয়েছে (Summary: ${removeSummary}, Attendance: ${removeAttendance}, Adjustments: ${removeAdjustments})`,
           `Selectively cleared records for ${monthKey} (Summary: ${removeSummary}, Attendance: ${removeAttendance}, Adjustments: ${removeAdjustments})`
-        )
+        ),
+        req.authUser?.username || ''
       );
       db.exec('COMMIT');
     } catch (e) {
@@ -7508,6 +9792,7 @@ app.delete('/api/month-config/selective', (req, res) => {
       throw e;
     }
 
+    bumpDataRevision();
     res.json({success: true, monthKey});
   } catch (err) {
     res.status(400).json({

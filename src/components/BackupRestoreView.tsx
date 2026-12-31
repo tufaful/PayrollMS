@@ -12,7 +12,9 @@ import {
 import {useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent} from 'react';
 import {apiFetch} from '../utils/authClient';
 import type {AppSettings, AuditLog} from '../shared/payrollEngine';
+import {usePagination} from '../hooks/usePagination';
 import ConfirmDialog from './ConfirmDialog';
+import TablePagination from './TablePagination';
 
 interface BackupRestoreViewProps {
   settings: AppSettings;
@@ -102,6 +104,7 @@ export default function BackupRestoreView({
   onRefresh,
 }: BackupRestoreViewProps) {
   const isEn = settings.language === 'en';
+  const auditPagination = usePagination(auditLogs, {initialPageSize: 25});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingRestore, setPendingRestore] = useState<PendingRestoreSource | null>(null);
   const [restoreMode, setRestoreMode] = useState<RestoreMode>('replace');
@@ -1011,40 +1014,60 @@ export default function BackupRestoreView({
 
       {/* Audit Logs */}
       <div className="rounded-xl border border-slate-200 bg-white p-6">
-        <h3 className="text-base font-bold text-slate-900 mb-3">
-          {isEn
-            ? 'Recent System & Audit Logs'
-            : 'সাম্প্রতিক সিস্টেম ও নিরীক্ষা লগ (Audit Logs)'}
-        </h3>
+        <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+          <h3 className="text-base font-bold text-slate-900">
+            {isEn
+              ? 'System & Audit Logs'
+              : 'সিস্টেম ও নিরীক্ষা লগ (Audit Logs)'}
+          </h3>
+          <span className="text-[11px] text-slate-500">
+            {isEn
+              ? 'Showing latest 200 · Backups include all stored logs (up to 10,000 payroll / 5,000 security)'
+              : 'সর্বশেষ ২০০টি প্রদর্শিত · ব্যাকআপে সব সংরক্ষিত লগ থাকে (পেরোল ১০,০০০ / সিকিউরিটি ৫,০০০ পর্যন্ত)'}
+          </span>
+        </div>
         {auditLogs.length === 0 ? (
           <p className="text-xs text-slate-500">
             {isEn ? 'No audit logs recorded yet.' : 'এখনো কোনো লগ নেই।'}
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
-                <tr>
-                  <th className="px-3 py-2.5">{isEn ? 'Month' : 'মাস'}</th>
-                  <th className="px-3 py-2.5">{isEn ? 'Action' : 'কার্যক্রম'}</th>
-                  <th className="px-3 py-2.5">{isEn ? 'Details' : 'বিস্তারিত'}</th>
-                  <th className="px-3 py-2.5 text-right">{isEn ? 'Timestamp' : 'সময়'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {auditLogs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="font-mono-num px-3 py-2 font-medium">{log.monthKey}</td>
-                    <td className="font-mono-num px-3 py-2 text-slate-600">{log.action}</td>
-                    <td className="px-3 py-2 text-slate-800">{log.details}</td>
-                    <td className="font-mono-num px-3 py-2 text-right text-slate-400">
-                      {new Date(log.createdAt).toLocaleString(isEn ? 'en-US' : 'bn-BD')}
-                    </td>
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+                  <tr>
+                    <th className="px-3 py-2.5">{isEn ? 'Month' : 'মাস'}</th>
+                    <th className="px-3 py-2.5">{isEn ? 'Action' : 'কার্যক্রম'}</th>
+                    <th className="px-3 py-2.5">{isEn ? 'Details' : 'বিস্তারিত'}</th>
+                    <th className="px-3 py-2.5 text-right">{isEn ? 'Timestamp' : 'সময়'}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {auditPagination.pagedItems.map((log) => (
+                    <tr key={log.id}>
+                      <td className="font-mono-num px-3 py-2 font-medium">{log.monthKey}</td>
+                      <td className="font-mono-num px-3 py-2 text-slate-600">{log.action}</td>
+                      <td className="px-3 py-2 text-slate-800">{log.details}</td>
+                      <td className="font-mono-num px-3 py-2 text-right text-slate-400">
+                        {new Date(log.createdAt).toLocaleString(isEn ? 'en-US' : 'bn-BD')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <TablePagination
+              page={auditPagination.page}
+              pageSize={auditPagination.pageSize}
+              totalItems={auditPagination.totalItems}
+              totalPages={auditPagination.totalPages}
+              startIndex={auditPagination.startIndex}
+              endIndex={auditPagination.endIndex}
+              onPageChange={auditPagination.setPage}
+              onPageSizeChange={auditPagination.setPageSize}
+              isEn={isEn}
+            />
+          </>
         )}
       </div>
 

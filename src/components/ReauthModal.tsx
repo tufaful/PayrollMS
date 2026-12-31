@@ -1,5 +1,6 @@
 import {Eye, EyeOff, Lock, ShieldCheck, X} from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import type {AppLanguage} from '../shared/payrollEngine';
 import {reauthenticateSession} from '../utils/authClient';
 
@@ -30,6 +31,8 @@ export default function ReauthModal({
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEscapeKey(open && !submitting, onCancel);
 
   useEffect(() => {
     if (open) {

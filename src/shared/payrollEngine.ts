@@ -43,12 +43,18 @@ export type PermissionModule =
   | 'dashboard'
   | 'employees'
   | 'attendance'
+  | 'leaves'
   | 'overtime'
   | 'bonus'
+  | 'loans'
+  | 'increments'
+  | 'settlements'
   | 'payroll'
   | 'reports'
   | 'organization'
-  | 'system';
+  | 'system'
+  | 'users_security'
+  | 'backup';
 
 export type PermissionLevel = 'none' | 'view' | 'manage';
 export type RolePermissions = Record<PermissionModule, PermissionLevel>;
@@ -88,6 +94,14 @@ export const PERMISSION_MODULES: PermissionModuleDefinition[] = [
     supportsManage: true,
   },
   {
+    key: 'leaves',
+    labelEn: 'Leave Management',
+    labelBn: 'ছুটি ব্যবস্থাপনা',
+    descEn: 'Leave quotas, leave requests, approvals, and attendance sync',
+    descBn: 'ছুটির কোটা, আবেদন, অনুমোদন ও হাজিরা সিঙ্ক',
+    supportsManage: true,
+  },
+  {
     key: 'overtime',
     labelEn: 'Overtime (OT)',
     labelBn: 'ওভারটাইম হিসাব',
@@ -104,11 +118,35 @@ export const PERMISSION_MODULES: PermissionModuleDefinition[] = [
     supportsManage: true,
   },
   {
+    key: 'loans',
+    labelEn: 'Advance & Loan EMI',
+    labelBn: 'অগ্রিম ও লোন কিস্তি',
+    descEn: 'Employee advances, loans, monthly EMI deductions, and repayments',
+    descBn: 'অগ্রিম বেতন, লোন, মাসিক কিস্তি সমন্বয় ও পরিশোধ',
+    supportsManage: true,
+  },
+  {
+    key: 'increments',
+    labelEn: 'Increments & Promotions',
+    labelBn: 'বেতন বৃদ্ধি ও পদোন্নতি',
+    descEn: 'Salary revisions, promotions, transfers, and appraisal letters',
+    descBn: 'বেতন বৃদ্ধি, পদোন্নতি, বদলি ইতিহাস ও চিঠি প্রিন্ট',
+    supportsManage: true,
+  },
+  {
+    key: 'settlements',
+    labelEn: 'Full & Final Settlement',
+    labelBn: 'চূড়ান্ত হিসাব (F&F)',
+    descEn: 'Exit calculations, leave encashment, service benefit, and final payoff',
+    descBn: 'চাকরি অব্যাহতি, ছুটির টাকা, সার্ভিস বেনিফিট ও চূড়ান্ত বিল',
+    supportsManage: true,
+  },
+  {
     key: 'payroll',
-    labelEn: 'Payroll & Salary',
-    labelBn: 'বেতন শিট ও স্লিপ',
-    descEn: 'Salary sheets, payslips, grades, and monthly locks',
-    descBn: 'বেতন শিট, পে-স্লিপ, গ্রেড ও মাস লক',
+    labelEn: 'Payroll, Banking & Salary',
+    labelBn: 'বেতন, ব্যাংকিং ও ডিসবার্সমেন্ট',
+    descEn: 'Salary sheets, payslips, grades, banking accounts, disbursement, and monthly locks',
+    descBn: 'বেতন শিট, পে-স্লিপ, গ্রেড, ব্যাংকিং ও ডিসবার্সমেন্ট এবং মাস লক',
     supportsManage: true,
   },
   {
@@ -129,10 +167,26 @@ export const PERMISSION_MODULES: PermissionModuleDefinition[] = [
   },
   {
     key: 'system',
-    labelEn: 'System, Users & Backup',
-    labelBn: 'সিস্টেম, ইউজার ও ব্যাকআপ',
-    descEn: 'Company settings, backups, users, roles, and security logs',
-    descBn: 'কোম্পানি সেটিংস, ব্যাকআপ, ইউজার-রোল ও সিকিউরিটি লগ',
+    labelEn: 'System Settings & Policies',
+    labelBn: 'সিস্টেম সেটিংস ও পলিসি',
+    descEn: 'Company preferences, payroll defaults, and inactivity auto-logout policy',
+    descBn: 'কোম্পানি সেটিংস, পেরোল ডিফল্ট এবং অটো-লগআউট পলিসি',
+    supportsManage: true,
+  },
+  {
+    key: 'users_security',
+    labelEn: 'Users, Roles & Security',
+    labelBn: 'ইউজার, রোল ও সিকিউরিটি',
+    descEn: 'User accounts, role permissions, 2FA resets, active sessions, and security logs',
+    descBn: 'ইউজার অ্যাকাউন্ট, রোল ম্যাট্রিক্স, ২এফএ রিসেট, সক্রিয় সেশন ও সিকিউরিটি লগ',
+    supportsManage: true,
+  },
+  {
+    key: 'backup',
+    labelEn: 'Backup & Data Reset',
+    labelBn: 'ব্যাকআপ ও ডাটা রিসেট',
+    descEn: 'Export/restore .db and .json backups, Factory Reset, and selective month reset',
+    descBn: '.db ও .json ব্যাকআপ/রিস্টোর, ফ্যাক্টরি রিসেট এবং মাসিক সিলেক্টিভ রিসেট',
     supportsManage: true,
   },
 ];
@@ -141,12 +195,18 @@ export const FULL_ADMIN_PERMISSIONS: RolePermissions = {
   dashboard: 'view',
   employees: 'manage',
   attendance: 'manage',
+  leaves: 'manage',
   overtime: 'manage',
   bonus: 'manage',
+  loans: 'manage',
+  increments: 'manage',
+  settlements: 'manage',
   payroll: 'manage',
   reports: 'manage',
   organization: 'manage',
   system: 'manage',
+  users_security: 'manage',
+  backup: 'manage',
 };
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<'admin' | 'hr' | 'accounts', RolePermissions> = {
@@ -155,23 +215,35 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<'admin' | 'hr' | 'accounts', RoleP
     dashboard: 'view',
     employees: 'manage',
     attendance: 'manage',
+    leaves: 'manage',
     overtime: 'none',
     bonus: 'none',
+    loans: 'none',
+    increments: 'manage',
+    settlements: 'none',
     payroll: 'none',
     reports: 'view',
     organization: 'manage',
     system: 'none',
+    users_security: 'none',
+    backup: 'none',
   },
   accounts: {
     dashboard: 'view',
     employees: 'view',
     attendance: 'none',
+    leaves: 'none',
     overtime: 'manage',
     bonus: 'manage',
+    loans: 'manage',
+    increments: 'view',
+    settlements: 'manage',
     payroll: 'manage',
     reports: 'manage',
     organization: 'none',
     system: 'none',
+    users_security: 'none',
+    backup: 'none',
   },
 };
 
@@ -179,12 +251,18 @@ export const EMPTY_PERMISSIONS: RolePermissions = {
   dashboard: 'view',
   employees: 'none',
   attendance: 'none',
+  leaves: 'none',
   overtime: 'none',
   bonus: 'none',
+  loans: 'none',
+  increments: 'none',
+  settlements: 'none',
   payroll: 'none',
   reports: 'none',
   organization: 'none',
   system: 'none',
+  users_security: 'none',
+  backup: 'none',
 };
 
 export function hasModulePermission(
@@ -297,6 +375,61 @@ export interface BankAdviceSettings {
 
 export const IDLE_TIMEOUT_OPTIONS = [0, 5, 10, 15, 30, 60] as const;
 
+export interface TaxSlab {
+  upToAnnualAmount: number | null; // null means "and above"
+  ratePercent: number;
+}
+
+export interface TaxConfig {
+  enabled: boolean;
+  basis: 'gross' | 'basic';
+  annualExemptionAmount: number;
+  slabs: TaxSlab[];
+}
+
+export interface PfConfig {
+  enabled: boolean;
+  basis: 'basic' | 'gross';
+  employeeContributionPercent: number;
+  employerContributionPercent: number;
+}
+
+export interface LatePolicyConfig {
+  enabled: boolean;
+  lateDaysPerPenalty: number; // e.g., 3 late days = 1 penalty unit
+  deductDaysPerPenalty: number; // e.g., deduct 1 day per penalty unit
+  basis: 'basic' | 'gross';
+  maxPenaltyDaysPerMonth: number | null;
+}
+
+export const DEFAULT_TAX_CONFIG: TaxConfig = {
+  enabled: false,
+  basis: 'gross',
+  annualExemptionAmount: 350000,
+  slabs: [
+    {upToAnnualAmount: 100000, ratePercent: 5},
+    {upToAnnualAmount: 400000, ratePercent: 10},
+    {upToAnnualAmount: 500000, ratePercent: 15},
+    {upToAnnualAmount: 500000, ratePercent: 20},
+    {upToAnnualAmount: null, ratePercent: 25},
+  ],
+};
+
+export const DEFAULT_PF_CONFIG: PfConfig = {
+  enabled: false,
+  basis: 'basic',
+  employeeContributionPercent: 10,
+  employerContributionPercent: 10,
+};
+
+export const DEFAULT_LATE_POLICY_CONFIG: LatePolicyConfig = {
+  enabled: false,
+  lateDaysPerPenalty: 3,
+  deductDaysPerPenalty: 1,
+  basis: 'basic',
+  maxPenaltyDaysPerMonth: null,
+};
+
 export interface AppSettings {
   factoryName: string;
   factoryAddress: string;
@@ -317,6 +450,9 @@ export interface AppSettings {
   language: AppLanguage;
   idleTimeoutMinutes?: number;
   bankAdvice?: BankAdviceSettings;
+  taxConfig?: TaxConfig;
+  pfConfig?: PfConfig;
+  latePolicyConfig?: LatePolicyConfig;
 }
 
 export interface SalaryGrade {
@@ -474,9 +610,71 @@ export interface Employee {
   isNightAllowanceEligible?: boolean;
   isAttendanceBonusEligible?: boolean;
   attendanceBonusAmount?: number | null;
+  isPfEnrolled?: boolean;
+  isTaxExempt?: boolean;
+  monthlyTaxOverride?: number | null;
+  isOvertimeEligible?: boolean;
+
+  // Universal Onboarding & Lifecycle Fields
+  email?: string;
+  maritalStatus?: MaritalStatus;
+  nationality?: string;
+  passportOrBirthNo?: string;
+  religion?: string;
+  employmentType?: EmploymentType;
+  confirmationDate?: string;
+  contractEndDate?: string;
+  noticePeriodDays?: number | null;
+  workLocation?: string;
+  reportingManagerId?: string;
+  tinNumber?: string;
+  taxZone?: string;
+  pfJoinDate?: string;
+  pfMemberId?: string;
 
   createdAt?: string;
   updatedAt?: string;
+}
+
+export type EmploymentType =
+  | 'permanent'
+  | 'probation'
+  | 'contractual'
+  | 'intern'
+  | 'part_time'
+  | 'daily_wage';
+
+export type MaritalStatus = '' | 'Single' | 'Married' | 'Divorced' | 'Widowed';
+
+export type EmployeeDocumentType =
+  | 'nid'
+  | 'passport'
+  | 'appointment_letter'
+  | 'etin'
+  | 'education_cert'
+  | 'medical_cert'
+  | 'other';
+
+export interface EmployeeDocument {
+  id: number;
+  employeeId: string;
+  docType: EmployeeDocumentType;
+  title: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+export interface EmployeeDocumentSummary {
+  employeeId: string;
+  totalCount: number;
+  docTypes: EmployeeDocumentType[];
+}
+
+export function getDefaultOtEligibilityForCategory(category: StaffCategory): boolean {
+  return category !== 'officer';
 }
 
 export interface Department {
@@ -1111,6 +1309,336 @@ export interface AuditLog {
   createdAt: string;
 }
 
+export type LoanType = 'advance' | 'loan';
+export type LoanStatus = 'active' | 'paused' | 'paid' | 'cancelled';
+export type LoanRepaymentSource = 'payroll' | 'manual';
+
+export interface LoanRepayment {
+  id: number;
+  loanId: number;
+  employeeId: string;
+  monthKey: string;
+  amount: number;
+  source: LoanRepaymentSource;
+  paymentMethod: string;
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface EmployeeLoan {
+  id: number;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  designation?: string;
+  loanType: LoanType;
+  principalAmount: number;
+  monthlyInstallment: number;
+  totalInstallments: number;
+  paidAmount: number;
+  remainingBalance: number;
+  startMonthKey: string;
+  reason: string;
+  status: LoanStatus;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  repayments?: LoanRepayment[];
+  scheduledForMonth?: number;
+  postedForMonth?: number;
+}
+
+export interface LoanDeductionEntry {
+  loanId: number;
+  loanType: LoanType;
+  amount: number;
+  posted: boolean;
+  remainingAfter: number;
+}
+
+export type LeaveType = string;
+export type BuiltInLeaveType = 'annual' | 'casual' | 'sick' | 'unpaid';
+export type LeaveStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+export type LeaveGenderRule = 'all' | 'female' | 'male';
+
+export interface LeaveTypeDefinition {
+  id?: number;
+  code: string;
+  nameEn: string;
+  nameBn: string;
+  defaultQuota: number;
+  isPaid: boolean;
+  genderRule: LeaveGenderRule;
+  allowHalfDay: boolean;
+  isSystem: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LeaveCredit {
+  id: number;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  year: number;
+  leaveTypeCode: string;
+  days: number;
+  reason: string;
+  grantedBy: string;
+  createdAt: string;
+}
+
+export interface LeaveQuotaConfig {
+  year: number;
+  annualQuota: number;
+  casualQuota: number;
+  sickQuota: number;
+  updatedAt?: string;
+}
+
+export interface LeaveRequest {
+  id: number;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  designation?: string;
+  leaveType: LeaveType;
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  isHalfDay?: boolean;
+  excludeHolidays?: boolean;
+  reason: string;
+  status: LeaveStatus;
+  reviewedBy: string;
+  reviewedAt: string;
+  reviewNote: string;
+  syncedToAttendance: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LeaveDaysPreview {
+  employeeId: string;
+  startDate: string;
+  endDate: string;
+  calendarDays: number;
+  workingDays: number;
+  excludedHolidayDays: number;
+  effectiveDays: number;
+  isHalfDay: boolean;
+  spansMultipleYears: boolean;
+  yearlyBreakdown: Array<{year: number; days: number}>;
+  remainingQuotaBefore: number;
+  remainingQuotaAfter: number;
+  exceedsQuota: boolean;
+  excessDays: number;
+}
+
+export interface CustomLeaveBalanceItem {
+  code: string;
+  nameEn: string;
+  nameBn: string;
+  quota: number;
+  credited: number;
+  used: number;
+  remaining: number;
+  isPaid: boolean;
+}
+
+export interface EmployeeLeaveBalance {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  designation: string;
+  year: number;
+  annualQuota: number;
+  annualUsed: number;
+  annualRemaining: number;
+  casualQuota: number;
+  casualUsed: number;
+  casualRemaining: number;
+  sickQuota: number;
+  sickUsed: number;
+  sickRemaining: number;
+  unpaidUsed: number;
+  pendingCount: number;
+  customBalances?: CustomLeaveBalanceItem[];
+}
+
+export type IncrementChangeType = 'increment' | 'promotion' | 'both' | 'transfer';
+export type IncrementStatus = 'applied' | 'scheduled' | 'reverted';
+
+export interface EmployeeIncrementRecord {
+  id: number;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  changeType: IncrementChangeType;
+  effectiveDate: string;
+  prevBasic: number;
+  newBasic: number;
+  prevHouseRent: number;
+  newHouseRent: number;
+  prevMedical: number;
+  newMedical: number;
+  prevTransport: number;
+  newTransport: number;
+  prevOtherAllowance: number;
+  newOtherAllowance: number;
+  prevGross: number;
+  newGross: number;
+  prevDesignation: string;
+  newDesignation: string;
+  prevDepartment: string;
+  newDepartment: string;
+  prevSalaryGradeId: number | null;
+  newSalaryGradeId: number | null;
+  reason: string;
+  appliedToProfile: boolean;
+  status: IncrementStatus;
+  appliedAt?: string;
+  revertedAt?: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export type SettlementSeparationType = 'resigned' | 'terminated' | 'retired' | 'other';
+export type SettlementStatus = 'draft' | 'finalized';
+
+export interface EmployeeSettlement {
+  id: number;
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  designation: string;
+  joiningDate: string;
+  separationType: SettlementSeparationType;
+  lastWorkingDay: string;
+  settlementMonthKey: string;
+  workedDaysInMonth: number;
+  payableDaysInMonth: number;
+  proRataBasic: number;
+  proRataGross: number;
+  overtimeAmount: number;
+  bonusAmount: number;
+  leaveEncashmentDays: number;
+  leaveEncashmentDivisor: 30 | 26;
+  leaveEncashmentAmount: number;
+  serviceBenefitAmount: number;
+  otherAddition: number;
+  pfPayoutAmount?: number;
+  attendanceDeduction: number;
+  loanRecoveryAmount: number;
+  otherDeduction: number;
+  grossSettlement: number;
+  totalDeduction: number;
+  netPayable: number;
+  note: string;
+  status: SettlementStatus;
+  loansSettled: boolean;
+  pfSettled?: boolean;
+  employeeDeactivated: boolean;
+  finalizedBy: string;
+  finalizedAt: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SettlementPreview {
+  employee: Employee;
+  lastWorkingDay: string;
+  settlementMonthKey: string;
+  tenureYears: number;
+  tenureMonths: number;
+  workedDaysInMonth: number;
+  payableDaysInMonth: number;
+  proRataBasic: number;
+  proRataSalary: number;
+  overtimeAmount: number;
+  bonusAmount: number;
+  otherAddition?: number;
+  attendanceDeduction: number;
+  otherPayrollDeduction: number;
+  remainingAnnualLeaveDays: number;
+  dailyLeaveEncashmentRate: number;
+  dailyLeaveEncashmentRate26: number;
+  suggestedLeaveEncashment: number;
+  suggestedServiceBenefit: number;
+  outstandingLoanBalance: number;
+  activeLoanCount: number;
+  pfEmployeeBalance?: number;
+  pfEmployerBalance?: number;
+  pfTotalBalance?: number;
+  monthIsLocked: boolean;
+  alreadyPaidAmount: number;
+  alreadyPaidStatus: 'paid' | 'unpaid';
+  hasFinalizedSettlement: boolean;
+  existingSettlement: EmployeeSettlement | null;
+}
+
+export type RecurringItemType = 'allowance' | 'deduction';
+export type RecurringCalcMode = 'fixed' | 'percent_basic';
+
+export interface EmployeeRecurringItem {
+  id: number;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  itemType: RecurringItemType;
+  name: string;
+  calcMode: RecurringCalcMode;
+  amount: number;
+  startMonthKey: string;
+  endMonthKey: string | null;
+  isActive: boolean;
+  note: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SalaryArrearStatus = 'pending' | 'posted';
+
+export interface SalaryArrear {
+  id: number;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  incrementId: number | null;
+  fromDate: string;
+  toDate: string;
+  monthsCount: number;
+  monthlyDiff: number;
+  amount: number;
+  targetMonthKey: string;
+  status: SalaryArrearStatus;
+  note: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export type PfLedgerSource = 'payroll' | 'manual' | 'settlement';
+
+export interface PfLedgerEntry {
+  id: number;
+  monthKey: string;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  employeeShare: number;
+  employerShare: number;
+  source: PfLedgerSource;
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
 export interface CalculatedSalaryRow {
   serial: number;
   employee: Employee;
@@ -1141,10 +1669,19 @@ export interface CalculatedSalaryRow {
   nightAllowance: number;
   otherBonus: number;
   totalBonus: number;
+  recurringAllowance: number;
+  arrearAmount: number;
   payableDaysUsed: number;
   perDayDeductionRate: number;
   attendanceDeduction: number;
+  latePenaltyDays: number;
+  latePenaltyAmount: number;
   otherDeduction: number;
+  recurringDeduction: number;
+  loanDeduction: number;
+  taxDeduction: number;
+  pfEmployeeDeduction: number;
+  pfEmployerContribution: number;
   deductionNote: string;
   totalDeduction: number;
   netSalary: number;
@@ -1494,13 +2031,166 @@ export function calculateGrossSalary(emp: Pick<Employee, 'basicSalary' | 'houseR
   );
 }
 
+export function computeLoanDeductionForMonth(
+  loan: Pick<EmployeeLoan, 'principalAmount' | 'monthlyInstallment' | 'paidAmount' | 'startMonthKey' | 'status'>,
+  monthKey: string,
+  repayments?: Pick<LoanRepayment, 'monthKey' | 'amount' | 'source'>[]
+): {amount: number; posted: boolean; remainingAfter: number} {
+  const remainingBefore = round2(Math.max(0, Number(loan.principalAmount) - Number(loan.paidAmount)));
+  if (Array.isArray(repayments)) {
+    const postedSum = round2(
+      repayments
+        .filter((r) => r.monthKey === monthKey && r.source === 'payroll')
+        .reduce((acc, r) => acc + (Number(r.amount) || 0), 0)
+    );
+    if (postedSum > 0) {
+      return {
+        amount: postedSum,
+        posted: true,
+        remainingAfter: remainingBefore,
+      };
+    }
+  }
+
+  if (loan.status !== 'active') {
+    return {amount: 0, posted: false, remainingAfter: remainingBefore};
+  }
+  if (!monthKey || monthKey < loan.startMonthKey) {
+    return {amount: 0, posted: false, remainingAfter: remainingBefore};
+  }
+  if (remainingBefore <= 0) {
+    return {amount: 0, posted: false, remainingAfter: 0};
+  }
+  const scheduled = round2(Math.min(Math.max(0, Number(loan.monthlyInstallment) || 0), remainingBefore));
+  return {
+    amount: scheduled,
+    posted: false,
+    remainingAfter: round2(Math.max(0, remainingBefore - scheduled)),
+  };
+}
+
+export function computeMonthlyTds(
+  employee: Employee,
+  taxConfig: TaxConfig | undefined,
+  grossSalary: number
+): number {
+  if (!taxConfig?.enabled) return 0;
+  if (employee.isTaxExempt) return 0;
+  if (
+    employee.monthlyTaxOverride !== null &&
+    employee.monthlyTaxOverride !== undefined &&
+    Number.isFinite(Number(employee.monthlyTaxOverride))
+  ) {
+    return round2(Math.max(0, Number(employee.monthlyTaxOverride)));
+  }
+  const monthlyBase = taxConfig.basis === 'basic' ? employee.basicSalary : grossSalary;
+  const annualIncome = Math.max(0, monthlyBase * 12);
+  let remaining = Math.max(0, annualIncome - Math.max(0, Number(taxConfig.annualExemptionAmount) || 0));
+  if (remaining <= 0) return 0;
+
+  let annualTax = 0;
+  const slabs = Array.isArray(taxConfig.slabs) && taxConfig.slabs.length > 0
+    ? taxConfig.slabs
+    : DEFAULT_TAX_CONFIG.slabs;
+  for (const slab of slabs) {
+    if (remaining <= 0) break;
+    const rate = Math.max(0, Math.min(100, Number(slab.ratePercent) || 0));
+    const width =
+      slab.upToAnnualAmount === null || slab.upToAnnualAmount === undefined || slab.upToAnnualAmount <= 0
+        ? remaining
+        : Math.min(remaining, Number(slab.upToAnnualAmount));
+    annualTax += width * (rate / 100);
+    remaining -= width;
+  }
+  return round2(annualTax / 12);
+}
+
+export function computeMonthlyPfContribution(
+  employee: Employee,
+  pfConfig: PfConfig | undefined,
+  grossSalary: number
+): {employeeShare: number; employerShare: number} {
+  if (!pfConfig?.enabled || employee.isPfEnrolled === false) {
+    return {employeeShare: 0, employerShare: 0};
+  }
+  const base = pfConfig.basis === 'gross' ? grossSalary : employee.basicSalary;
+  const empPct = Math.max(0, Math.min(100, Number(pfConfig.employeeContributionPercent) || 0));
+  const erPct = Math.max(0, Math.min(100, Number(pfConfig.employerContributionPercent) || 0));
+  return {
+    employeeShare: round2(Math.max(0, base) * (empPct / 100)),
+    employerShare: round2(Math.max(0, base) * (erPct / 100)),
+  };
+}
+
+export function computeLatePenalty(
+  lateDays: number,
+  employee: Employee,
+  grossSalary: number,
+  payableDaysUsed: number,
+  latePolicy: LatePolicyConfig | undefined
+): {penaltyDays: number; penaltyAmount: number} {
+  if (!latePolicy?.enabled) return {penaltyDays: 0, penaltyAmount: 0};
+  const threshold = Math.max(1, Math.floor(Number(latePolicy.lateDaysPerPenalty) || 3));
+  const deductPerUnit = Math.max(0, Number(latePolicy.deductDaysPerPenalty) || 0);
+  if (lateDays < threshold || deductPerUnit <= 0) {
+    return {penaltyDays: 0, penaltyAmount: 0};
+  }
+  const units = Math.floor(lateDays / threshold);
+  let penaltyDays = round2(units * deductPerUnit);
+  if (
+    latePolicy.maxPenaltyDaysPerMonth !== null &&
+    latePolicy.maxPenaltyDaysPerMonth !== undefined &&
+    Number.isFinite(Number(latePolicy.maxPenaltyDaysPerMonth)) &&
+    Number(latePolicy.maxPenaltyDaysPerMonth) >= 0
+  ) {
+    penaltyDays = Math.min(penaltyDays, round2(Number(latePolicy.maxPenaltyDaysPerMonth)));
+  }
+  const base = latePolicy.basis === 'gross' ? grossSalary : employee.basicSalary;
+  const safeDays = Math.max(1, payableDaysUsed);
+  return {
+    penaltyDays,
+    penaltyAmount: round2((base / safeDays) * penaltyDays),
+  };
+}
+
+export function computeRecurringTotalsForMonth(
+  items: EmployeeRecurringItem[],
+  employee: Employee,
+  monthKey: string
+): {recurringAllowance: number; recurringDeduction: number} {
+  let recurringAllowance = 0;
+  let recurringDeduction = 0;
+  for (const item of items) {
+    if (!item.isActive || item.employeeId !== employee.employeeId) continue;
+    if (monthKey < item.startMonthKey) continue;
+    if (item.endMonthKey && monthKey > item.endMonthKey) continue;
+    const value =
+      item.calcMode === 'percent_basic'
+        ? round2((Math.max(0, employee.basicSalary) * Math.max(0, Number(item.amount) || 0)) / 100)
+        : round2(Math.max(0, Number(item.amount) || 0));
+    if (item.itemType === 'allowance') recurringAllowance = round2(recurringAllowance + value);
+    else recurringDeduction = round2(recurringDeduction + value);
+  }
+  return {recurringAllowance, recurringDeduction};
+}
+
 export function calculateEmployeeSalary(
   serial: number,
   employee: Employee,
   config: MonthConfig,
   attendanceList: AttendanceRecord[],
   adjustment: MonthlyAdjustment | undefined,
-  rosterOptions?: {rosterEntries?: RosterEntry[]; shifts?: ShiftDefinition[]}
+  rosterOptions?: {
+    rosterEntries?: RosterEntry[];
+    shifts?: ShiftDefinition[];
+    loanDeduction?: number;
+    recurringAllowance?: number;
+    recurringDeduction?: number;
+    arrearAmount?: number;
+    taxConfig?: TaxConfig;
+    pfConfig?: PfConfig;
+    latePolicyConfig?: LatePolicyConfig;
+  }
 ): CalculatedSalaryRow {
   const stats = getMonthCalendarStats(
     config.year,
@@ -1599,6 +2289,7 @@ export function calculateEmployeeSalary(
   const totalRegularOtHours = round2(dailyRegularOtHours + extraRegularOtHours);
   const totalHolidayOtHours = round2(dailyHolidayOtHours + extraHolidayOtHours);
 
+  const isOtEligible = employee.isOvertimeEligible !== false;
   const effectiveRegularOtRate =
     config.otFormulaMode === 'basic_based'
       ? round2((employee.basicSalary / 208) * 2)
@@ -1609,8 +2300,12 @@ export function calculateEmployeeSalary(
       ? round2(effectiveRegularOtRate * (config.holidayOtMultiplier || 2))
       : round2(config.holidayOtRate);
 
-  const regularOtAmount = round2(totalRegularOtHours * effectiveRegularOtRate);
-  const holidayOtAmount = round2(totalHolidayOtHours * effectiveHolidayOtRate);
+  const regularOtAmount = isOtEligible
+    ? round2(totalRegularOtHours * effectiveRegularOtRate)
+    : 0;
+  const holidayOtAmount = isOtEligible
+    ? round2(totalHolidayOtHours * effectiveHolidayOtRate)
+    : 0;
   const totalOtAmount = round2(regularOtAmount + holidayOtAmount);
 
   let attendanceBonus = 0;
@@ -1655,10 +2350,38 @@ export function calculateEmployeeSalary(
     : 0;
 
   const otherDeduction = round2(adjustment?.otherDeduction ?? 0);
-  const totalDeduction = round2(attendanceDeduction + otherDeduction);
+  const loanDeduction = round2(Math.max(0, Number(rosterOptions?.loanDeduction ?? 0) || 0));
+  const recurringAllowance = round2(Math.max(0, Number(rosterOptions?.recurringAllowance ?? 0) || 0));
+  const recurringDeduction = round2(Math.max(0, Number(rosterOptions?.recurringDeduction ?? 0) || 0));
+  const arrearAmount = round2(Math.max(0, Number(rosterOptions?.arrearAmount ?? 0) || 0));
+
+  const latePen = computeLatePenalty(
+    lateDays,
+    employee,
+    grossSalary,
+    stats.payableDaysUsed,
+    rosterOptions?.latePolicyConfig
+  );
+  const latePenaltyDays = latePen.penaltyDays;
+  const latePenaltyAmount = latePen.penaltyAmount;
+
+  const taxDeduction = computeMonthlyTds(employee, rosterOptions?.taxConfig, grossSalary);
+  const pf = computeMonthlyPfContribution(employee, rosterOptions?.pfConfig, grossSalary);
+  const pfEmployeeDeduction = pf.employeeShare;
+  const pfEmployerContribution = pf.employerShare;
+
+  const totalDeduction = round2(
+    attendanceDeduction +
+      latePenaltyAmount +
+      otherDeduction +
+      recurringDeduction +
+      loanDeduction +
+      taxDeduction +
+      pfEmployeeDeduction
+  );
 
   const netSalary = round2(
-    Math.max(0, grossSalary + totalOtAmount + totalBonus - attendanceDeduction - otherDeduction)
+    Math.max(0, grossSalary + totalOtAmount + totalBonus + recurringAllowance + arrearAmount - totalDeduction)
   );
 
   const hasDoubleOtRisk =
@@ -1695,10 +2418,19 @@ export function calculateEmployeeSalary(
     nightAllowance,
     otherBonus,
     totalBonus,
+    recurringAllowance,
+    arrearAmount,
     payableDaysUsed: stats.payableDaysUsed,
     perDayDeductionRate,
     attendanceDeduction,
+    latePenaltyDays,
+    latePenaltyAmount,
     otherDeduction,
+    recurringDeduction,
+    loanDeduction,
+    taxDeduction,
+    pfEmployeeDeduction,
+    pfEmployerContribution,
     deductionNote: adjustment?.deductionNote ?? '',
     totalDeduction,
     netSalary,

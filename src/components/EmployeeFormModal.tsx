@@ -3,6 +3,7 @@ import {
   Camera,
   Copy,
   CreditCard,
+  FileText,
   GraduationCap,
   HeartHandshake,
   IdCard,
@@ -12,7 +13,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useState, type ChangeEvent, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {apiFetch} from '../utils/authClient';
 import {compressImageToDataUrl} from '../utils/imageCompression';
 import {
@@ -30,6 +32,7 @@ import {
   EDUCATION_OPTIONS_EN,
   formatStructuredBankSummary,
   GENDER_OPTIONS,
+  getDefaultOtEligibilityForCategory,
   normalizeStaffCategory,
   parseLegacyBankInfo,
   type AppSettings,
@@ -38,11 +41,15 @@ import {
   type Employee,
   type EmployeeGender,
   type EmployeeStatus,
+  type EmploymentType,
+  type MaritalStatus,
   type PaymentMethodDefinition,
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
 } from '../shared/payrollEngine';
+import EmployeeDocumentsPanel from './EmployeeDocumentsPanel';
+import SearchableWorkerSelect from './SearchableWorkerSelect';
 
 export interface EmployeeFormState {
   employeeId: string;
@@ -90,6 +97,25 @@ export interface EmployeeFormState {
   isNightAllowanceEligible: boolean;
   isAttendanceBonusEligible: boolean;
   attendanceBonusAmount: string;
+  isPfEnrolled: boolean;
+  isTaxExempt: boolean;
+  monthlyTaxOverride: string;
+  isOvertimeEligible: boolean;
+  email: string;
+  maritalStatus: MaritalStatus;
+  nationality: string;
+  passportOrBirthNo: string;
+  religion: string;
+  employmentType: EmploymentType;
+  confirmationDate: string;
+  contractEndDate: string;
+  noticePeriodDays: string;
+  workLocation: string;
+  reportingManagerId: string;
+  tinNumber: string;
+  taxZone: string;
+  pfJoinDate: string;
+  pfMemberId: string;
 }
 
 const pickDefaultDesignation = (designations: Designation[]): string => {
@@ -153,6 +179,25 @@ const buildEmptyForm = (
   isNightAllowanceEligible: true,
   isAttendanceBonusEligible: true,
   attendanceBonusAmount: '',
+  isPfEnrolled: true,
+  isTaxExempt: false,
+  monthlyTaxOverride: '',
+  isOvertimeEligible: getDefaultOtEligibilityForCategory('worker'),
+  email: '',
+  maritalStatus: '',
+  nationality: '',
+  passportOrBirthNo: '',
+  religion: '',
+  employmentType: 'permanent',
+  confirmationDate: '',
+  contractEndDate: '',
+  noticePeriodDays: '',
+  workLocation: '',
+  reportingManagerId: '',
+  tinNumber: '',
+  taxZone: '',
+  pfJoinDate: '',
+  pfMemberId: '',
 });
 
 const buildFormFromEmployee = (emp: Employee): EmployeeFormState => ({
@@ -202,6 +247,26 @@ const buildFormFromEmployee = (emp: Employee): EmployeeFormState => ({
   isAttendanceBonusEligible: emp.isAttendanceBonusEligible !== false,
   attendanceBonusAmount:
     emp.attendanceBonusAmount != null ? String(emp.attendanceBonusAmount) : '',
+  isPfEnrolled: emp.isPfEnrolled !== false,
+  isTaxExempt: Boolean(emp.isTaxExempt),
+  monthlyTaxOverride:
+    emp.monthlyTaxOverride != null ? String(emp.monthlyTaxOverride) : '',
+  isOvertimeEligible: emp.isOvertimeEligible !== false,
+  email: emp.email || '',
+  maritalStatus: (emp.maritalStatus as MaritalStatus) || '',
+  nationality: emp.nationality || '',
+  passportOrBirthNo: emp.passportOrBirthNo || '',
+  religion: emp.religion || '',
+  employmentType: (emp.employmentType as EmploymentType) || 'permanent',
+  confirmationDate: emp.confirmationDate || '',
+  contractEndDate: emp.contractEndDate || '',
+  noticePeriodDays: emp.noticePeriodDays != null ? String(emp.noticePeriodDays) : '',
+  workLocation: emp.workLocation || '',
+  reportingManagerId: emp.reportingManagerId || '',
+  tinNumber: emp.tinNumber || '',
+  taxZone: emp.taxZone || '',
+  pfJoinDate: emp.pfJoinDate || '',
+  pfMemberId: emp.pfMemberId || '',
 });
 
 interface EmployeeFormModalProps {
@@ -243,9 +308,18 @@ export default function EmployeeFormModal({
         )
   );
   const [formError, setFormError] = useState('');
+  const topErrorRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [photoCompressionNote, setPhotoCompressionNote] = useState('');
+
+  useEscapeKey(open && !saving, onClose);
+
+  useEffect(() => {
+    if (formError) {
+      topErrorRef.current?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    }
+  }, [formError]);
 
   const selectablePaymentMethods = useMemo(
     () =>
@@ -393,6 +467,9 @@ export default function EmployeeFormModal({
         ...prev,
         staffCategory: nextCategory,
         salaryGradeId: keepGrade ? prev.salaryGradeId : '',
+        isOvertimeEligible: editingEmployee
+          ? prev.isOvertimeEligible
+          : getDefaultOtEligibilityForCategory(nextCategory),
       };
     });
   };
@@ -410,6 +487,9 @@ export default function EmployeeFormModal({
     setForm((prev) => ({
       ...prev,
       staffCategory: grade.category,
+      isOvertimeEligible: editingEmployee
+        ? prev.isOvertimeEligible
+        : getDefaultOtEligibilityForCategory(grade.category),
       salaryGradeId: String(grade.id),
       basicSalary: String(grade.basicSalary),
       houseRent: String(grade.houseRent),
@@ -554,6 +634,34 @@ export default function EmployeeFormModal({
           form.attendanceBonusAmount.trim() === ''
             ? null
             : Number(form.attendanceBonusAmount),
+        isPfEnrolled: form.isPfEnrolled,
+        isTaxExempt: form.isTaxExempt,
+        monthlyTaxOverride:
+          form.monthlyTaxOverride.trim() === ''
+            ? null
+            : Math.max(0, Number(form.monthlyTaxOverride) || 0),
+        isOvertimeEligible: form.isOvertimeEligible,
+        email: form.email.trim(),
+        maritalStatus: form.maritalStatus,
+        nationality: form.nationality.trim(),
+        passportOrBirthNo: form.passportOrBirthNo.trim(),
+        religion: form.religion.trim(),
+        employmentType: form.employmentType,
+        confirmationDate: form.confirmationDate,
+        contractEndDate: form.contractEndDate,
+        noticePeriodDays:
+          form.noticePeriodDays.trim() === ''
+            ? null
+            : Math.min(365, Math.max(0, Math.floor(Number(form.noticePeriodDays) || 0))),
+        workLocation: form.workLocation.trim(),
+        reportingManagerId:
+          form.reportingManagerId && form.reportingManagerId.toLowerCase() !== trimmedId.toLowerCase()
+            ? form.reportingManagerId
+            : '',
+        tinNumber: form.tinNumber.trim(),
+        taxZone: form.taxZone.trim(),
+        pfJoinDate: form.pfJoinDate,
+        pfMemberId: form.pfMemberId.trim(),
       };
 
       const url = editingEmployee ? `/api/employees/${editingEmployee.id}` : '/api/employees';
@@ -615,7 +723,10 @@ export default function EmployeeFormModal({
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
             {(formError || duplicateIdWarning) && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              <div
+                ref={topErrorRef}
+                className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+              >
                 {formError || duplicateIdWarning}
               </div>
             )}
@@ -825,6 +936,75 @@ export default function EmployeeFormModal({
                       ))}
                     </select>
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {isEn ? 'Email Address' : 'ইমেইল ঠিকানা'}
+                    </label>
+                    <input
+                      type="email"
+                      value={form.email}
+                      onChange={(e) => setForm({...form, email: e.target.value})}
+                      placeholder="name@company.com"
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {isEn ? 'Marital Status' : 'বৈবাহিক অবস্থা'}
+                    </label>
+                    <select
+                      value={form.maritalStatus}
+                      onChange={(e) => setForm({...form, maritalStatus: e.target.value as MaritalStatus})}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="">{isEn ? 'Select' : 'নির্বাচন করুন'}</option>
+                      <option value="Single">{isEn ? 'Single' : 'অবিবাহিত'}</option>
+                      <option value="Married">{isEn ? 'Married' : 'বিবাহিত'}</option>
+                      <option value="Divorced">{isEn ? 'Divorced' : 'তালাকপ্রাপ্ত'}</option>
+                      <option value="Widowed">{isEn ? 'Widowed' : 'বিধবা / বিপত্নীক'}</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {isEn ? 'Nationality' : 'জাতীয়তা'}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.nationality}
+                      onChange={(e) => setForm({...form, nationality: e.target.value})}
+                      placeholder={isEn ? 'e.g., Bangladeshi' : 'যেমন: বাংলাদেশী'}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {isEn ? 'Religion' : 'ধর্ম'}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.religion}
+                      onChange={(e) => setForm({...form, religion: e.target.value})}
+                      placeholder={isEn ? 'Optional' : 'ঐচ্ছিক'}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {isEn ? 'Passport / Birth Reg. No.' : 'পাসপোর্ট / জন্ম নিবন্ধন নম্বর'}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.passportOrBirthNo}
+                      onChange={(e) => setForm({...form, passportOrBirthNo: e.target.value})}
+                      placeholder={isEn ? 'Optional secondary ID number' : 'ঐচ্ছিক বিকল্প পরিচয়পত্র নম্বর'}
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -964,6 +1144,97 @@ export default function EmployeeFormModal({
                       {isEn ? 'Inactive (Resigned / Terminated)' : 'Inactive (অব্যাহতিপ্রাপ্ত / বন্ধ)'}
                     </option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isEn ? 'Employment Type' : 'নিয়োগের ধরন'}
+                  </label>
+                  <select
+                    value={form.employmentType}
+                    onChange={(e) => setForm({...form, employmentType: e.target.value as EmploymentType})}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  >
+                    <option value="permanent">{isEn ? 'Permanent' : 'স্থায়ী (Permanent)'}</option>
+                    <option value="probation">{isEn ? 'Probation' : 'শিক্ষানবিশ (Probation)'}</option>
+                    <option value="contractual">{isEn ? 'Contractual' : 'চুক্তিভিত্তিক (Contractual)'}</option>
+                    <option value="intern">{isEn ? 'Intern' : 'ইন্টার্ন (Intern)'}</option>
+                    <option value="part_time">{isEn ? 'Part-Time' : 'খণ্ডকালীন (Part-Time)'}</option>
+                    <option value="daily_wage">{isEn ? 'Daily Wage' : 'দৈনিক মজুরি (Daily Wage)'}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isEn ? 'Confirmation Date' : 'স্থায়ীকরণের তারিখ'}
+                  </label>
+                  <input
+                    type="date"
+                    value={form.confirmationDate}
+                    onChange={(e) => setForm({...form, confirmationDate: e.target.value})}
+                    className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isEn ? 'Contract End Date' : 'চুক্তির মেয়াদ শেষ'}
+                  </label>
+                  <input
+                    type="date"
+                    value={form.contractEndDate}
+                    onChange={(e) => setForm({...form, contractEndDate: e.target.value})}
+                    className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isEn ? 'Notice Period (Days)' : 'নোটিশ পিরিয়ড (দিন)'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="365"
+                    step="1"
+                    value={form.noticePeriodDays}
+                    onChange={(e) => setForm({...form, noticePeriodDays: e.target.value})}
+                    placeholder={isEn ? 'e.g., 30 / 60' : 'যেমন: ৩০ / ৬০'}
+                    className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isEn ? 'Work Location / Branch' : 'কর্মস্থল / শাখা'}
+                  </label>
+                  <input
+                    type="text"
+                    value={form.workLocation}
+                    onChange={(e) => setForm({...form, workLocation: e.target.value})}
+                    placeholder={isEn ? 'e.g., Dhaka HQ / Factory Unit-2' : 'যেমন: ঢাকা প্রধান কার্যালয় / ফ্যাক্টরি-২'}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isEn ? 'Reporting Manager' : 'রিপোর্টিং ম্যানেজার'}
+                  </label>
+                  <SearchableWorkerSelect
+                    employees={employees.filter(
+                      (e) =>
+                        e.status === 'Active' &&
+                        e.employeeId.toLowerCase() !== form.employeeId.trim().toLowerCase()
+                    )}
+                    value={form.reportingManagerId}
+                    onChange={(employeeId) => setForm({...form, reportingManagerId: employeeId})}
+                    language={isEn ? 'en' : 'bn'}
+                    allowEmpty
+                    emptyOptionLabel={isEn ? 'None / Unassigned' : 'নির্ধারিত নয়'}
+                    ariaLabel={isEn ? 'Reporting Manager' : 'রিপোর্টিং ম্যানেজার'}
+                    className="mt-1"
+                  />
                 </div>
 
                 <div className="sm:col-span-2 lg:col-span-4">
@@ -1182,6 +1453,17 @@ export default function EmployeeFormModal({
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
+                      checked={form.isOvertimeEligible}
+                      onChange={(e) => setForm({...form, isOvertimeEligible: e.target.checked})}
+                      className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span className="text-xs font-semibold text-slate-700">
+                      {isEn ? 'Overtime (OT) Eligible' : 'ওভারটাইম (OT) প্রযোজ্য'}
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
                       checked={form.isNightAllowanceEligible}
                       onChange={(e) => setForm({...form, isNightAllowanceEligible: e.target.checked})}
                       className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
@@ -1253,6 +1535,98 @@ export default function EmployeeFormModal({
                           : `হাজিরা বোনাস বন্ধ করা আছে — পূর্ণ হাজিরা থাকলেও এই কর্মীর জন্য হাজিরা বোনাস ${currencySymbol}০ গণনা হবে।`}
                       </span>
                     )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-3">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.isPfEnrolled}
+                      onChange={(e) => setForm({...form, isPfEnrolled: e.target.checked})}
+                      className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span className="text-xs font-semibold text-slate-700">
+                      {isEn ? 'PF Enrolled' : 'প্রভিডেন্ট ফান্ড (PF) সদস্য'}
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.isTaxExempt}
+                      onChange={(e) => setForm({...form, isTaxExempt: e.target.checked})}
+                      className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span className="text-xs font-semibold text-slate-700">
+                      {isEn ? 'Tax / TDS Exempt' : 'আয়কর (TDS) মুক্ত'}
+                    </span>
+                  </label>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      {isEn
+                        ? `Fixed Monthly TDS Override (${currencySymbol})`
+                        : `স্থায়ী মাসিক TDS (${currencySymbol})`}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      disabled={form.isTaxExempt}
+                      value={form.isTaxExempt ? '' : form.monthlyTaxOverride}
+                      onChange={(e) => setForm({...form, monthlyTaxOverride: e.target.value})}
+                      placeholder={isEn ? 'Auto slab' : 'অটো স্ল্যাব'}
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      {isEn ? 'e-TIN Number' : 'ই-টিন নম্বর (e-TIN)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.tinNumber}
+                      onChange={(e) => setForm({...form, tinNumber: e.target.value})}
+                      placeholder={isEn ? '12-digit e-TIN' : '১২ সংখ্যার ই-টিন'}
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      {isEn ? 'Tax Zone / Circle' : 'ট্যাক্স জোন / সার্কেল'}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.taxZone}
+                      onChange={(e) => setForm({...form, taxZone: e.target.value})}
+                      placeholder={isEn ? 'e.g., Dhaka Zone-4' : 'যেমন: ঢাকা জোন-৪'}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      {isEn ? 'PF Member ID' : 'PF সদস্য আইডি'}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.pfMemberId}
+                      onChange={(e) => setForm({...form, pfMemberId: e.target.value})}
+                      placeholder={isEn ? 'e.g., PF-2025-001' : 'যেমন: PF-2025-001'}
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      {isEn ? 'PF Join Date' : 'PF যোগদানের তারিখ'}
+                    </label>
+                    <input
+                      type="date"
+                      value={form.pfJoinDate}
+                      onChange={(e) => setForm({...form, pfJoinDate: e.target.value})}
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                    />
                   </div>
                 </div>
               </div>
@@ -1675,7 +2049,38 @@ export default function EmployeeFormModal({
                 </div>
               </div>
             </div>
+
+            {/* Section 6: Secure Compliance Documents */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+              <div className="flex items-center gap-2 border-b border-slate-200 pb-2.5">
+                <FileText className="h-4 w-4 text-teal-700 shrink-0" />
+                <h4 className="text-sm font-bold text-slate-900">
+                  {isEn
+                    ? '6. Compliance Documents & Attachments'
+                    : '৬. ডকুমেন্ট ও নথিপত্র সংরক্ষণ'}
+                </h4>
+              </div>
+              {editingEmployee ? (
+                <EmployeeDocumentsPanel
+                  employeeId={editingEmployee.employeeId}
+                  settings={settings}
+                  canManage
+                />
+              ) : (
+                <div className="rounded-lg border border-dashed border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+                  {isEn
+                    ? 'Save the new employee first, then reopen Edit Profile or Employee Profile to securely upload NID, Appointment Letter, e-TIN, and certificates.'
+                    : 'প্রথমে নতুন কর্মীর তথ্য সংরক্ষণ করুন। এরপর প্রোফাইল বা সম্পাদনা মোড খুলে এনআইডি, নিয়োগপত্র, ই-টিন ও অন্যান্য সনদ নিরাপদে আপলোড করতে পারবেন।'}
+                </div>
+              )}
+            </div>
           </div>
+
+          {(formError || duplicateIdWarning) && (
+            <div className="shrink-0 border-t border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800 sm:px-6">
+              {formError || duplicateIdWarning}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:flex sm:items-center sm:justify-end sm:px-6">
             <button

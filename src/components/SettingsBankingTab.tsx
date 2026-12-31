@@ -11,7 +11,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import {useState, type FormEvent} from 'react';
+import {useEffect, useState, type FormEvent} from 'react';
 import {apiFetch} from '../utils/authClient';
 import {
   type AppSettings,
@@ -110,6 +110,21 @@ export default function SettingsBankingTab({
   const [adviceSaving, setAdviceSaving] = useState(false);
   const [adviceMsg, setAdviceMsg] = useState('');
   const [adviceError, setAdviceError] = useState('');
+
+  useEffect(() => {
+    const adv = settings.bankAdvice || {};
+    setPreparedByName(adv.preparedByName || '');
+    setPreparedByTitle(adv.preparedByTitle || 'HR & Payroll Officer');
+    setCheckedByName(adv.checkedByName || '');
+    setCheckedByTitle(adv.checkedByTitle || 'Accounts Manager');
+    setAuthorizedByName(adv.authorizedByName || '');
+    setAuthorizedByTitle(adv.authorizedByTitle || 'Managing Director / Director');
+    setDefaultSubject(adv.defaultSubject || 'Request for Salary Disbursement via Bank Transfer / MFS');
+    setDefaultFooterNote(
+      adv.defaultFooterNote ||
+        'Please debit our company account and credit the respective employee accounts as listed above.'
+    );
+  }, [settings.bankAdvice]);
 
   const selectedAccMethod = paymentMethods.find((m) => String(m.id) === accMethodId);
 

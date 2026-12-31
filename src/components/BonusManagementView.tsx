@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
@@ -154,6 +155,7 @@ export default function BonusManagementView({
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [modalError, setModalError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [viewMode, setViewMode] = useResponsiveViewMode();
 
@@ -191,6 +193,8 @@ export default function BonusManagementView({
     otherDeduction: '0',
     deductionNote: '',
   });
+
+  useEscapeKey(editModal.open && !saving, () => setEditModal((p) => ({...p, open: false})));
 
   const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
   const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
@@ -296,6 +300,7 @@ export default function BonusManagementView({
 
   const openEditModal = (row: CalculatedSalaryRow) => {
     setErrorMsg('');
+    setModalError('');
     const existingAdj = adjustmentByEmp.get(row.employee.employeeId);
     setEditModal({
       open: true,
@@ -317,7 +322,7 @@ export default function BonusManagementView({
     e.preventDefault();
     if (!editModal.row) return;
     if (monthConfig.isLocked) {
-      setErrorMsg(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
+      setModalError(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
       return;
     }
 
@@ -325,7 +330,7 @@ export default function BonusManagementView({
     const attTrim = editModal.attendanceBonusOverride.trim();
     const attOverrideVal = isAttIneligible || attTrim === '' ? null : Number(attTrim);
     if (attOverrideVal !== null && (!Number.isFinite(attOverrideVal) || attOverrideVal < 0)) {
-      setErrorMsg(
+      setModalError(
         isEn ? 'Attendance bonus amount cannot be negative.' : 'হাজিরা বোনাসের পরিমাণ ঋণাত্মক হতে পারবে না।'
       );
       return;
@@ -339,7 +344,7 @@ export default function BonusManagementView({
       Number(editModal.otherDeduction),
     ];
     if (fields.some((n) => !Number.isFinite(n) || n < 0)) {
-      setErrorMsg(
+      setModalError(
         isEn ? 'Bonus or deduction amount cannot be negative.' : 'বোনাস বা কর্তনের পরিমাণ ঋণাত্মক হতে পারবে না।'
       );
       return;
@@ -347,7 +352,7 @@ export default function BonusManagementView({
 
     const existingAdj = adjustmentByEmp.get(editModal.row.employee.employeeId);
     setSaving(true);
-    setErrorMsg('');
+    setModalError('');
     try {
       const res = await apiFetch('/api/adjustments', {
         method: 'PUT',
@@ -369,11 +374,13 @@ export default function BonusManagementView({
       });
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
-        setErrorMsg(data.error || (isEn ? 'Failed to save changes.' : 'সংরক্ষণ ব্যর্থ হয়েছে।'));
+        setModalError(data.error || (isEn ? 'Failed to save changes.' : 'সংরক্ষণ ব্যর্থ হয়েছে।'));
         return;
       }
       setEditModal((p) => ({...p, open: false}));
       await onRefresh();
+    } catch {
+      setModalError(isEn ? 'Network error while saving changes.' : 'নেটওয়ার্ক ত্রুটি: পরিবর্তন সংরক্ষণ করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -1463,11 +1470,16 @@ export default function BonusManagementView({
 
             <form onSubmit={handleSaveModal} className="flex min-h-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                {modalError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {modalError}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <label className="block text-xs font-semibold text-slate-700">
-                        1. Attendance Bonus ({currSym})
+                        {isEn ? `1. Attendance Bonus (${currSym})` : `১. হাজিরা বোনাস (${currSym})`}
                       </label>
                       {editModal.row.employee.isAttendanceBonusEligible !== false &&
                         editModal.attendanceBonusOverride.trim() !== '' && (
@@ -1530,7 +1542,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      2. Festival Bonus ({currSym})
+                      {isEn ? `2. Festival Bonus (${currSym})` : `২. উৎসব বোনাস (${currSym})`}
                     </label>
                     <input
                       type="number"
@@ -1543,7 +1555,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      3. Production Bonus ({currSym})
+                      {isEn ? `3. Production Bonus (${currSym})` : `৩. প্রোডাকশন বোনাস (${currSym})`}
                     </label>
                     <input
                       type="number"
@@ -1558,7 +1570,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      4. Night Allowance ({currSym})
+                      {isEn ? `4. Night Allowance (${currSym})` : `৪. নাইট ভাতা (${currSym})`}
                     </label>
                     <input
                       type="number"
@@ -1571,7 +1583,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      5. Other Bonus ({currSym})
+                      {isEn ? `5. Other Bonus (${currSym})` : `৫. অন্যান্য বোনাস (${currSym})`}
                     </label>
                     <input
                       type="number"
@@ -1584,7 +1596,7 @@ export default function BonusManagementView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-rose-700">
-                      {isEn ? `Other Deduction / Advance (${currSym})` : `Other Deduction / অগ্রিম কর্তন (${currSym})`}
+                      {isEn ? `Other Deduction / Advance (${currSym})` : `অন্যান্য / অগ্রিম কর্তন (${currSym})`}
                     </label>
                     <input
                       type="number"

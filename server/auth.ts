@@ -615,6 +615,34 @@ export function verifyLoginChallengeToken(token: string): LoginChallengePayload 
   return decoded;
 }
 
+export const PASSWORD_RESET_TOKEN_TTL_MS = 5 * 60_000;
+
+interface PasswordResetPayload {
+  kind: 'pw_reset_2fa';
+  cid: string;
+  sub: number;
+  iat: number;
+  exp: number;
+}
+
+export function signPasswordResetToken(cid: string, userId: number): string {
+  const now = Date.now();
+  const payload: PasswordResetPayload = {
+    kind: 'pw_reset_2fa',
+    cid,
+    sub: userId,
+    iat: now,
+    exp: now + PASSWORD_RESET_TOKEN_TTL_MS,
+  };
+  return signScopedPayload(payload);
+}
+
+export function verifyPasswordResetToken(token: string): PasswordResetPayload | null {
+  const decoded = verifyScopedPayload<PasswordResetPayload>(token);
+  if (!decoded || decoded.kind !== 'pw_reset_2fa' || !decoded.cid) return null;
+  return decoded;
+}
+
 interface TotpSetupPayload {
   kind: 'totp_setup';
   sub: number;

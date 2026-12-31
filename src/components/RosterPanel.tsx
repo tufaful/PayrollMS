@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
@@ -86,6 +87,7 @@ export default function RosterPanel({
   const [syncing, setSyncing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [cellModalError, setCellModalError] = useState('');
 
   // Single cell modal state
   const [cellModal, setCellModal] = useState<{
@@ -103,6 +105,8 @@ export default function RosterPanel({
     shiftId: '',
     note: '',
   });
+
+  useEscapeKey(cellModal.open && !saving, () => setCellModal((prev) => ({...prev, open: false})));
 
   const calStats = getMonthCalendarStats(
     monthConfig.year,
@@ -245,6 +249,7 @@ export default function RosterPanel({
     });
 
     if (clickMode === 'MODAL') {
+      setCellModalError('');
       setCellModal({
         open: true,
         employee: emp,
@@ -297,6 +302,8 @@ export default function RosterPanel({
         return;
       }
       await onRefresh();
+    } catch {
+      setErrorMsg(isEn ? 'Network error while updating roster.' : 'নেটওয়ার্ক ত্রুটি: রোস্টার আপডেট করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -306,7 +313,7 @@ export default function RosterPanel({
     e.preventDefault();
     if (!cellModal.employee) return;
     setSaving(true);
-    setErrorMsg('');
+    setCellModalError('');
     try {
       const isOff = cellModal.mode === 'off';
       const res = await apiFetch('/api/roster/cell', {
@@ -324,11 +331,13 @@ export default function RosterPanel({
       });
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
-        setErrorMsg(data.error || (isEn ? 'Failed to save roster.' : 'রোস্টার সংরক্ষণ করা যায়নি।'));
+        setCellModalError(data.error || (isEn ? 'Failed to save roster.' : 'রোস্টার সংরক্ষণ করা যায়নি।'));
         return;
       }
       setCellModal((prev) => ({...prev, open: false}));
       await onRefresh();
+    } catch {
+      setCellModalError(isEn ? 'Network error while saving roster.' : 'নেটওয়ার্ক ত্রুটি: রোস্টার সংরক্ষণ করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -337,7 +346,7 @@ export default function RosterPanel({
   const handleResetCellFromModal = async () => {
     if (!cellModal.employee) return;
     setSaving(true);
-    setErrorMsg('');
+    setCellModalError('');
     try {
       const res = await apiFetch('/api/roster/cell', {
         method: 'DELETE',
@@ -350,11 +359,13 @@ export default function RosterPanel({
       });
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
-        setErrorMsg(data.error || (isEn ? 'Reset failed.' : 'রিসেট করা যায়নি।'));
+        setCellModalError(data.error || (isEn ? 'Reset failed.' : 'রিসেট করা যায়নি।'));
         return;
       }
       setCellModal((prev) => ({...prev, open: false}));
       await onRefresh();
+    } catch {
+      setCellModalError(isEn ? 'Network error while resetting roster.' : 'নেটওয়ার্ক ত্রুটি: রোস্টার রিসেট করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -413,6 +424,8 @@ export default function RosterPanel({
               : 'নির্বাচিত দিনগুলোতে রোস্টার প্রয়োগ করা হয়েছে।'
       );
       await onRefresh();
+    } catch {
+      setErrorMsg(isEn ? 'Network error during bulk roster update.' : 'নেটওয়ার্ক ত্রুটি: বাল্ক রোস্টার আপডেট ব্যর্থ হয়েছে।');
     } finally {
       setSaving(false);
     }
@@ -458,6 +471,12 @@ export default function RosterPanel({
           : `রোস্টার সিঙ্ক সম্পন্ন: হাজিরায় ${data.updatedAttendanceCells ?? 0}টি সাপ্তাহিক ছুটি/উপস্থিতি এবং ${data.updatedNightEmployees ?? 0} জন কর্মীর নাইট ভাতা আপডেট হয়েছে।`
       );
       await onRefresh();
+    } catch {
+      setErrorMsg(
+        isEn
+          ? 'Network error while syncing attendance and night allowance.'
+          : 'নেটওয়ার্ক ত্রুটি: হাজিরা ও নাইট ভাতা সিঙ্ক করা যায়নি।'
+      );
     } finally {
       setSyncing(false);
     }
@@ -1065,6 +1084,11 @@ export default function RosterPanel({
 
             <form onSubmit={handleSaveCellModal} className="flex min-h-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                {cellModalError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {cellModalError}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"

@@ -1,5 +1,6 @@
 import {AlertTriangle, X} from 'lucide-react';
 import type {ReactNode} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import type {AppLanguage} from '../shared/payrollEngine';
 
 interface ConfirmDialogProps {
@@ -29,6 +30,7 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  useEscapeKey(open && !loading, onCancel);
   if (!open) return null;
   const isEn = language === 'en';
   const resolvedConfirm = confirmLabel ?? (isEn ? 'Confirm' : 'নিশ্চিত করুন');
@@ -36,7 +38,7 @@ export default function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden backdrop-blur-xs no-print"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden backdrop-blur-xs no-print"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"

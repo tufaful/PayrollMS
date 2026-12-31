@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import {useEffect, useState, type FormEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import type {AppLanguage, AuthUser} from '../shared/payrollEngine';
 import {
   apiFetch,
@@ -29,6 +30,7 @@ interface ChangePasswordModalProps {
   forced?: boolean;
   username?: string;
   currentUser?: AuthUser | null;
+  initialTab?: 'password' | '2fa';
   onClose: () => void;
   onPasswordChanged?: (newToken: string, updatedUser: AuthUser) => void;
   onUserUpdated?: (updatedUser: AuthUser) => void;
@@ -41,13 +43,14 @@ export default function ChangePasswordModal({
   forced = false,
   username,
   currentUser,
+  initialTab = 'password',
   onClose,
   onPasswordChanged,
   onUserUpdated,
   onSignOut,
 }: ChangePasswordModalProps) {
   const isEn = language === 'en';
-  const [activeTab, setActiveTab] = useState<'password' | '2fa'>('password');
+  const [activeTab, setActiveTab] = useState<'password' | '2fa'>(initialTab);
 
   // Password tab state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -56,6 +59,8 @@ export default function ChangePasswordModal({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  useEscapeKey(open && !saving && !forced, onClose);
 
   // 2FA tab state
   const [setupLoading, setSetupLoading] = useState(false);
@@ -71,7 +76,11 @@ export default function ChangePasswordModal({
   const [manageMode, setManageMode] = useState<'status' | 'regenerate' | 'disable'>('status');
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setActiveTab(initialTab);
+      setErrorMsg('');
+      setSuccessMsg('');
+    } else {
       setErrorMsg('');
       setSuccessMsg('');
       setSetupSecret('');
@@ -83,7 +92,7 @@ export default function ChangePasswordModal({
       setManageMode('status');
       setActiveTab('password');
     }
-  }, [open]);
+  }, [open, initialTab]);
 
   if (!open) return null;
 

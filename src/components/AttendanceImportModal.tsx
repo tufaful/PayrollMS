@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState, type ChangeEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {
   readSpreadsheetWorkbook,
   type ParsedSpreadsheetWorkbook,
@@ -105,6 +106,8 @@ export default function AttendanceImportModal({
   const [conflictMode, setConflictMode] = useState<ImportConflictMode>('overwrite');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEscapeKey(open && !submitting, onClose);
 
   const monthStats = useMemo(
     () =>
@@ -522,8 +525,8 @@ export default function AttendanceImportModal({
               </span>
               <span className="ml-2 text-slate-500">
                 {isEn
-                  ? '(Supports single or multi-month .xlsx / .xls / .csv files)'
-                  : '(এক বা একাধিক মাসের .xlsx / .xls / .csv ফাইল আপলোড করা যাবে)'}
+                  ? '(Supports single or multi-month .xlsx / .csv files)'
+                  : '(এক বা একাধিক মাসের .xlsx / .csv ফাইল আপলোড করা যাবে)'}
               </span>
             </div>
 

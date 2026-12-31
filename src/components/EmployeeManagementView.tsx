@@ -1,22 +1,29 @@
 import {
+  Banknote,
   Briefcase,
+  CalendarDays,
   ClipboardList,
   CreditCard,
   Edit2,
   Eye,
   EyeOff,
+  FileCheck2,
   FileSpreadsheet,
   GraduationCap,
   History,
   PhoneCall,
   Plus,
+  Receipt,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
+  TrendingUp,
   UserPlus,
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
@@ -47,6 +54,7 @@ import {exportToExcel} from '../utils/exportUtils';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
 import EmployeeFormModal from './EmployeeFormModal';
+import HistoryPayslipModal, {type HistoryPayslipItem} from './HistoryPayslipModal';
 import ViewModeToggle, {useResponsiveViewMode} from './ViewModeToggle';
 import WorkerAttendanceListView from './WorkerAttendanceListView';
 
@@ -63,14 +71,14 @@ interface EmployeeManagementViewProps {
   canManage?: boolean;
   onRefresh: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
+  onOpenPayslip?: (employeeId: string, year?: number, month?: number) => void;
+  onOpenLeaves?: () => void;
+  onOpenLoans?: () => void;
+  onOpenIncrements?: () => void;
+  onOpenSettlements?: () => void;
 }
 
-interface EmployeeHistoryItem extends CalculatedSalaryRow {
-  monthKey: string;
-  year: number;
-  month: number;
-  isLocked: boolean;
-}
+type EmployeeHistoryItem = HistoryPayslipItem;
 
 export default function EmployeeManagementView({
   settings,
@@ -85,6 +93,11 @@ export default function EmployeeManagementView({
   canManage = true,
   onRefresh,
   onOpenEmployeeProfile,
+  onOpenPayslip,
+  onOpenLeaves,
+  onOpenLoans,
+  onOpenIncrements,
+  onOpenSettlements,
 }: EmployeeManagementViewProps) {
   const isEn = settings.language === 'en';
   const nowDate = new Date();
@@ -130,6 +143,7 @@ export default function EmployeeManagementView({
 
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const [historyModal, setHistoryModal] = useState<{
     open: boolean;
@@ -137,7 +151,14 @@ export default function EmployeeManagementView({
     employee: Employee | null;
     rows: EmployeeHistoryItem[];
     error: string;
-  }>({open: false, loading: false, employee: null, rows: [], error: ''});
+    selectedSlip: EmployeeHistoryItem | null;
+  }>({open: false, loading: false, employee: null, rows: [], error: '', selectedSlip: null});
+
+  useEscapeKey(historyModal.open && !historyModal.selectedSlip, () =>
+    setHistoryModal((prev) => ({...prev, open: false}))
+  );
+  useEscapeKey(Boolean(profileModal), () => setProfileModal(null));
+  useEscapeKey(Boolean(attendanceModalEmployee), () => setAttendanceModalEmployee(null));
 
   const gradeById = useMemo(() => {
     const map = new Map<number, SalaryGrade>();
@@ -188,6 +209,21 @@ export default function EmployeeManagementView({
       );
     });
   }, [employees, search, categoryFilter, deptFilter, shiftFilter, statusFilter, gradeById, shiftById]);
+
+  const hasActiveFilters =
+    search.trim() !== '' ||
+    categoryFilter !== 'ALL' ||
+    deptFilter !== 'ALL' ||
+    shiftFilter !== 'ALL' ||
+    statusFilter !== 'ALL';
+
+  const resetFilters = () => {
+    setSearch('');
+    setCategoryFilter('ALL');
+    setDeptFilter('ALL');
+    setShiftFilter('ALL');
+    setStatusFilter('ALL');
+  };
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const empResetKey = `${search}|${categoryFilter}|${deptFilter}|${shiftFilter}|${statusFilter}`;
@@ -302,19 +338,31 @@ export default function EmployeeManagementView({
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setDeleteError('');
     try {
       const res = await apiFetch(`/api/employees/${deleteTarget.id}`, {method: 'DELETE'});
-      if (res.ok) {
-        setDeleteTarget(null);
-        await onRefresh();
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as {error?: string};
+        setDeleteError(
+          data.error ||
+            (isEn ? 'Failed to delete employee record.' : 'শ্রমিকের তথ্য মুছে ফেলা যায়নি।')
+        );
+        return;
       }
+      setDeleteTarget(null);
+      setDeleteError('');
+      await onRefresh();
+    } catch {
+      setDeleteError(
+        isEn ? 'Network error while deleting employee.' : 'নেটওয়ার্ক ত্রুটি: শ্রমিকের তথ্য মুছে ফেলা যায়নি।'
+      );
     } finally {
       setDeleting(false);
     }
   };
 
   const openHistoryModal = async (emp: Employee) => {
-    setHistoryModal({open: true, loading: true, employee: emp, rows: [], error: ''});
+    setHistoryModal({open: true, loading: true, employee: emp, rows: [], error: '', selectedSlip: null});
     try {
       const res = await apiFetch(`/api/employee-history/${encodeURIComponent(emp.employeeId)}`);
       const data = (await res.json()) as {history?: EmployeeHistoryItem[]; error?: string};
@@ -410,6 +458,54 @@ export default function EmployeeManagementView({
           </div>
         </div>
 
+        {(onOpenLeaves || onOpenLoans || onOpenIncrements || onOpenSettlements) && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
+              {isEn ? 'Quick Links:' : 'সরাসরি মডিউল:'}
+            </span>
+            {onOpenLeaves && (
+              <button
+                type="button"
+                onClick={onOpenLeaves}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              >
+                <CalendarDays className="h-3.5 w-3.5 text-teal-700" />
+                <span>{isEn ? 'Leave Management' : 'ছুটি ব্যবস্থাপনা'}</span>
+              </button>
+            )}
+            {onOpenLoans && (
+              <button
+                type="button"
+                onClick={onOpenLoans}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              >
+                <Banknote className="h-3.5 w-3.5 text-teal-700" />
+                <span>{isEn ? 'Advances & Loans' : 'অগ্রিম ও লোন'}</span>
+              </button>
+            )}
+            {onOpenIncrements && (
+              <button
+                type="button"
+                onClick={onOpenIncrements}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              >
+                <TrendingUp className="h-3.5 w-3.5 text-teal-700" />
+                <span>{isEn ? 'Increments & Promotions' : 'বেতন বৃদ্ধি ও পদোন্নতি'}</span>
+              </button>
+            )}
+            {onOpenSettlements && (
+              <button
+                type="button"
+                onClick={onOpenSettlements}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              >
+                <FileCheck2 className="h-3.5 w-3.5 text-teal-700" />
+                <span>{isEn ? 'F&F Settlements' : 'চূড়ান্ত হিসাব (F&F)'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-6">
           <div className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -488,18 +584,36 @@ export default function EmployeeManagementView({
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
           <p className="text-sm text-slate-500">
-            {isEn
-              ? 'No employees matched your search filters.'
-              : 'আপনার অনুসন্ধান অনুযায়ী কোনো শ্রমিক পাওয়া যায়নি।'}
+            {hasActiveFilters
+              ? isEn
+                ? 'No employees matched your search filters.'
+                : 'আপনার অনুসন্ধান বা ফিল্টার অনুযায়ী কোনো শ্রমিক পাওয়া যায়নি।'
+              : isEn
+                ? 'No employees have been added yet.'
+                : 'এখনও কোনো শ্রমিক যোগ করা হয়নি।'}
           </p>
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800"
-          >
-            <Plus className="h-4 w-4" />
-            {isEn ? 'Add New Employee' : 'নতুন শ্রমিক যোগ করুন'}
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <RotateCcw className="h-4 w-4" />
+                {isEn ? 'Reset Filters' : 'ফিল্টার রিসেট করুন'}
+              </button>
+            )}
+            {canManage && (
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800"
+              >
+                <Plus className="h-4 w-4" />
+                {isEn ? 'Add New Employee' : 'নতুন শ্রমিক যোগ করুন'}
+              </button>
+            )}
+          </div>
         </div>
       ) : viewMode === 'card' || viewMode === 'cards' ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -918,6 +1032,7 @@ export default function EmployeeManagementView({
         settings={settings}
         onClose={() => setModalOpen(false)}
         onSaved={async () => {
+          setModalOpen(false);
           await onRefresh();
         }}
       />
@@ -925,13 +1040,23 @@ export default function EmployeeManagementView({
 
 
       {/* Employee Multi-month Salary History Modal */}
-      {historyModal.open && (
+      {historyModal.open && historyModal.selectedSlip && historyModal.employee && (
+        <HistoryPayslipModal
+          employee={historyModal.employee}
+          item={historyModal.selectedSlip}
+          settings={settings}
+          onBack={() => setHistoryModal((prev) => ({...prev, selectedSlip: null}))}
+          onClose={() => setHistoryModal((prev) => ({...prev, open: false, selectedSlip: null}))}
+          onOpenPayslip={onOpenPayslip}
+        />
+      )}
+      {historyModal.open && !historyModal.selectedSlip && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 overflow-hidden no-print"
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+          <div className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
               <div className="min-w-0">
                 <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
@@ -974,12 +1099,13 @@ export default function EmployeeManagementView({
                         <th className="px-3 py-2.5 text-right">{isEn ? 'Bonus' : 'বোনাস'}</th>
                         <th className="px-3 py-2.5 text-right">{isEn ? 'Deduction' : 'কর্তন'}</th>
                         <th className="px-3 py-2.5 text-right">{isEn ? 'Net Salary' : 'নিট বেতন'}</th>
+                        <th className="px-3 py-2.5 text-center">{isEn ? 'Payslip' : 'পে-স্লিপ'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {historyModal.rows.map((r) => (
-                        <tr key={r.monthKey}>
-                          <td className="px-3 py-2.5 font-medium text-slate-900">
+                        <tr key={r.monthKey} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">
                             {formatMonthLabel(r.year, r.month, settings.language)}
                           </td>
                           <td className="font-mono-num px-3 py-2.5 text-right text-emerald-700">
@@ -1002,6 +1128,26 @@ export default function EmployeeManagementView({
                           </td>
                           <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-teal-700">
                             {formatBDT(r.netSalary, settings.currency)}
+                          </td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setHistoryModal((prev) => ({...prev, selectedSlip: r}))}
+                              title={
+                                isEn
+                                  ? `View payslip for ${formatMonthLabel(r.year, r.month, settings.language)}`
+                                  : `${formatMonthLabel(r.year, r.month, settings.language)}-এর পে-স্লিপ দেখুন`
+                              }
+                              aria-label={
+                                isEn
+                                  ? `View payslip for ${formatMonthLabel(r.year, r.month, settings.language)}`
+                                  : `${formatMonthLabel(r.year, r.month, settings.language)}-এর পে-স্লিপ দেখুন`
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50/70 px-2 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
+                            >
+                              <Receipt className="h-3.5 w-3.5" />
+                              <span>{isEn ? 'View' : 'দেখুন'}</span>
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -1373,18 +1519,20 @@ export default function EmployeeManagementView({
             {/* Footer */}
             <div className="flex shrink-0 flex-col gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const emp = profileModal;
-                    setProfileModal(null);
-                    openEditModal(emp);
-                  }}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  <Edit2 className="h-3.5 w-3.5" />
-                  <span>{isEn ? 'Edit' : 'সম্পাদনা'}</span>
-                </button>
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const emp = profileModal;
+                      setProfileModal(null);
+                      openEditModal(emp);
+                    }}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                  >
+                    <Edit2 className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'Edit' : 'সম্পাদনা'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1479,8 +1627,17 @@ export default function EmployeeManagementView({
         language={settings.language}
         loading={deleting}
         onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
+        onCancel={() => {
+          setDeleteTarget(null);
+          setDeleteError('');
+        }}
+      >
+        {deleteError && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            {deleteError}
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

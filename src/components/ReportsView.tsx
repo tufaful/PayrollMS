@@ -33,7 +33,7 @@ import {
   getDaysInMonth,
   hasModulePermission,
   normalizeStaffCategory,
-  parsePaymentChannel,
+  resolveEmployeePaymentDisplay,
   round2,
   STAFF_CATEGORY_LABELS,
   type AppSettings,
@@ -43,10 +43,20 @@ import {
   type CalculatedSalaryRow,
   type CompanyPaymentAccount,
   type Employee,
+  type EmployeeDocumentSummary,
+  type EmployeeDocumentType,
+  type EmployeeIncrementRecord,
+  type EmployeeLeaveBalance,
+  type EmployeeLoan,
+  type EmployeeRecurringItem,
+  type EmployeeSettlement,
+  type LeaveRequest,
   type MonthConfig,
   type MultiMonthPayrollSummaryItem,
   type PaymentChannel,
   type PaymentMethodDefinition,
+  type PfLedgerEntry,
+  type SalaryArrear,
   type SalaryDisbursement,
   type SalaryGrade,
   type ShiftDefinition,
@@ -75,7 +85,20 @@ type ReportTab =
   | 'ot'
   | 'bonus'
   | 'deduction'
+  | 'leave-register'
+  | 'loan-ledger'
+  | 'increment-history'
+  | 'ff-settlements'
   | 'compliance'
+  | 'pf-statement'
+  | 'tds-tax'
+  | 'document-audit'
+  | 'contract-probation'
+  | 'disbursement-reconciliation'
+  | 'location-manager'
+  | 'recurring-arrears'
+  | 'turnover-headcount'
+  | 'ot-shift-audit'
   | 'multi-month'
   | 'employee-history'
   | 'employee-directory';
@@ -83,6 +106,15 @@ type ReportTab =
 type GroupingMode = 'section' | 'shift' | 'grade';
 type PaymentFilter = 'ALL' | 'Bank' | 'MFS' | 'bKash' | 'Nagad' | 'Rocket' | 'Cash';
 type ComplianceFilter = 'ALL' | 'ISSUES' | 'ABSENT_OT' | 'NOMINEE';
+type PfReportFilter = 'ALL' | 'ENROLLED' | 'WITH_BALANCE';
+type TdsFilter = 'ALL' | 'TAXABLE' | 'EXEMPT_OR_NO_TIN';
+type DocAuditFilter = 'ALL' | 'INCOMPLETE' | 'NO_FILES' | 'READY';
+type ContractFilter = 'ALL_TRACKED' | 'PROBATION' | 'EXPIRING_SOON' | 'ALL_ACTIVE';
+type DisbReconFilter = 'ALL' | 'PAID' | 'UNPAID';
+type OrgGroupMode = 'location' | 'manager';
+type RecArrMode = 'recurring' | 'arrears';
+type TurnoverMode = 'by-dept' | 'by-month';
+type OtAuditFilter = 'ALL' | 'INELIGIBLE_WITH_OT' | 'NIGHT_OR_LATE' | 'OT_LOGGED';
 type AttendanceReportMode = 'month' | 'custom' | 'single';
 type SingleDayStatusFilter = 'ALL' | 'P' | 'A' | 'H' | 'LEAVE' | 'LATE';
 type ColFormat = 'text' | 'count' | 'hours' | 'money' | 'signed-money';
@@ -113,6 +145,15 @@ interface ReportsViewProps {
   paymentMethods?: PaymentMethodDefinition[];
   companyPaymentAccounts?: CompanyPaymentAccount[];
   disbursements?: SalaryDisbursement[];
+  loans?: EmployeeLoan[];
+  leaveBalances?: EmployeeLeaveBalance[];
+  leaveRequests?: LeaveRequest[];
+  increments?: EmployeeIncrementRecord[];
+  settlements?: EmployeeSettlement[];
+  recurringItems?: EmployeeRecurringItem[];
+  salaryArrears?: SalaryArrear[];
+  pfLedger?: PfLedgerEntry[];
+  employeeDocumentSummary?: EmployeeDocumentSummary[];
   userRole?: UserRole;
   currentUser?: AuthUser | null;
   onRefresh?: () => Promise<void>;
@@ -139,21 +180,6 @@ interface ComplianceInspection {
   totalOtHours: number;
   hasAnyFlag: boolean;
   statusSummary: string;
-}
-
-function formatPaymentChannelDisplay(channel: PaymentChannel, isEn = false): string {
-  switch (channel) {
-    case 'Bank':
-      return isEn ? 'Bank Transfer' : 'ব্যাংক ট্রান্সফার (Bank)';
-    case 'bKash':
-      return isEn ? 'bKash' : 'বিকাশ (bKash)';
-    case 'Nagad':
-      return isEn ? 'Nagad' : 'নগদ (Nagad)';
-    case 'Rocket':
-      return isEn ? 'Rocket' : 'রকেট (Rocket)';
-    case 'Cash':
-      return isEn ? 'Cash in Hand' : 'নগদ ক্যাশ (Cash)';
-  }
 }
 
 function getLocalizedWeekday(ymd: string | undefined, fallbackBn?: string, isEn = false): string {
@@ -207,6 +233,15 @@ export default function ReportsView({
   paymentMethods = [],
   companyPaymentAccounts = [],
   disbursements = [],
+  loans = [],
+  leaveBalances = [],
+  leaveRequests = [],
+  increments = [],
+  settlements = [],
+  recurringItems = [],
+  salaryArrears = [],
+  pfLedger = [],
+  employeeDocumentSummary = [],
   userRole = 'admin',
   currentUser = null,
   onRefresh,
@@ -224,6 +259,13 @@ export default function ReportsView({
     hasModulePermission(effectivePerms, 'payroll', 'view') ||
     hasModulePermission(effectivePerms, 'overtime', 'view') ||
     hasModulePermission(effectivePerms, 'bonus', 'view');
+  const hasAttendanceAccess =
+    hasModulePermission(effectivePerms, 'attendance', 'view') ||
+    hasModulePermission(effectivePerms, 'overtime', 'view');
+  const canViewLeavesReport = hasModulePermission(effectivePerms, 'leaves', 'view');
+  const canViewLoansReport = hasModulePermission(effectivePerms, 'loans', 'view');
+  const canViewIncrementsReport = hasModulePermission(effectivePerms, 'increments', 'view');
+  const canViewSettlementsReport = hasModulePermission(effectivePerms, 'settlements', 'view');
   const [activeTab, setActiveTab] = useState<ReportTab>(
     hasFinancialReportAccess ? 'top-sheet' : 'attendance'
   );
@@ -258,6 +300,19 @@ export default function ReportsView({
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('ALL');
   const [groupingMode, setGroupingMode] = useState<GroupingMode>('section');
   const [complianceFilter, setComplianceFilter] = useState<ComplianceFilter>('ALL');
+  const [leaveStatusFilter, setLeaveStatusFilter] = useState<'ALL' | 'pending' | 'approved' | 'rejected' | 'cancelled'>('ALL');
+  const [loanStatusFilter, setLoanStatusFilter] = useState<'ALL' | 'active' | 'paused' | 'paid' | 'cancelled'>('ALL');
+  const [incrementStatusFilter, setIncrementStatusFilter] = useState<'ALL' | 'applied' | 'scheduled' | 'reverted'>('ALL');
+  const [settlementStatusFilter, setSettlementStatusFilter] = useState<'ALL' | 'draft' | 'finalized'>('ALL');
+  const [pfReportFilter, setPfReportFilter] = useState<PfReportFilter>('ALL');
+  const [tdsFilter, setTdsFilter] = useState<TdsFilter>('ALL');
+  const [docAuditFilter, setDocAuditFilter] = useState<DocAuditFilter>('ALL');
+  const [contractFilter, setContractFilter] = useState<ContractFilter>('ALL_TRACKED');
+  const [disbReconFilter, setDisbReconFilter] = useState<DisbReconFilter>('ALL');
+  const [orgGroupMode, setOrgGroupMode] = useState<OrgGroupMode>('location');
+  const [recArrMode, setRecArrMode] = useState<RecArrMode>('recurring');
+  const [turnoverMode, setTurnoverMode] = useState<TurnoverMode>('by-dept');
+  const [otAuditFilter, setOtAuditFilter] = useState<OtAuditFilter>('ALL');
 
   // Attendance Report (Month / Custom Range / Single Day)
   const [attendanceMode, setAttendanceMode] = useState<AttendanceReportMode>('month');
@@ -432,8 +487,10 @@ export default function ReportsView({
   }, [activeTab, historyEmpId, loadEmployeeHistory]);
 
   useEffect(() => {
-    loadMultiMonthSummary();
-  }, [loadMultiMonthSummary]);
+    if (activeTab === 'multi-month' || activeTab === 'top-sheet') {
+      loadMultiMonthSummary();
+    }
+  }, [activeTab, monthConfig.monthKey, salaryRows, employees, loadMultiMonthSummary]);
 
   const departments = useMemo(() => {
     const s = new Set<string>();
@@ -459,6 +516,122 @@ export default function ReportsView({
     for (const r of salaryRows) m.set(r.employee.employeeId, r);
     return m;
   }, [salaryRows]);
+
+  const employeeById = useMemo(() => {
+    const m = new Map<string, Employee>();
+    for (const e of employees) m.set(e.employeeId, e);
+    return m;
+  }, [employees]);
+
+  const matchesEmpFilters = useCallback(
+    (empId: string, fallbackName = '', fallbackDept = '', fallbackDesig = '') => {
+      const emp = employeeById.get(empId);
+      const dept = emp?.department || fallbackDept;
+      const name = emp?.name || fallbackName;
+      const desig = emp?.designation || fallbackDesig;
+      const cat = normalizeStaffCategory(emp?.staffCategory);
+      if (categoryFilter !== 'ALL' && cat !== categoryFilter) return false;
+      if (deptFilter !== 'ALL' && dept !== deptFilter) return false;
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        empId.toLowerCase().includes(q) ||
+        name.toLowerCase().includes(q) ||
+        dept.toLowerCase().includes(q) ||
+        desig.toLowerCase().includes(q) ||
+        (emp?.punchCardId || '').toLowerCase().includes(q)
+      );
+    },
+    [employeeById, categoryFilter, deptFilter, search]
+  );
+
+  const filteredLeaveRequests = useMemo(() => {
+    return leaveRequests.filter((r) => {
+      if (leaveStatusFilter !== 'ALL' && r.status !== leaveStatusFilter) return false;
+      return matchesEmpFilters(r.employeeId, r.employeeName || '', r.department || '', r.designation || '');
+    });
+  }, [leaveRequests, leaveStatusFilter, matchesEmpFilters]);
+
+  const filteredLoans = useMemo(() => {
+    return loans.filter((l) => {
+      if (loanStatusFilter !== 'ALL' && l.status !== loanStatusFilter) return false;
+      return matchesEmpFilters(l.employeeId, l.employeeName || '', l.department || '', l.designation || '');
+    });
+  }, [loans, loanStatusFilter, matchesEmpFilters]);
+
+  const filteredIncrements = useMemo(() => {
+    return increments.filter((inc) => {
+      if (incrementStatusFilter !== 'ALL' && inc.status !== incrementStatusFilter) return false;
+      return matchesEmpFilters(
+        inc.employeeId,
+        inc.employeeName || '',
+        inc.newDepartment || inc.department || '',
+        inc.newDesignation || ''
+      );
+    });
+  }, [increments, incrementStatusFilter, matchesEmpFilters]);
+
+  const filteredSettlements = useMemo(() => {
+    return settlements.filter((st) => {
+      if (settlementStatusFilter !== 'ALL' && st.status !== settlementStatusFilter) return false;
+      return matchesEmpFilters(st.employeeId, st.employeeName || '', st.department || '', st.designation || '');
+    });
+  }, [settlements, settlementStatusFilter, matchesEmpFilters]);
+
+  const docSummaryByEmpId = useMemo(() => {
+    const map = new Map<string, {totalCount: number; docTypes: Set<EmployeeDocumentType>}>();
+    for (const item of employeeDocumentSummary) {
+      map.set(item.employeeId, {
+        totalCount: Number(item.totalCount) || 0,
+        docTypes: new Set(item.docTypes || []),
+      });
+    }
+    return map;
+  }, [employeeDocumentSummary]);
+
+  const disbursementByEmpId = useMemo(() => {
+    const map = new Map<string, SalaryDisbursement>();
+    for (const d of disbursements) {
+      if (d.monthKey === monthConfig.monthKey) {
+        map.set(d.employeeId, d);
+      }
+    }
+    return map;
+  }, [disbursements, monthConfig.monthKey]);
+
+  const paymentMethodById = useMemo(() => {
+    const map = new Map<number, PaymentMethodDefinition>();
+    for (const pm of paymentMethods) map.set(pm.id, pm);
+    return map;
+  }, [paymentMethods]);
+
+  const pfLedgerAggByEmpId = useMemo(() => {
+    const map = new Map<string, {empShare: number; erShare: number; entries: number}>();
+    for (const entry of pfLedger) {
+      const cur = map.get(entry.employeeId) ?? {empShare: 0, erShare: 0, entries: 0};
+      cur.empShare = round2(cur.empShare + (Number(entry.employeeShare) || 0));
+      cur.erShare = round2(cur.erShare + (Number(entry.employerShare) || 0));
+      cur.entries += 1;
+      map.set(entry.employeeId, cur);
+    }
+    return map;
+  }, [pfLedger]);
+
+  const filteredRecurringItems = useMemo(
+    () =>
+      recurringItems.filter((ri) =>
+        matchesEmpFilters(ri.employeeId, ri.employeeName || '', ri.department || '')
+      ),
+    [recurringItems, matchesEmpFilters]
+  );
+
+  const filteredSalaryArrears = useMemo(
+    () =>
+      salaryArrears.filter((sa) =>
+        matchesEmpFilters(sa.employeeId, sa.employeeName || '', sa.department || '')
+      ),
+    [salaryArrears, matchesEmpFilters]
+  );
 
   // Filtered salary rows (shared across most payroll tabs)
   const filteredSalaryRows = useMemo(() => {
@@ -596,32 +769,47 @@ export default function ReportsView({
       Cash: {count: 0, amount: 0},
     };
     for (const r of filteredSalaryRows) {
-      const parsed = parsePaymentChannel(r.employee.bankInfo);
-      byChannel[parsed.channel].count += 1;
-      byChannel[parsed.channel].amount = round2(byChannel[parsed.channel].amount + r.netSalary);
-      if (parsed.channel === 'Bank') {
+      const resolved = resolveEmployeePaymentDisplay(r.employee, paymentMethods);
+      if (resolved.category === 'bank') {
+        byChannel.Bank.count += 1;
+        byChannel.Bank.amount = round2(byChannel.Bank.amount + r.netSalary);
         buckets.Bank.count += 1;
         buckets.Bank.amount = round2(buckets.Bank.amount + r.netSalary);
-      } else if (parsed.isMfs) {
+      } else if (resolved.category === 'mfs' || resolved.isMfs) {
+        const codeLower = `${resolved.methodCode} ${resolved.labelEn} ${resolved.bankOrProvider}`.toLowerCase();
+        const mfsChannel: PaymentChannel = codeLower.includes('bkash')
+          ? 'bKash'
+          : codeLower.includes('nagad')
+            ? 'Nagad'
+            : codeLower.includes('rocket')
+              ? 'Rocket'
+              : 'bKash';
+        byChannel[mfsChannel].count += 1;
+        byChannel[mfsChannel].amount = round2(byChannel[mfsChannel].amount + r.netSalary);
         buckets.MFS.count += 1;
         buckets.MFS.amount = round2(buckets.MFS.amount + r.netSalary);
       } else {
+        byChannel.Cash.count += 1;
+        byChannel.Cash.amount = round2(byChannel.Cash.amount + r.netSalary);
         buckets.Cash.count += 1;
         buckets.Cash.amount = round2(buckets.Cash.amount + r.netSalary);
       }
     }
     return {buckets, byChannel};
-  }, [filteredSalaryRows]);
+  }, [filteredSalaryRows, paymentMethods]);
 
   const filteredBankMfsRows = useMemo(() => {
     return filteredSalaryRows
-      .map((r) => ({row: r, payment: parsePaymentChannel(r.employee.bankInfo)}))
+      .map((r) => ({row: r, payment: resolveEmployeePaymentDisplay(r.employee, paymentMethods)}))
       .filter(({payment}) => {
         if (paymentFilter === 'ALL') return true;
-        if (paymentFilter === 'MFS') return payment.isMfs;
-        return payment.channel === paymentFilter;
+        if (paymentFilter === 'Bank') return payment.category === 'bank';
+        if (paymentFilter === 'Cash') return payment.category === 'cash';
+        if (paymentFilter === 'MFS') return payment.category === 'mfs' || payment.isMfs;
+        const codeLower = `${payment.methodCode} ${payment.labelEn} ${payment.bankOrProvider}`.toLowerCase();
+        return codeLower.includes(paymentFilter.toLowerCase());
       });
-  }, [filteredSalaryRows, paymentFilter]);
+  }, [filteredSalaryRows, paymentMethods, paymentFilter]);
 
   // Department Aggregation (uses filteredSalaryRows)
   const deptData = useMemo(() => {
@@ -1028,8 +1216,16 @@ export default function ReportsView({
               row.employee.employeeId,
               row.employee.name,
               `${row.employee.department} · ${row.employee.designation}`,
-              formatPaymentChannelDisplay(payment.channel, isEn),
-              isEn ? (payment.accountNumberEn ?? payment.accountNumber) : payment.accountNumber,
+              payment.category === 'cash'
+                ? isEn
+                  ? 'Cash in Hand'
+                  : 'নগদ ক্যাশ (Cash)'
+                : payment.bankOrProvider || (isEn ? payment.labelEn : payment.labelBn || payment.labelEn),
+              payment.category === 'cash'
+                ? isEn
+                  ? 'Cash'
+                  : 'নগদ'
+                : payment.accountNumber || '—',
               row.netSalary,
             ]),
             totalsRow: [
@@ -1598,14 +1794,19 @@ export default function ReportsView({
               abs: round2(acc.abs + r.effectiveAbsentDays),
               attDed: round2(acc.attDed + r.attendanceDeduction),
               othDed: round2(acc.othDed + r.otherDeduction),
+              loanDed: round2(acc.loanDed + (r.loanDeduction || 0)),
+              lateDed: round2(acc.lateDed + (r.latePenaltyAmount || 0)),
+              recDed: round2(acc.recDed + (r.recurringDeduction || 0)),
+              taxDed: round2(acc.taxDed + (r.taxDeduction || 0)),
+              pfDed: round2(acc.pfDed + (r.pfEmployeeDeduction || 0)),
               totDed: round2(acc.totDed + r.totalDeduction),
             }),
-            {abs: 0, attDed: 0, othDed: 0, totDed: 0}
+            {abs: 0, attDed: 0, othDed: 0, loanDed: 0, lateDed: 0, recDed: 0, taxDed: 0, pfDed: 0, totDed: 0}
           );
           return {
             title: isEn
-              ? 'Absence & Other Deduction Report'
-              : 'অনুপস্থিতি ও অন্যান্য কর্তন রিপোর্ট',
+              ? 'Absence, Loan, Tax, PF & Other Deduction Report'
+              : 'অনুপস্থিতি, লোন, আয়কর, PF ও অন্যান্য কর্তন রিপোর্ট',
             sheetName: 'Deduction Report',
             columns: [
               {label: isEn ? 'ID' : 'আইডি', format: 'text'},
@@ -1613,7 +1814,12 @@ export default function ReportsView({
               {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
               {label: isEn ? 'Effective Absent (days)' : 'কার্যকর অনুপস্থিতি (দিন)', format: 'hours'},
               {label: isEn ? 'Attendance Deduction' : 'হাজিরা কর্তন', format: 'money'},
+              {label: isEn ? 'Late Penalty' : 'লেইট পেনাল্টি', format: 'money'},
               {label: isEn ? 'Other Deduction' : 'অন্যান্য কর্তন', format: 'money'},
+              {label: isEn ? 'Recurring Ded.' : 'স্থায়ী কর্তন', format: 'money'},
+              {label: isEn ? 'Loan EMI' : 'অগ্রিম / লোন', format: 'money'},
+              {label: isEn ? 'Tax / TDS' : 'আয়কর (TDS)', format: 'money'},
+              {label: isEn ? 'PF (Emp)' : 'PF (কর্মী)', format: 'money'},
               {label: isEn ? 'Deduction Note' : 'কর্তন নোট', format: 'text'},
               {label: isEn ? 'Total Deduction' : 'মোট কর্তন', format: 'money'},
             ],
@@ -1623,7 +1829,12 @@ export default function ReportsView({
               r.employee.department,
               r.effectiveAbsentDays,
               r.attendanceDeduction,
+              r.latePenaltyAmount || 0,
               r.otherDeduction,
+              r.recurringDeduction || 0,
+              r.loanDeduction || 0,
+              r.taxDeduction || 0,
+              r.pfEmployeeDeduction || 0,
               r.deductionNote || '—',
               r.totalDeduction,
             ]),
@@ -1633,7 +1844,12 @@ export default function ReportsView({
               '',
               totals.abs,
               totals.attDed,
+              totals.lateDed,
               totals.othDed,
+              totals.recDed,
+              totals.loanDed,
+              totals.taxDed,
+              totals.pfDed,
               '',
               totals.totDed,
             ],
@@ -1885,6 +2101,1353 @@ export default function ReportsView({
             nameColIndex: 2,
           };
         }
+
+        case 'leave-register': {
+          const totalDaysSum = round2(
+            filteredLeaveRequests.reduce((acc, r) => acc + (Number(r.totalDays) || 0), 0)
+          );
+          return {
+            title: isEn
+              ? `Leave Register (${monthConfig.year})`
+              : `ছুটির নিবন্ধন রিপোর্ট (${monthConfig.year})`,
+            sheetName: 'Leave Register',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Type' : 'ছুটির ধরন', format: 'text'},
+              {label: isEn ? 'Dates' : 'তারিখ', format: 'text'},
+              {label: isEn ? 'Working Days' : 'কর্মদিবস', format: 'hours'},
+              {label: isEn ? 'Mode' : 'ধরন', format: 'text'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+              {label: isEn ? 'Reason' : 'কারণ', format: 'text'},
+            ],
+            rows: filteredLeaveRequests.map((r) => {
+              const emp = employeeById.get(r.employeeId);
+              return [
+                r.employeeId,
+                emp?.name || r.employeeName || r.employeeId,
+                emp?.department || r.department || '—',
+                r.leaveType.toUpperCase(),
+                r.startDate === r.endDate ? r.startDate : `${r.startDate} → ${r.endDate}`,
+                r.totalDays,
+                r.isHalfDay ? (isEn ? 'Half-Day (0.5)' : 'অর্ধদিবস (০.৫)') : (isEn ? 'Full Day' : 'পূর্ণ দিন'),
+                r.status.toUpperCase(),
+                r.reason || '—',
+              ];
+            }),
+            totalsRow:
+              filteredLeaveRequests.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${filteredLeaveRequests.length} requests` : `${filteredLeaveRequests.length} টি আবেদন`,
+                    '',
+                    '',
+                    '',
+                    totalDaysSum,
+                    '',
+                    '',
+                    '',
+                  ]
+                : undefined,
+            rowEmployeeIds: filteredLeaveRequests.map((r) => r.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'loan-ledger': {
+          const totals = filteredLoans.reduce(
+            (acc, l) => ({
+              principal: round2(acc.principal + Number(l.principalAmount || 0)),
+              emi: round2(acc.emi + Number(l.monthlyInstallment || 0)),
+              paid: round2(acc.paid + Number(l.paidAmount || 0)),
+              remaining: round2(acc.remaining + Number(l.remainingBalance || 0)),
+            }),
+            {principal: 0, emi: 0, paid: 0, remaining: 0}
+          );
+          return {
+            title: isEn
+              ? 'Employee Advance & Loan EMI Ledger'
+              : 'অগ্রিম বেতন ও লোন কিস্তি লেজার',
+            sheetName: 'Loan Ledger',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Type' : 'ধরন', format: 'text'},
+              {label: isEn ? 'Start Month' : 'শুরুর মাস', format: 'text'},
+              {label: isEn ? 'Principal' : 'মূল টাকা', format: 'money'},
+              {label: isEn ? 'Monthly EMI' : 'মাসিক কিস্তি', format: 'money'},
+              {label: isEn ? 'Paid' : 'পরিশোধিত', format: 'money'},
+              {label: isEn ? 'Remaining' : 'বাকি টাকা', format: 'money'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+            ],
+            rows: filteredLoans.map((l) => {
+              const emp = employeeById.get(l.employeeId);
+              return [
+                l.employeeId,
+                emp?.name || l.employeeName || l.employeeId,
+                emp?.department || l.department || '—',
+                l.loanType === 'advance' ? (isEn ? 'Advance' : 'অগ্রিম') : (isEn ? 'Loan' : 'লোন'),
+                l.startMonthKey,
+                l.principalAmount,
+                l.monthlyInstallment,
+                l.paidAmount,
+                l.remainingBalance,
+                l.status.toUpperCase(),
+              ];
+            }),
+            totalsRow:
+              filteredLoans.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${filteredLoans.length} loans` : `${filteredLoans.length} টি`,
+                    '',
+                    '',
+                    '',
+                    totals.principal,
+                    totals.emi,
+                    totals.paid,
+                    totals.remaining,
+                    '',
+                  ]
+                : undefined,
+            rowEmployeeIds: filteredLoans.map((l) => l.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'increment-history': {
+          const totalDelta = round2(
+            filteredIncrements.reduce((acc, inc) => acc + (Number(inc.newGross) - Number(inc.prevGross)), 0)
+          );
+          return {
+            title: isEn
+              ? 'Salary Increment, Promotion & Transfer Register'
+              : 'বেতন বৃদ্ধি, পদোন্নতি ও বদলির ইতিহাস রিপোর্ট',
+            sheetName: 'Increment History',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Effective Date' : 'কার্যকর তারিখ', format: 'text'},
+              {label: isEn ? 'Change Type' : 'পরিবর্তনের ধরন', format: 'text'},
+              {label: isEn ? 'Designation' : 'পদবি', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Prev Gross' : 'পূর্বের গ্রস', format: 'money'},
+              {label: isEn ? 'New Gross' : 'নতুন গ্রস', format: 'money'},
+              {label: isEn ? 'Net Change' : 'গ্রস পরিবর্তন', format: 'signed-money'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+            ],
+            rows: filteredIncrements.map((inc) => {
+              const emp = employeeById.get(inc.employeeId);
+              const delta = round2(Number(inc.newGross) - Number(inc.prevGross));
+              return [
+                inc.employeeId,
+                emp?.name || inc.employeeName || inc.employeeId,
+                inc.effectiveDate,
+                inc.changeType.toUpperCase(),
+                inc.prevDesignation === inc.newDesignation
+                  ? inc.newDesignation
+                  : `${inc.prevDesignation} → ${inc.newDesignation}`,
+                inc.prevDepartment === inc.newDepartment
+                  ? inc.newDepartment
+                  : `${inc.prevDepartment} → ${inc.newDepartment}`,
+                inc.prevGross,
+                inc.newGross,
+                delta,
+                (inc.status || 'applied').toUpperCase(),
+              ];
+            }),
+            totalsRow:
+              filteredIncrements.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${filteredIncrements.length} records` : `${filteredIncrements.length} টি রেকর্ড`,
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    totalDelta,
+                    '',
+                  ]
+                : undefined,
+            rowEmployeeIds: filteredIncrements.map((inc) => inc.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'ff-settlements': {
+          const totals = filteredSettlements.reduce(
+            (acc, s) => ({
+              proRata: round2(acc.proRata + Number(s.proRataGross || 0)),
+              leave: round2(acc.leave + Number(s.leaveEncashmentAmount || 0)),
+              benefit: round2(acc.benefit + Number(s.serviceBenefitAmount || 0)),
+              loan: round2(acc.loan + Number(s.loanRecoveryAmount || 0)),
+              net: round2(acc.net + Number(s.netPayable || 0)),
+            }),
+            {proRata: 0, leave: 0, benefit: 0, loan: 0, net: 0}
+          );
+          return {
+            title: isEn
+              ? 'Full & Final (F&F) Settlement Register'
+              : 'চূড়ান্ত হিসাব (F&F Settlement) নিবন্ধন',
+            sheetName: 'FF Settlements',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Separation' : 'কারণ', format: 'text'},
+              {label: isEn ? 'Last Working Day' : 'শেষ কর্মদিবস', format: 'text'},
+              {label: isEn ? 'Pro-Rata Gross' : 'আনুপাতিক বেতন', format: 'money'},
+              {label: isEn ? 'Leave Encash' : 'ছুটি নগদায়ন', format: 'money'},
+              {label: isEn ? 'Service Benefit' : 'সার্ভিস বেনিফিট', format: 'money'},
+              {label: isEn ? 'Loan Recovery' : 'লোন সমন্বয়', format: 'money'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রাপ্য', format: 'money'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+            ],
+            rows: filteredSettlements.map((s) => [
+              s.employeeId,
+              s.employeeName,
+              s.department,
+              s.separationType.toUpperCase(),
+              s.lastWorkingDay,
+              s.proRataGross,
+              s.leaveEncashmentAmount,
+              s.serviceBenefitAmount,
+              s.loanRecoveryAmount,
+              s.netPayable,
+              s.status.toUpperCase(),
+            ]),
+            totalsRow:
+              filteredSettlements.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${filteredSettlements.length} exits` : `${filteredSettlements.length} জন`,
+                    '',
+                    '',
+                    '',
+                    totals.proRata,
+                    totals.leave,
+                    totals.benefit,
+                    totals.loan,
+                    totals.net,
+                    '',
+                  ]
+                : undefined,
+            rowEmployeeIds: filteredSettlements.map((s) => s.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'pf-statement': {
+          const rowsSource = filteredEmployees
+            .map((emp) => {
+              const sRow = salaryRowByEmpId.get(emp.employeeId);
+              const ledger = pfLedgerAggByEmpId.get(emp.employeeId) ?? {
+                empShare: 0,
+                erShare: 0,
+                entries: 0,
+              };
+              const monthEmp = sRow?.pfEmployeeDeduction || 0;
+              const monthEr = sRow?.pfEmployerContribution || 0;
+              const totalBalance = round2(ledger.empShare + ledger.erShare);
+              return {
+                emp,
+                monthEmp,
+                monthEr,
+                cumEmp: ledger.empShare,
+                cumEr: ledger.erShare,
+                totalBalance,
+                entries: ledger.entries,
+              };
+            })
+            .filter((item) => {
+              if (pfReportFilter === 'ENROLLED') return item.emp.isPfEnrolled !== false;
+              if (pfReportFilter === 'WITH_BALANCE') {
+                return item.totalBalance !== 0 || item.monthEmp > 0 || item.entries > 0;
+              }
+              return true;
+            });
+
+          const totals = rowsSource.reduce(
+            (acc, item) => ({
+              monthEmp: round2(acc.monthEmp + item.monthEmp),
+              monthEr: round2(acc.monthEr + item.monthEr),
+              cumEmp: round2(acc.cumEmp + item.cumEmp),
+              cumEr: round2(acc.cumEr + item.cumEr),
+              totalBalance: round2(acc.totalBalance + item.totalBalance),
+            }),
+            {monthEmp: 0, monthEr: 0, cumEmp: 0, cumEr: 0, totalBalance: 0}
+          );
+
+          return {
+            title: isEn
+              ? 'Provident Fund (PF) Statement & Cumulative Ledger'
+              : 'প্রভিডেন্ট ফান্ড (PF) স্টেটমেন্ট ও সঞ্চিত লেজার',
+            sheetName: 'PF Statement',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'PF Member ID' : 'PF মেম্বার আইডি', format: 'text'},
+              {label: isEn ? 'PF Join Date' : 'PF শুরুর তারিখ', format: 'text'},
+              {label: isEn ? 'PF Status' : 'অবস্থা', format: 'text'},
+              {label: isEn ? 'Month Emp PF' : 'চলতি মাস (কর্মী)', format: 'money'},
+              {label: isEn ? 'Month Er PF' : 'চলতি মাস (প্রতিষ্ঠান)', format: 'money'},
+              {label: isEn ? 'Ledger Emp Share' : 'মোট কর্মী জমা', format: 'money'},
+              {label: isEn ? 'Ledger Er Share' : 'মোট প্রতিষ্ঠান জমা', format: 'money'},
+              {label: isEn ? 'Total PF Balance' : 'মোট PF ব্যালেন্স', format: 'money'},
+            ],
+            rows: rowsSource.map((item) => [
+              item.emp.employeeId,
+              item.emp.name,
+              item.emp.department,
+              item.emp.pfMemberId || '—',
+              item.emp.pfJoinDate || item.emp.joiningDate || '—',
+              item.emp.status === 'Inactive'
+                ? isEn
+                  ? 'Inactive'
+                  : 'নিষ্ক্রিয়'
+                : item.emp.isPfEnrolled !== false
+                  ? isEn
+                    ? 'Enrolled'
+                    : 'চালু'
+                  : isEn
+                    ? 'Exempt'
+                    : 'অব্যাহতি',
+              item.monthEmp,
+              item.monthEr,
+              item.cumEmp,
+              item.cumEr,
+              item.totalBalance,
+            ]),
+            totalsRow:
+              rowsSource.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${rowsSource.length} staff` : `${rowsSource.length} জন`,
+                    '',
+                    '',
+                    '',
+                    '',
+                    totals.monthEmp,
+                    totals.monthEr,
+                    totals.cumEmp,
+                    totals.cumEr,
+                    totals.totalBalance,
+                  ]
+                : undefined,
+            rowEmployeeIds: rowsSource.map((item) => item.emp.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'tds-tax': {
+          const rowsSource = filteredSalaryRows.filter((r) => {
+            if (tdsFilter === 'TAXABLE') return (r.taxDeduction || 0) > 0;
+            if (tdsFilter === 'EXEMPT_OR_NO_TIN') {
+              return Boolean(r.employee.isTaxExempt) || !r.employee.tinNumber?.trim();
+            }
+            return true;
+          });
+
+          const totals = rowsSource.reduce(
+            (acc, r) => {
+              const monthlyTds = r.taxDeduction || 0;
+              return {
+                gross: round2(acc.gross + r.grossSalary),
+                monthlyTds: round2(acc.monthlyTds + monthlyTds),
+                annualEst: round2(acc.annualEst + monthlyTds * 12),
+              };
+            },
+            {gross: 0, monthlyTds: 0, annualEst: 0}
+          );
+
+          return {
+            title: isEn
+              ? 'Income Tax (TDS) & e-TIN Deduction Statement'
+              : 'আয়কর (TDS) ও e-TIN কর্তন স্টেটমেন্ট',
+            sheetName: 'TDS Tax Statement',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'e-TIN Number' : 'e-TIN নম্বর', format: 'text'},
+              {label: isEn ? 'Tax Zone / Circle' : 'ট্যাক্স জোন / সার্কেল', format: 'text'},
+              {label: isEn ? 'Tax Mode' : 'ট্যাক্স অবস্থা', format: 'text'},
+              {label: isEn ? 'Gross Salary' : 'গ্রস বেতন', format: 'money'},
+              {label: isEn ? 'Monthly TDS' : 'মাসিক TDS', format: 'money'},
+              {label: isEn ? 'Est. Annual TDS' : 'আনুমানিক বাৎসরিক TDS', format: 'money'},
+            ],
+            rows: rowsSource.map((r) => {
+              const e = r.employee;
+              const monthlyTds = r.taxDeduction || 0;
+              const modeLabel = e.isTaxExempt
+                ? isEn
+                  ? 'Tax Exempt'
+                  : 'ট্যাক্স অব্যাহতি'
+                : e.monthlyTaxOverride !== null && e.monthlyTaxOverride !== undefined
+                  ? isEn
+                    ? 'Manual Override'
+                    : 'ম্যানুয়াল নির্ধারিত'
+                  : monthlyTds > 0
+                    ? isEn
+                      ? 'Auto Slab'
+                      : 'অটো স্ল্যাব'
+                    : isEn
+                      ? 'Below Threshold'
+                      : 'সীমার নিচে';
+              return [
+                e.employeeId,
+                e.name,
+                e.department,
+                e.tinNumber || '—',
+                e.taxZone || '—',
+                modeLabel,
+                r.grossSalary,
+                monthlyTds,
+                round2(monthlyTds * 12),
+              ];
+            }),
+            totalsRow:
+              rowsSource.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${rowsSource.length} staff` : `${rowsSource.length} জন`,
+                    '',
+                    '',
+                    '',
+                    '',
+                    totals.gross,
+                    totals.monthlyTds,
+                    totals.annualEst,
+                  ]
+                : undefined,
+            rowEmployeeIds: rowsSource.map((r) => r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'document-audit': {
+          const audited = filteredEmployees
+            .map((emp) => {
+              const summary = docSummaryByEmpId.get(emp.employeeId);
+              const totalFiles = summary?.totalCount || 0;
+              const types = summary?.docTypes || new Set<EmployeeDocumentType>();
+              const hasNidFile = types.has('nid');
+              const hasApptFile = types.has('appointment_letter');
+              const hasEtinFile = types.has('etin');
+              const missingProfile: string[] = [];
+              if (!emp.photo) missingProfile.push(isEn ? 'Photo' : 'ছবি');
+              if (!emp.nidNumber) missingProfile.push(isEn ? 'NID No.' : 'NID নম্বর');
+              if (!emp.mobile) missingProfile.push(isEn ? 'Mobile' : 'মোবাইল');
+              if (!emp.bankInfo) missingProfile.push(isEn ? 'Bank/MFS' : 'ব্যাংক/MFS');
+              if (!emp.nomineeName || !emp.nomineeMobile) {
+                missingProfile.push(isEn ? 'Nominee' : 'নমিনি');
+              }
+              if (!emp.emergencyContactName || !emp.emergencyContactMobile) {
+                missingProfile.push(isEn ? 'Emergency' : 'জরুরি যোগাযোগ');
+              }
+              const isReady = hasNidFile && hasApptFile && missingProfile.length === 0;
+              return {
+                emp,
+                totalFiles,
+                hasNidFile,
+                hasApptFile,
+                hasEtinFile,
+                missingProfile,
+                isReady,
+              };
+            })
+            .filter((item) => {
+              if (docAuditFilter === 'INCOMPLETE') return !item.isReady;
+              if (docAuditFilter === 'NO_FILES') return item.totalFiles === 0;
+              if (docAuditFilter === 'READY') return item.isReady;
+              return true;
+            });
+
+          const uploadedMark = isEn ? 'Uploaded' : 'আপলোড আছে';
+          const missingMark = isEn ? 'Missing' : 'বাকি আছে';
+          const readyCount = audited.filter((a) => a.isReady).length;
+
+          return {
+            title: isEn
+              ? 'Employee Document Vault & Onboarding Readiness Audit'
+              : 'ডকুমেন্ট ভল্ট ও অনবোর্ডিং প্রোফাইল সম্পূর্ণতা অডিট',
+            sheetName: 'Document Audit',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Vault Files' : 'আপলোড ফাইল', format: 'count'},
+              {label: isEn ? 'NID Scan' : 'NID স্ক্যান', format: 'text'},
+              {label: isEn ? 'Appt. Letter' : 'নিয়োগপত্র', format: 'text'},
+              {label: isEn ? 'e-TIN File' : 'e-TIN ফাইল', format: 'text'},
+              {label: isEn ? 'Missing Profile Fields' : 'অসম্পূর্ণ প্রোফাইল তথ্য', format: 'text'},
+              {label: isEn ? 'Status' : 'প্রস্তুতি অবস্থা', format: 'text'},
+            ],
+            rows: audited.map((item) => [
+              item.emp.employeeId,
+              item.emp.name,
+              item.emp.department,
+              item.totalFiles,
+              item.hasNidFile ? uploadedMark : missingMark,
+              item.hasApptFile ? uploadedMark : missingMark,
+              item.hasEtinFile ? uploadedMark : missingMark,
+              item.missingProfile.length > 0
+                ? item.missingProfile.join(', ')
+                : isEn
+                  ? 'All Filled'
+                  : 'সব পূরণকৃত',
+              item.isReady
+                ? isEn
+                  ? 'Complete'
+                  : 'সম্পূর্ণ'
+                : isEn
+                  ? 'Pending Items'
+                  : 'অসম্পূর্ণ',
+            ]),
+            totalsRow:
+              audited.length > 0
+                ? [
+                    isEn ? 'Summary' : 'সারসংক্ষেপ',
+                    isEn ? `${audited.length} staff` : `${audited.length} জন`,
+                    '',
+                    audited.reduce((s, a) => s + a.totalFiles, 0),
+                    '',
+                    '',
+                    '',
+                    '',
+                    isEn
+                      ? `Ready: ${readyCount} / ${audited.length}`
+                      : `সম্পূর্ণ: ${readyCount} / ${audited.length}`,
+                  ]
+                : undefined,
+            rowEmployeeIds: audited.map((a) => a.emp.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'contract-probation': {
+          const todayYmd = toYmdLocal(new Date());
+          const empTypeLabel = (type?: string) => {
+            switch (type) {
+              case 'probation':
+                return isEn ? 'Probation' : 'প্রবেশন';
+              case 'contractual':
+                return isEn ? 'Contractual' : 'চুক্তিভিত্তিক';
+              case 'intern':
+                return isEn ? 'Intern' : 'ইন্টার্ন';
+              case 'part_time':
+                return isEn ? 'Part-Time' : 'খণ্ডকালীন';
+              case 'daily_wage':
+                return isEn ? 'Daily Wage' : 'দৈনিক মজুরি';
+              default:
+                return isEn ? 'Permanent' : 'স্থায়ী';
+            }
+          };
+
+          const items = filteredEmployees
+            .filter((e) => e.status === 'Active')
+            .map((emp) => {
+              const type = emp.employmentType || 'permanent';
+              const contractDiff = emp.contractEndDate
+                ? diffDaysInclusive(todayYmd, emp.contractEndDate)
+                : null;
+              const confirmDiff = emp.confirmationDate
+                ? diffDaysInclusive(todayYmd, emp.confirmationDate)
+                : null;
+
+              let alertText = isEn ? 'Active / Regular' : 'সক্রিয় / নিয়মিত';
+              let isUrgent = false;
+
+              if (contractDiff !== null) {
+                const daysRem = contractDiff - 1;
+                if (daysRem < 0) {
+                  alertText = isEn
+                    ? `Contract Expired (${Math.abs(daysRem)}d ago)`
+                    : `চুক্তির মেয়াদ শেষ (${Math.abs(daysRem)} দিন আগে)`;
+                  isUrgent = true;
+                } else if (daysRem <= 60) {
+                  alertText = isEn
+                    ? `Contract Ends in ${daysRem}d`
+                    : `চুক্তি শেষ হবে ${daysRem} দিনে`;
+                  isUrgent = true;
+                } else {
+                  alertText = isEn
+                    ? `Contract Active (${daysRem}d left)`
+                    : `চুক্তি সক্রিয় (${daysRem} দিন বাকি)`;
+                }
+              } else if (type === 'probation') {
+                if (confirmDiff !== null) {
+                  const daysRem = confirmDiff - 1;
+                  if (daysRem < 0) {
+                    alertText = isEn
+                      ? `Confirmation Overdue (${Math.abs(daysRem)}d)`
+                      : `কনফার্মেশন বকেয়া (${Math.abs(daysRem)} দিন)`;
+                    isUrgent = true;
+                  } else if (daysRem <= 30) {
+                    alertText = isEn
+                      ? `Confirmation in ${daysRem}d`
+                      : `কনফার্মেশন ${daysRem} দিনে`;
+                    isUrgent = true;
+                  } else {
+                    alertText = isEn
+                      ? `Probation (${daysRem}d to confirm)`
+                      : `প্রবেশন (${daysRem} দিন বাকি)`;
+                  }
+                } else {
+                  alertText = isEn ? 'Probation (No Confirm Date)' : 'প্রবেশন (তারিখ নির্ধারিত নয়)';
+                  isUrgent = true;
+                }
+              } else if (type === 'intern' || type === 'contractual') {
+                alertText = isEn ? `${empTypeLabel(type)} (No End Date)` : `${empTypeLabel(type)} (মেয়াদ উল্লেখ নেই)`;
+              }
+
+              return {
+                emp,
+                type,
+                contractDiff,
+                confirmDiff,
+                isUrgent,
+                alertText,
+              };
+            })
+            .filter((item) => {
+              if (contractFilter === 'PROBATION') return item.type === 'probation';
+              if (contractFilter === 'EXPIRING_SOON') return item.isUrgent;
+              if (contractFilter === 'ALL_TRACKED') {
+                return (
+                  item.type !== 'permanent' ||
+                  Boolean(item.emp.contractEndDate) ||
+                  Boolean(item.emp.confirmationDate)
+                );
+              }
+              return true;
+            });
+
+          const urgentCount = items.filter((i) => i.isUrgent).length;
+
+          return {
+            title: isEn
+              ? 'Probation, Confirmation & Contract Expiry Tracker'
+              : 'প্রবেশন, কনফার্মেশন ও চুক্তির মেয়াদ ট্র্যাকার',
+            sheetName: 'Contract & Probation',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Dept & Designation' : 'ডিপার্টমেন্ট ও পদবি', format: 'text'},
+              {label: isEn ? 'Employment Type' : 'চাকরির ধরন', format: 'text'},
+              {label: isEn ? 'Joining Date' : 'যোগদানের তারিখ', format: 'text'},
+              {label: isEn ? 'Confirmation Date' : 'কনফার্মেশন তারিখ', format: 'text'},
+              {label: isEn ? 'Contract End Date' : 'চুক্তির শেষ তারিখ', format: 'text'},
+              {label: isEn ? 'Notice (Days)' : 'নোটিশ (দিন)', format: 'count'},
+              {label: isEn ? 'Milestone / Alert' : 'মাইলস্টোন ও সতর্কতা', format: 'text'},
+            ],
+            rows: items.map((item) => [
+              item.emp.employeeId,
+              item.emp.name,
+              `${item.emp.department} · ${item.emp.designation}`,
+              empTypeLabel(item.type),
+              item.emp.joiningDate || '—',
+              item.emp.confirmationDate || '—',
+              item.emp.contractEndDate || '—',
+              item.emp.noticePeriodDays ?? '—',
+              item.alertText,
+            ]),
+            totalsRow:
+              items.length > 0
+                ? [
+                    isEn ? 'Summary' : 'সারসংক্ষেপ',
+                    isEn ? `${items.length} staff` : `${items.length} জন`,
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    isEn
+                      ? `Action / Due Soon: ${urgentCount}`
+                      : `মনোযোগ প্রয়োজন: ${urgentCount} জন`,
+                  ]
+                : undefined,
+            rowEmployeeIds: items.map((i) => i.emp.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'disbursement-reconciliation': {
+          const rowsSource = filteredSalaryRows
+            .map((r) => {
+              const disb = disbursementByEmpId.get(r.employee.employeeId);
+              const resolved = resolveEmployeePaymentDisplay(r.employee, paymentMethods);
+              const methodDef = disb?.paymentMethodId
+                ? paymentMethodById.get(disb.paymentMethodId)
+                : r.employee.paymentMethodId
+                  ? paymentMethodById.get(r.employee.paymentMethodId)
+                  : undefined;
+              const isPaid = disb?.status === 'paid';
+              const paidAmount = isPaid
+                ? round2((disb?.paidAmount ?? 0) > 0 ? disb!.paidAmount : r.netSalary)
+                : 0;
+              const remainingDue = round2(Math.max(0, r.netSalary - paidAmount));
+              const statusLabel = isPaid
+                ? remainingDue > 0
+                  ? isEn
+                    ? 'Partial Paid'
+                    : 'আংশিক পরিশোধিত'
+                  : isEn
+                    ? 'Paid'
+                    : 'পরিশোধিত (Paid)'
+                : isEn
+                  ? 'Unpaid / Pending'
+                  : 'বকেয়া (Unpaid)';
+              return {
+                r,
+                disb,
+                channelLabel: methodDef
+                  ? isEn
+                    ? methodDef.nameEn
+                    : methodDef.nameBn || methodDef.nameEn
+                  : resolved.category === 'cash'
+                    ? isEn
+                      ? 'Cash in Hand'
+                      : 'নগদ ক্যাশ (Cash)'
+                    : resolved.bankOrProvider || (isEn ? resolved.labelEn : resolved.labelBn || resolved.labelEn),
+                isPaid,
+                paidAmount,
+                remainingDue,
+                statusLabel,
+              };
+            })
+            .filter((item) => {
+              if (disbReconFilter === 'PAID') return item.isPaid;
+              if (disbReconFilter === 'UNPAID') return !item.isPaid || item.remainingDue > 0;
+              return true;
+            });
+
+          const totals = rowsSource.reduce(
+            (acc, item) => ({
+              net: round2(acc.net + item.r.netSalary),
+              paid: round2(acc.paid + item.paidAmount),
+              due: round2(acc.due + item.remainingDue),
+            }),
+            {net: 0, paid: 0, due: 0}
+          );
+
+          return {
+            title: isEn
+              ? 'Salary Disbursement & Unpaid Reconciliation Report'
+              : 'বেতন বিতরণ ও বকেয়া রিকনসিলিয়েশন রিপোর্ট',
+            sheetName: 'Disbursement Recon',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Payment Channel' : 'পেমেন্ট মাধ্যম', format: 'text'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয়', format: 'money'},
+              {label: isEn ? 'Paid Amount' : 'পরিশোধিত টাকা', format: 'money'},
+              {label: isEn ? 'Remaining Due' : 'বকেয়া টাকা', format: 'money'},
+              {label: isEn ? 'Payment Date' : 'পেমেন্ট তারিখ', format: 'text'},
+              {label: isEn ? 'Reference No.' : 'রেফারেন্স নং', format: 'text'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+            ],
+            rows: rowsSource.map((item) => [
+              item.r.employee.employeeId,
+              item.r.employee.name,
+              item.r.employee.department,
+              item.channelLabel,
+              item.r.netSalary,
+              item.paidAmount,
+              item.remainingDue,
+              item.disb?.paymentDate || '—',
+              item.disb?.referenceNo || '—',
+              item.statusLabel,
+            ]),
+            totalsRow:
+              rowsSource.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${rowsSource.length} staff` : `${rowsSource.length} জন`,
+                    '',
+                    '',
+                    totals.net,
+                    totals.paid,
+                    totals.due,
+                    '',
+                    '',
+                    '',
+                  ]
+                : undefined,
+            rowEmployeeIds: rowsSource.map((item) => item.r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'location-manager': {
+          const map = new Map<
+            string,
+            {
+              groupName: string;
+              staffCount: number;
+              workerCount: number;
+              staffCatCount: number;
+              officerCount: number;
+              basic: number;
+              gross: number;
+              otAndBonus: number;
+              employerPf: number;
+              net: number;
+            }
+          >();
+
+          for (const r of filteredSalaryRows) {
+            let groupKey = '';
+            if (orgGroupMode === 'location') {
+              groupKey =
+                r.employee.workLocation?.trim() ||
+                (isEn ? 'Unassigned Location / HQ' : 'শাখা অনির্ধারিত');
+            } else {
+              const mgrId = r.employee.reportingManagerId?.trim();
+              if (mgrId) {
+                const mgr = employeeById.get(mgrId);
+                groupKey = mgr ? `${mgr.name} (${mgr.employeeId})` : mgrId;
+              } else {
+                groupKey = isEn ? 'Top Level / No Manager' : 'ম্যানেজার অনির্ধারিত';
+              }
+            }
+            const cur = map.get(groupKey) ?? {
+              groupName: groupKey,
+              staffCount: 0,
+              workerCount: 0,
+              staffCatCount: 0,
+              officerCount: 0,
+              basic: 0,
+              gross: 0,
+              otAndBonus: 0,
+              employerPf: 0,
+              net: 0,
+            };
+            const cat = normalizeStaffCategory(r.employee.staffCategory);
+            cur.staffCount += 1;
+            if (cat === 'worker') cur.workerCount += 1;
+            else if (cat === 'staff') cur.staffCatCount += 1;
+            else cur.officerCount += 1;
+            cur.basic = round2(cur.basic + r.employee.basicSalary);
+            cur.gross = round2(cur.gross + r.grossSalary);
+            cur.otAndBonus = round2(cur.otAndBonus + r.totalOtAmount + r.totalBonus);
+            cur.employerPf = round2(cur.employerPf + (r.pfEmployerContribution || 0));
+            cur.net = round2(cur.net + r.netSalary);
+            map.set(groupKey, cur);
+          }
+
+          const grouped = Array.from(map.values()).sort((a, b) => b.net - a.net);
+          const totals = grouped.reduce(
+            (acc, g) => ({
+              staffCount: acc.staffCount + g.staffCount,
+              basic: round2(acc.basic + g.basic),
+              gross: round2(acc.gross + g.gross),
+              otAndBonus: round2(acc.otAndBonus + g.otAndBonus),
+              employerPf: round2(acc.employerPf + g.employerPf),
+              net: round2(acc.net + g.net),
+            }),
+            {staffCount: 0, basic: 0, gross: 0, otAndBonus: 0, employerPf: 0, net: 0}
+          );
+
+          return {
+            title:
+              orgGroupMode === 'location'
+                ? isEn
+                  ? 'Work Location / Branch Headcount & Cost Report'
+                  : 'কর্মস্থল / শাখা-ভিত্তিক জনবল ও বেতন ব্যয় রিপোর্ট'
+                : isEn
+                  ? 'Reporting Manager Team & Cost Breakdown'
+                  : 'রিপোর্টিং ম্যানেজার-ভিত্তিক টিম ও ব্যয় বিশ্লেষণ',
+            sheetName: orgGroupMode === 'location' ? 'Location Costing' : 'Manager Costing',
+            columns: [
+              {
+                label:
+                  orgGroupMode === 'location'
+                    ? isEn
+                      ? 'Work Location / Branch'
+                      : 'কর্মস্থল / শাখা'
+                    : isEn
+                      ? 'Reporting Manager'
+                      : 'রিপোর্টিং ম্যানেজার',
+                format: 'text',
+              },
+              {label: isEn ? 'Headcount' : 'মোট কর্মী', format: 'count'},
+              {label: isEn ? 'W / S / O Split' : 'শ্রমিক/স্টাফ/অফিসার', format: 'text'},
+              {label: isEn ? 'Total Basic' : 'মোট Basic', format: 'money'},
+              {label: isEn ? 'Total Gross' : 'মোট Gross', format: 'money'},
+              {label: isEn ? 'OT + Bonus' : 'OT ও বোনাস', format: 'money'},
+              {label: isEn ? 'Employer PF' : 'প্রতিষ্ঠান PF', format: 'money'},
+              {label: isEn ? 'Net Payable' : 'নিট প্রদেয়', format: 'money'},
+            ],
+            rows: grouped.map((g) => [
+              g.groupName,
+              g.staffCount,
+              `${g.workerCount} / ${g.staffCatCount} / ${g.officerCount}`,
+              g.basic,
+              g.gross,
+              g.otAndBonus,
+              g.employerPf,
+              g.net,
+            ]),
+            totalsRow:
+              grouped.length > 0
+                ? [
+                    isEn ? 'Grand Total' : 'সর্বমোট',
+                    totals.staffCount,
+                    '',
+                    totals.basic,
+                    totals.gross,
+                    totals.otAndBonus,
+                    totals.employerPf,
+                    totals.net,
+                  ]
+                : undefined,
+          };
+        }
+
+        case 'recurring-arrears': {
+          if (recArrMode === 'recurring') {
+            return {
+              title: isEn
+                ? 'Recurring Allowances & Deductions Register'
+                : 'স্থায়ী (Recurring) ভাতা ও কর্তন নিবন্ধন',
+              sheetName: 'Recurring Items',
+              columns: [
+                {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+                {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+                {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+                {label: isEn ? 'Type' : 'ধরন', format: 'text'},
+                {label: isEn ? 'Item Name' : 'বিবরণ', format: 'text'},
+                {label: isEn ? 'Calculation' : 'পদ্ধতি', format: 'text'},
+                {label: isEn ? 'Amount / %' : 'পরিমাণ / হার', format: 'text'},
+                {label: isEn ? 'Active Period' : 'মেয়াদকাল', format: 'text'},
+                {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+                {label: isEn ? 'Note' : 'নোট', format: 'text'},
+              ],
+              rows: filteredRecurringItems.map((ri) => {
+                const emp = employeeById.get(ri.employeeId);
+                return [
+                  ri.employeeId,
+                  emp?.name || ri.employeeName || ri.employeeId,
+                  emp?.department || ri.department || '—',
+                  ri.itemType === 'allowance'
+                    ? isEn
+                      ? 'Allowance (+)'
+                      : 'ভাতা (+)'
+                    : isEn
+                      ? 'Deduction (-)'
+                      : 'কর্তন (-)',
+                  ri.name,
+                  ri.calcMode === 'percent_basic'
+                    ? isEn
+                      ? '% of Basic'
+                      : 'বেসিকের %'
+                    : isEn
+                      ? 'Fixed Amount'
+                      : 'নির্দিষ্ট টাকা',
+                  ri.calcMode === 'percent_basic'
+                    ? `${ri.amount}%`
+                    : formatBDT(ri.amount, settings.currency),
+                  `${ri.startMonthKey} → ${ri.endMonthKey || (isEn ? 'Ongoing' : 'চলমান')}`,
+                  ri.isActive ? (isEn ? 'Active' : 'সক্রিয়') : isEn ? 'Paused' : 'বন্ধ',
+                  ri.note || '—',
+                ];
+              }),
+              totalsRow:
+                filteredRecurringItems.length > 0
+                  ? [
+                      isEn ? 'Total' : 'সর্বমোট',
+                      isEn
+                        ? `${filteredRecurringItems.length} items`
+                        : `${filteredRecurringItems.length} টি আইটেম`,
+                      '',
+                      '',
+                      '',
+                      '',
+                      '',
+                      '',
+                      '',
+                      '',
+                    ]
+                  : undefined,
+              rowEmployeeIds: filteredRecurringItems.map((ri) => ri.employeeId),
+              idColIndex: 0,
+              nameColIndex: 1,
+            };
+          }
+
+          const arrearTotal = round2(
+            filteredSalaryArrears.reduce((acc, sa) => acc + (Number(sa.amount) || 0), 0)
+          );
+          return {
+            title: isEn
+              ? 'Salary Arrears (Pending & Posted) Register'
+              : 'বেতনের এরিয়া (Pending ও Posted) নিবন্ধন',
+            sheetName: 'Salary Arrears',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Arrear Period' : 'এরিয়া সময়কাল', format: 'text'},
+              {label: isEn ? 'Months' : 'মাস', format: 'count'},
+              {label: isEn ? 'Target Month' : 'বেতনের মাস', format: 'text'},
+              {label: isEn ? 'Arrear Amount' : 'এরিয়া পরিমাণ', format: 'money'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
+              {label: isEn ? 'Note' : 'নোট', format: 'text'},
+            ],
+            rows: filteredSalaryArrears.map((sa) => {
+              const emp = employeeById.get(sa.employeeId);
+              return [
+                sa.employeeId,
+                emp?.name || sa.employeeName || sa.employeeId,
+                emp?.department || sa.department || '—',
+                `${sa.fromDate} → ${sa.toDate}`,
+                sa.monthsCount,
+                sa.targetMonthKey,
+                sa.amount,
+                sa.status === 'posted'
+                  ? isEn
+                    ? 'Posted'
+                    : 'পোস্ট হয়েছে'
+                  : isEn
+                    ? 'Pending'
+                    : 'বকেয়া',
+                sa.note || '—',
+              ];
+            }),
+            totalsRow:
+              filteredSalaryArrears.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn
+                      ? `${filteredSalaryArrears.length} records`
+                      : `${filteredSalaryArrears.length} টি রেকর্ড`,
+                    '',
+                    '',
+                    '',
+                    '',
+                    arrearTotal,
+                    '',
+                    '',
+                  ]
+                : undefined,
+            rowEmployeeIds: filteredSalaryArrears.map((sa) => sa.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
+
+        case 'turnover-headcount': {
+          const settlementExitByEmp = new Map<string, string>();
+          for (const st of settlements) {
+            if (st.lastWorkingDay) {
+              settlementExitByEmp.set(st.employeeId, st.lastWorkingDay);
+            }
+          }
+          const getExitDate = (e: Employee): string => {
+            const stDate = settlementExitByEmp.get(e.employeeId);
+            if (stDate) return stDate;
+            if (e.status === 'Inactive' && e.updatedAt) {
+              return e.updatedAt.slice(0, 10);
+            }
+            return '';
+          };
+          const selectedYearPrefix = String(monthConfig.year);
+
+          if (turnoverMode === 'by-dept') {
+            const deptMap = new Map<
+              string,
+              {
+                department: string;
+                active: number;
+                inactive: number;
+                joinedInYear: number;
+                exitedInYear: number;
+              }
+            >();
+            for (const e of filteredEmployees) {
+              const d = e.department || (isEn ? 'Unassigned' : 'অনির্ধারিত');
+              const cur = deptMap.get(d) ?? {
+                department: d,
+                active: 0,
+                inactive: 0,
+                joinedInYear: 0,
+                exitedInYear: 0,
+              };
+              if (e.status === 'Active') cur.active += 1;
+              else cur.inactive += 1;
+              if ((e.joiningDate || '').startsWith(selectedYearPrefix)) {
+                cur.joinedInYear += 1;
+              }
+              const exitDt = getExitDate(e);
+              if (exitDt.startsWith(selectedYearPrefix)) {
+                cur.exitedInYear += 1;
+              }
+              deptMap.set(d, cur);
+            }
+
+            const rowsList = Array.from(deptMap.values()).sort((a, b) => b.active - a.active);
+            const totals = rowsList.reduce(
+              (acc, d) => ({
+                active: acc.active + d.active,
+                inactive: acc.inactive + d.inactive,
+                joined: acc.joined + d.joinedInYear,
+                exited: acc.exited + d.exitedInYear,
+              }),
+              {active: 0, inactive: 0, joined: 0, exited: 0}
+            );
+            const totalRoster = totals.active + totals.inactive;
+            const totalRetention =
+              totalRoster > 0 ? `${round2((totals.active / totalRoster) * 100)}%` : '0%';
+
+            return {
+              title: isEn
+                ? `Department Headcount, Joining & Attrition (${monthConfig.year})`
+                : `ডিপার্টমেন্টভিত্তিক জনবল, যোগদান ও বিদায় (${monthConfig.year})`,
+              sheetName: 'Headcount & Turnover',
+              columns: [
+                {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+                {label: isEn ? 'Active' : 'সক্রিয়', format: 'count'},
+                {label: isEn ? 'Inactive' : 'নিষ্ক্রিয়', format: 'count'},
+                {label: isEn ? 'Total Roster' : 'মোট রেকর্ড', format: 'count'},
+                {
+                  label: isEn ? `Joined (${monthConfig.year})` : `যোগদান (${monthConfig.year})`,
+                  format: 'count',
+                },
+                {
+                  label: isEn ? `Separated (${monthConfig.year})` : `বিদায় (${monthConfig.year})`,
+                  format: 'count',
+                },
+                {label: isEn ? 'Retention %' : 'ধরে রাখার হার', format: 'text'},
+              ],
+              rows: rowsList.map((d) => {
+                const tot = d.active + d.inactive;
+                const ret = tot > 0 ? `${round2((d.active / tot) * 100)}%` : '0%';
+                return [
+                  d.department,
+                  d.active,
+                  d.inactive,
+                  tot,
+                  d.joinedInYear,
+                  d.exitedInYear,
+                  ret,
+                ];
+              }),
+              totalsRow:
+                rowsList.length > 0
+                  ? [
+                      isEn ? 'Grand Total' : 'সর্বমোট',
+                      totals.active,
+                      totals.inactive,
+                      totalRoster,
+                      totals.joined,
+                      totals.exited,
+                      totalRetention,
+                    ]
+                  : undefined,
+            };
+          }
+
+          // By Month (12 months of selectedYear)
+          const monthBuckets = Array.from({length: 12}, (_, idx) => {
+            const m = idx + 1;
+            const mk = `${monthConfig.year}-${String(m).padStart(2, '0')}`;
+            let joined = 0;
+            let exited = 0;
+            for (const e of filteredEmployees) {
+              if ((e.joiningDate || '').startsWith(mk)) joined += 1;
+              if (getExitDate(e).startsWith(mk)) exited += 1;
+            }
+            return {
+              year: monthConfig.year,
+              month: m,
+              joined,
+              exited,
+              net: joined - exited,
+            };
+          });
+          const mTotals = monthBuckets.reduce(
+            (acc, b) => ({
+              joined: acc.joined + b.joined,
+              exited: acc.exited + b.exited,
+              net: acc.net + b.net,
+            }),
+            {joined: 0, exited: 0, net: 0}
+          );
+
+          return {
+            title: isEn
+              ? `Monthly Joining vs Separation Trend (${monthConfig.year})`
+              : `মাসিক যোগদান ও বিদায় বিশ্লেষণ (${monthConfig.year})`,
+            sheetName: 'Monthly Turnover',
+            columns: [
+              {label: isEn ? 'Month' : 'মাস', format: 'text'},
+              {label: isEn ? 'New Joinings' : 'নতুন যোগদান', format: 'count'},
+              {label: isEn ? 'Separations / Exits' : 'বিদায়ী কর্মী', format: 'count'},
+              {label: isEn ? 'Net Headcount Change' : 'নিট জনবল পরিবর্তন', format: 'count'},
+            ],
+            rows: monthBuckets.map((b) => [
+              formatMonthLabel(b.year, b.month, settings.language),
+              b.joined,
+              b.exited,
+              b.net > 0 ? `+${b.net}` : b.net,
+            ]),
+            totalsRow: [
+              isEn ? `Total (${monthConfig.year})` : `সর্বমোট (${monthConfig.year})`,
+              mTotals.joined,
+              mTotals.exited,
+              mTotals.net > 0 ? `+${mTotals.net}` : mTotals.net,
+            ],
+          };
+        }
+
+        case 'ot-shift-audit': {
+          const rowsSource = filteredSalaryRows
+            .map((r) => {
+              const cat = normalizeStaffCategory(r.employee.staffCategory);
+              const otEligible =
+                r.employee.isOvertimeEligible !== undefined
+                  ? Boolean(r.employee.isOvertimeEligible)
+                  : cat !== 'officer';
+              const totalOtHrs = round2(r.totalRegularOtHours + r.totalHolidayOtHours);
+              const mismatch = !otEligible && totalOtHrs > 0;
+              const sh = r.employee.defaultShiftId
+                ? shiftById.get(r.employee.defaultShiftId)
+                : null;
+              const notes: string[] = [];
+              if (mismatch) {
+                notes.push(
+                  isEn
+                    ? 'Non-OT Staff has OT Hours'
+                    : 'OT অযোগ্য কর্মীর OT ঘণ্টা রয়েছে'
+                );
+              }
+              if ((r.latePenaltyAmount || 0) > 0) {
+                notes.push(
+                  isEn
+                    ? `Late Penalty (${r.latePenaltyDays}d)`
+                    : `লেইট পেনাল্টি (${r.latePenaltyDays} দিন)`
+                );
+              }
+              if ((r.rosterNightShifts || 0) > 0 && r.nightAllowance <= 0) {
+                notes.push(
+                  isEn ? 'Night Shift (No Allowance)' : 'নাইট শিফট (ভাতা প্রযোজ্য নয়)'
+                );
+              }
+              return {
+                r,
+                cat,
+                otEligible,
+                totalOtHrs,
+                mismatch,
+                shiftLabel: sh ? `[${sh.code}] ${sh.name}` : isEn ? 'Default' : 'সাধারণ',
+                auditNote:
+                  notes.length > 0
+                    ? notes.join(' · ')
+                    : isEn
+                      ? 'Normal'
+                      : 'স্বাভাবিক',
+              };
+            })
+            .filter((item) => {
+              if (otAuditFilter === 'INELIGIBLE_WITH_OT') return item.mismatch;
+              if (otAuditFilter === 'OT_LOGGED') return item.totalOtHrs > 0;
+              if (otAuditFilter === 'NIGHT_OR_LATE') {
+                return (
+                  (item.r.rosterNightShifts || 0) > 0 ||
+                  item.r.nightAllowance > 0 ||
+                  (item.r.lateDays || 0) > 0
+                );
+              }
+              return true;
+            });
+
+          const totals = rowsSource.reduce(
+            (acc, item) => ({
+              otHrs: round2(acc.otHrs + item.totalOtHrs),
+              otAmt: round2(acc.otAmt + item.r.totalOtAmount),
+              nightShifts: acc.nightShifts + (item.r.rosterNightShifts || 0),
+              nightAmt: round2(acc.nightAmt + item.r.nightAllowance),
+              lateDays: acc.lateDays + (item.r.lateDays || 0),
+              latePen: round2(acc.latePen + (item.r.latePenaltyAmount || 0)),
+            }),
+            {otHrs: 0, otAmt: 0, nightShifts: 0, nightAmt: 0, lateDays: 0, latePen: 0}
+          );
+
+          return {
+            title: isEn
+              ? 'OT Eligibility, Night Shift & Late Penalty Audit'
+              : 'OT যোগ্যতা, নাইট শিফট ও লেইট পেনাল্টি বিশ্লেষণ',
+            sheetName: 'OT & Shift Audit',
+            columns: [
+              {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+              {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+              {label: isEn ? 'Category & Dept' : 'বিভাগ ও ডিপার্টমেন্ট', format: 'text'},
+              {label: isEn ? 'Duty Shift' : 'ডিউটি শিফট', format: 'text'},
+              {label: isEn ? 'OT Eligible' : 'OT প্রযোজ্য', format: 'text'},
+              {label: isEn ? 'Total OT (hrs)' : 'মোট OT (ঘ.)', format: 'hours'},
+              {label: isEn ? 'OT Amount' : 'OT টাকা', format: 'money'},
+              {label: isEn ? 'Night Shifts' : 'নাইট শিফট', format: 'count'},
+              {label: isEn ? 'Night Allow.' : 'নাইট ভাতা', format: 'money'},
+              {label: isEn ? 'Late Days' : 'বিলম্ব দিন', format: 'count'},
+              {label: isEn ? 'Late Penalty' : 'লেইট পেনাল্টি', format: 'money'},
+              {label: isEn ? 'Audit Note' : 'পর্যবেক্ষণ', format: 'text'},
+            ],
+            rows: rowsSource.map((item) => {
+              const catInfo = STAFF_CATEGORY_LABELS[item.cat];
+              return [
+                item.r.employee.employeeId,
+                item.r.employee.name,
+                `${isEn ? catInfo.en : catInfo.bn} · ${item.r.employee.department}`,
+                item.shiftLabel,
+                item.otEligible ? (isEn ? 'Yes' : 'হ্যাঁ') : isEn ? 'No' : 'না',
+                item.totalOtHrs,
+                item.r.totalOtAmount,
+                item.r.rosterNightShifts || 0,
+                item.r.nightAllowance,
+                item.r.lateDays || 0,
+                item.r.latePenaltyAmount || 0,
+                item.auditNote,
+              ];
+            }),
+            totalsRow:
+              rowsSource.length > 0
+                ? [
+                    isEn ? 'Total' : 'সর্বমোট',
+                    isEn ? `${rowsSource.length} staff` : `${rowsSource.length} জন`,
+                    '',
+                    '',
+                    '',
+                    totals.otHrs,
+                    totals.otAmt,
+                    totals.nightShifts,
+                    totals.nightAmt,
+                    totals.lateDays,
+                    totals.latePen,
+                    '',
+                  ]
+                : undefined,
+            rowEmployeeIds: rowsSource.map((item) => item.r.employee.employeeId),
+            idColIndex: 0,
+            nameColIndex: 1,
+          };
+        }
       }
     },
     [
@@ -1907,11 +3470,35 @@ export default function ReportsView({
       filteredCompliance,
       multiMonthRows,
       settings.language,
+      settings.currency,
       historyEmpId,
       historyRows,
       filteredEmployees,
       shiftById,
       gradeById,
+      monthConfig.year,
+      filteredLeaveRequests,
+      filteredLoans,
+      filteredIncrements,
+      filteredSettlements,
+      settlements,
+      employeeById,
+      salaryRowByEmpId,
+      pfLedgerAggByEmpId,
+      pfReportFilter,
+      tdsFilter,
+      docSummaryByEmpId,
+      docAuditFilter,
+      contractFilter,
+      disbursementByEmpId,
+      paymentMethodById,
+      disbReconFilter,
+      orgGroupMode,
+      recArrMode,
+      filteredRecurringItems,
+      filteredSalaryArrears,
+      turnoverMode,
+      otAuditFilter,
     ]
   );
 
@@ -1921,7 +3508,7 @@ export default function ReportsView({
   );
 
   const reportTableScrollRef = useRef<HTMLDivElement>(null);
-  const reportsResetKey = `${activeTab}|${monthConfig.monthKey}|${search}|${deptFilter}|${attendanceMode}|${attendanceSingleDate}|${attendanceStartDate}|${attendanceEndDate}|${historyEmpId}`;
+  const reportsResetKey = `${activeTab}|${monthConfig.monthKey}|${search}|${deptFilter}|${attendanceMode}|${attendanceSingleDate}|${attendanceStartDate}|${attendanceEndDate}|${historyEmpId}|${leaveStatusFilter}|${loanStatusFilter}|${incrementStatusFilter}|${settlementStatusFilter}|${pfReportFilter}|${tdsFilter}|${docAuditFilter}|${contractFilter}|${disbReconFilter}|${orgGroupMode}|${recArrMode}|${turnoverMode}|${otAuditFilter}`;
   const reportsPagination = usePagination(activeDataset.rows, {
     resetKey: reportsResetKey,
     scrollContainerRef: reportTableScrollRef,
@@ -2130,6 +3717,37 @@ export default function ReportsView({
       }
     }
 
+    const extraModuleTabs: Array<{enabled: boolean; tab: ReportTab}> = [
+      {enabled: hasFinancialReportAccess, tab: 'disbursement-reconciliation'},
+      {enabled: hasFinancialReportAccess, tab: 'pf-statement'},
+      {enabled: hasFinancialReportAccess, tab: 'tds-tax'},
+      {enabled: hasFinancialReportAccess, tab: 'location-manager'},
+      {enabled: hasFinancialReportAccess || hasAttendanceAccess, tab: 'ot-shift-audit'},
+      {
+        enabled:
+          hasFinancialReportAccess &&
+          (filteredRecurringItems.length > 0 || filteredSalaryArrears.length > 0),
+        tab: 'recurring-arrears',
+      },
+      {enabled: canViewLeavesReport && filteredLeaveRequests.length > 0, tab: 'leave-register'},
+      {enabled: canViewLoansReport && filteredLoans.length > 0, tab: 'loan-ledger'},
+      {enabled: canViewIncrementsReport && filteredIncrements.length > 0, tab: 'increment-history'},
+      {enabled: canViewSettlementsReport && filteredSettlements.length > 0, tab: 'ff-settlements'},
+      {enabled: true, tab: 'document-audit'},
+      {enabled: true, tab: 'contract-probation'},
+      {enabled: true, tab: 'turnover-headcount'},
+    ];
+    for (const item of extraModuleTabs) {
+      if (!item.enabled) continue;
+      const ds = buildDatasetForTab(item.tab);
+      if (ds.rows.length === 0) continue;
+      sheets.push({
+        sheetName: ds.sheetName,
+        headers: ds.columns.map((c) => c.label),
+        rows: ds.totalsRow ? [...ds.rows, ds.totalsRow] : ds.rows,
+      });
+    }
+
     exportMultiSheetExcel(`All_Payroll_Reports_${monthConfig.monthKey}.xlsx`, sheets);
   };
 
@@ -2144,34 +3762,109 @@ export default function ReportsView({
     return value;
   };
 
-  const allReportOptions: {id: ReportTab; label: string}[] = [
-    {id: 'top-sheet', label: isEn ? 'Executive Top Sheet' : 'নির্বাহী টপ-শিট'},
-    {id: 'monthly-salary', label: isEn ? 'Monthly Salary' : 'মাসিক বেতন'},
-    {id: 'bank-mfs', label: isEn ? 'Bank & MFS Disbursement' : 'ব্যাংক ও MFS ডিসবার্সমেন্ট'},
-    {id: 'category', label: isEn ? 'By Category' : 'বিভাগ অনুযায়ী'},
-    {id: 'department', label: isEn ? 'By Department' : 'ডিপার্টমেন্ট অনুযায়ী'},
-    {id: 'line-shift-grade', label: isEn ? 'Line, Shift & Grade' : 'লাইন, শিফট ও গ্রেড'},
-    {id: 'attendance', label: isEn ? 'Attendance Report' : 'হাজিরা রিপোর্ট'},
-    {id: 'ot', label: isEn ? 'Overtime (OT)' : 'ওভারটাইম (OT)'},
-    {id: 'bonus', label: isEn ? 'Bonus Report' : 'বোনাস রিপোর্ট'},
-    {id: 'deduction', label: isEn ? 'Deduction Report' : 'কর্তন রিপোর্ট'},
-    {id: 'compliance', label: isEn ? 'Compliance Audit' : 'কমপ্লায়েন্স অডিট'},
-    {id: 'multi-month', label: isEn ? 'Multi-Month Comparison' : 'বহু-মাসের তুলনা'},
-    {id: 'employee-history', label: isEn ? 'Salary History' : 'কর্মীর বেতন ইতিহাস'},
-    {id: 'employee-directory', label: isEn ? 'Employee Directory' : 'কর্মী ডিরেক্টরি'},
+  type ReportGroupKey = 'payroll' | 'attendance' | 'statutory' | 'hr';
+  const reportGroups: Array<{key: ReportGroupKey; label: string}> = [
+    {key: 'payroll', label: isEn ? 'Payroll & Disbursement' : 'বেতন ও ডিসবার্সমেন্ট'},
+    {key: 'attendance', label: isEn ? 'Attendance, OT & Leave' : 'হাজিরা, OT ও ছুটি'},
+    {key: 'statutory', label: isEn ? 'Statutory, Tax, PF & Loans' : 'PF, ট্যাক্স, লোন ও কর্তন'},
+    {key: 'hr', label: isEn ? 'HR Lifecycle, Docs & Audit' : 'এইচআর, ডকুমেন্ট ও অডিট'},
   ];
 
-  const flatReportOptions = hasFinancialReportAccess
-    ? allReportOptions
-    : allReportOptions.filter((opt) =>
-        ['attendance', 'compliance', 'employee-directory'].includes(opt.id)
-      );
+  const allReportOptions: {id: ReportTab; label: string; group: ReportGroupKey}[] = [
+    {id: 'top-sheet', label: isEn ? 'Executive Top Sheet' : 'নির্বাহী টপ-শিট', group: 'payroll'},
+    {id: 'monthly-salary', label: isEn ? 'Monthly Salary' : 'মাসিক বেতন', group: 'payroll'},
+    {id: 'bank-mfs', label: isEn ? 'Bank & MFS Disbursement' : 'ব্যাংক ও MFS ডিসবার্সমেন্ট', group: 'payroll'},
+    {
+      id: 'disbursement-reconciliation',
+      label: isEn ? 'Disbursement & Unpaid Recon' : 'বেতন বিতরণ ও বকেয়া রিকনসিলিয়েশন',
+      group: 'payroll',
+    },
+    {id: 'category', label: isEn ? 'By Category' : 'বিভাগ অনুযায়ী', group: 'payroll'},
+    {id: 'department', label: isEn ? 'By Department' : 'ডিপার্টমেন্ট অনুযায়ী', group: 'payroll'},
+    {id: 'line-shift-grade', label: isEn ? 'Line, Shift & Grade' : 'লাইন, শিফট ও গ্রেড', group: 'payroll'},
+    {
+      id: 'location-manager',
+      label: isEn ? 'Work Location & Manager Costing' : 'শাখা ও ম্যানেজার-ভিত্তিক ব্যয়',
+      group: 'payroll',
+    },
+    {
+      id: 'recurring-arrears',
+      label: isEn ? 'Recurring Items & Salary Arrears' : 'রিকারিং ভাতা/কর্তন ও এরিয়া',
+      group: 'payroll',
+    },
+    {id: 'multi-month', label: isEn ? 'Multi-Month Comparison' : 'বহু-মাসের তুলনা', group: 'payroll'},
+    {id: 'employee-history', label: isEn ? 'Salary History' : 'কর্মীর বেতন ইতিহাস', group: 'payroll'},
+
+    {id: 'attendance', label: isEn ? 'Attendance Report' : 'হাজিরা রিপোর্ট', group: 'attendance'},
+    {id: 'ot', label: isEn ? 'Overtime (OT)' : 'ওভারটাইম (OT)', group: 'attendance'},
+    {
+      id: 'ot-shift-audit',
+      label: isEn ? 'OT Eligibility, Night & Late Audit' : 'OT যোগ্যতা ও নাইট/লেট বিশ্লেষণ',
+      group: 'attendance',
+    },
+    {id: 'bonus', label: isEn ? 'Bonus Report' : 'বোনাস রিপোর্ট', group: 'attendance'},
+    {id: 'leave-register', label: isEn ? 'Leave Register' : 'ছুটির নিবন্ধন', group: 'attendance'},
+
+    {id: 'deduction', label: isEn ? 'Deduction Report' : 'কর্তন রিপোর্ট', group: 'statutory'},
+    {id: 'pf-statement', label: isEn ? 'PF Statement & Ledger' : 'PF স্টেটমেন্ট ও লেজার', group: 'statutory'},
+    {id: 'tds-tax', label: isEn ? 'TDS & e-TIN Statement' : 'আয়কর (TDS) ও e-TIN', group: 'statutory'},
+    {id: 'loan-ledger', label: isEn ? 'Loan & Advance Ledger' : 'অগ্রিম ও লোন লেজার', group: 'statutory'},
+
+    {id: 'increment-history', label: isEn ? 'Increment & Promotion History' : 'বেতন বৃদ্ধি ও পদোন্নতি', group: 'hr'},
+    {id: 'ff-settlements', label: isEn ? 'Full & Final Settlements' : 'চূড়ান্ত হিসাব (F&F)', group: 'hr'},
+    {
+      id: 'contract-probation',
+      label: isEn ? 'Probation & Contract Tracker' : 'প্রবেশন ও চুক্তির মেয়াদ',
+      group: 'hr',
+    },
+    {
+      id: 'document-audit',
+      label: isEn ? 'Document & Onboarding Audit' : 'ডকুমেন্ট ও প্রোফাইল ঘাটতি',
+      group: 'hr',
+    },
+    {
+      id: 'turnover-headcount',
+      label: isEn ? 'Headcount & Turnover' : 'যোগদান, বিদায় ও টার্নওভার',
+      group: 'hr',
+    },
+    {id: 'compliance', label: isEn ? 'Compliance Audit' : 'কমপ্লায়েন্স অডিট', group: 'hr'},
+    {id: 'employee-directory', label: isEn ? 'Employee Directory' : 'কর্মী ডিরেক্টরি', group: 'hr'},
+  ];
+
+  const flatReportOptions = allReportOptions.filter((opt) => {
+    if (
+      [
+        'attendance',
+        'compliance',
+        'employee-directory',
+        'document-audit',
+        'contract-probation',
+        'turnover-headcount',
+      ].includes(opt.id)
+    ) {
+      return true;
+    }
+    if (opt.id === 'ot-shift-audit') return hasFinancialReportAccess || hasAttendanceAccess;
+    if (opt.id === 'leave-register') return canViewLeavesReport;
+    if (opt.id === 'loan-ledger') return canViewLoansReport;
+    if (opt.id === 'increment-history') return canViewIncrementsReport;
+    if (opt.id === 'ff-settlements') return canViewSettlementsReport;
+    return hasFinancialReportAccess;
+  });
 
   useEffect(() => {
     if (!flatReportOptions.some((opt) => opt.id === activeTab)) {
-      setActiveTab('attendance');
+      setActiveTab(flatReportOptions[0]?.id || 'attendance');
     }
-  }, [hasFinancialReportAccess, activeTab]);
+  }, [
+    hasFinancialReportAccess,
+    hasAttendanceAccess,
+    canViewLeavesReport,
+    canViewLoansReport,
+    canViewIncrementsReport,
+    canViewSettlementsReport,
+    activeTab,
+  ]);
 
   const showUnifiedFilters =
     activeTab !== 'multi-month' && activeTab !== 'employee-history';
@@ -2214,11 +3907,19 @@ export default function ReportsView({
               onChange={(e) => setActiveTab(e.target.value as ReportTab)}
               className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none cursor-pointer"
             >
-              {flatReportOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
+              {reportGroups.map((grp) => {
+                const items = flatReportOptions.filter((opt) => opt.group === grp.key);
+                if (items.length === 0) return null;
+                return (
+                  <optgroup key={grp.key} label={grp.label}>
+                    {items.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
             </select>
           </div>
 
@@ -2806,6 +4507,438 @@ export default function ReportsView({
               <RefreshCw className={`h-3.5 w-3.5 ${multiMonthLoading ? 'animate-spin' : ''}`} />
               {isEn ? 'Refresh Comparison' : 'তুলনা রিফ্রেশ'}
             </button>
+          </div>
+        )}
+
+        {activeTab === 'leave-register' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Leave Status:' : 'ছুটির অবস্থা:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All' : 'সকল'},
+                  {key: 'pending', label: isEn ? 'Pending' : 'অপেক্ষমাণ'},
+                  {key: 'approved', label: isEn ? 'Approved' : 'অনুমোদিত'},
+                  {key: 'rejected', label: isEn ? 'Rejected' : 'প্রত্যাখ্যাত'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setLeaveStatusFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    leaveStatusFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {filteredLeaveRequests.length} {isEn ? 'requests' : 'টি আবেদন'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'loan-ledger' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Loan Status:' : 'লোনের অবস্থা:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All' : 'সকল'},
+                  {key: 'active', label: isEn ? 'Active' : 'সক্রিয়'},
+                  {key: 'paused', label: isEn ? 'Paused' : 'স্থগিত'},
+                  {key: 'paid', label: isEn ? 'Paid' : 'পরিশোধিত'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setLoanStatusFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    loanStatusFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {filteredLoans.length} {isEn ? 'loans' : 'টি লোন'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'increment-history' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Record Status:' : 'অবস্থা:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All' : 'সকল'},
+                  {key: 'applied', label: isEn ? 'Applied' : 'কার্যকর'},
+                  {key: 'scheduled', label: isEn ? 'Scheduled' : 'নির্ধারিত'},
+                  {key: 'reverted', label: isEn ? 'Reverted' : 'প্রত্যাহার'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setIncrementStatusFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    incrementStatusFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {filteredIncrements.length} {isEn ? 'records' : 'টি রেকর্ড'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'ff-settlements' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Settlement Status:' : 'হিসাবের অবস্থা:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All' : 'সকল'},
+                  {key: 'draft', label: isEn ? 'Draft' : 'খসড়া'},
+                  {key: 'finalized', label: isEn ? 'Finalized' : 'চূড়ান্ত'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setSettlementStatusFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    settlementStatusFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {filteredSettlements.length} {isEn ? 'settlements' : 'টি চূড়ান্ত হিসাব'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'pf-statement' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'PF Filter:' : 'PF ফিল্টার:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All Staff' : 'সকল কর্মী'},
+                  {key: 'ENROLLED', label: isEn ? 'PF Enrolled' : 'PF চালু'},
+                  {key: 'WITH_BALANCE', label: isEn ? 'With Ledger / Balance' : 'জমা/ব্যালেন্স আছে'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setPfReportFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    pfReportFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'records' : 'জন কর্মী'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'tds-tax' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Tax Filter:' : 'ট্যাক্স ফিল্টার:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All Payroll Staff' : 'সকল কর্মী'},
+                  {key: 'TAXABLE', label: isEn ? 'With TDS Deduction' : 'ট্যাক্স কর্তনকৃত'},
+                  {key: 'EXEMPT_OR_NO_TIN', label: isEn ? 'Exempt / Missing e-TIN' : 'অব্যাহতি / e-TIN নেই'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setTdsFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    tdsFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'staff' : 'জন'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'document-audit' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Readiness:' : 'ডকুমেন্ট অবস্থা:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All Staff' : 'সকল কর্মী'},
+                  {key: 'INCOMPLETE', label: isEn ? 'Missing Docs / Info' : 'নথি/তথ্য বাকি'},
+                  {key: 'NO_FILES', label: isEn ? 'No Files Uploaded' : 'কোনো ফাইল নেই'},
+                  {key: 'READY', label: isEn ? 'Complete Only' : 'সম্পূর্ণকৃত'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setDocAuditFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    docAuditFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'staff' : 'জন'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'contract-probation' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Lifecycle Filter:' : 'চাকরির মেয়াদ:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL_TRACKED', label: isEn ? 'Probation & Contract' : 'প্রবেশন ও চুক্তিভিত্তিক'},
+                  {key: 'EXPIRING_SOON', label: isEn ? 'Due / Overdue (60d)' : 'মেয়াদ উত্তীর্ণ / আসন্ন'},
+                  {key: 'PROBATION', label: isEn ? 'Probation Only' : 'শুধু প্রবেশন'},
+                  {key: 'ALL_ACTIVE', label: isEn ? 'All Active Staff' : 'সকল সক্রিয় কর্মী'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setContractFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    contractFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'staff' : 'জন'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'disbursement-reconciliation' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Payment Status:' : 'বিতরণ অবস্থা:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All Staff' : 'সকল'},
+                  {key: 'PAID', label: isEn ? 'Paid' : 'পরিশোধিত'},
+                  {key: 'UNPAID', label: isEn ? 'Unpaid / Balance Due' : 'বকেয়া / বাকি'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setDisbReconFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    disbReconFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'staff' : 'জন'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'location-manager' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Group By:' : 'বিশ্লেষণ:'}
+              </span>
+              {(
+                [
+                  {key: 'location', label: isEn ? 'By Work Location / Branch' : 'কর্মস্থল / শাখা অনুযায়ী'},
+                  {key: 'manager', label: isEn ? 'By Reporting Manager' : 'রিপোর্টিং ম্যানেজার অনুযায়ী'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setOrgGroupMode(opt.key)}
+                  className={`rounded-md border px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    orgGroupMode === opt.key
+                      ? 'border-teal-700 bg-teal-700 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'groups' : 'টি গ্রুপ'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'recurring-arrears' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Register:' : 'তালিকা:'}
+              </span>
+              {(
+                [
+                  {key: 'recurring', label: isEn ? 'Recurring Allowances & Deductions' : 'স্থায়ী ভাতা ও কর্তন'},
+                  {key: 'arrears', label: isEn ? 'Salary Arrears' : 'বেতনের এরিয়া'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setRecArrMode(opt.key)}
+                  className={`rounded-md border px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    recArrMode === opt.key
+                      ? 'border-teal-700 bg-teal-700 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'entries' : 'টি এন্ট্রি'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'turnover-headcount' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'View:' : 'ধরন:'}
+              </span>
+              {(
+                [
+                  {key: 'by-dept', label: isEn ? 'By Department & Retention' : 'ডিপার্টমেন্ট ও ধরে রাখার হার'},
+                  {key: 'by-month', label: isEn ? `Monthly Trend (${monthConfig.year})` : `মাসিক প্রবণতা (${monthConfig.year})`},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setTurnoverMode(opt.key)}
+                  className={`rounded-md border px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    turnoverMode === opt.key
+                      ? 'border-teal-700 bg-teal-700 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'rows' : 'টি সারি'}
+            </span>
+          </div>
+        )}
+
+        {activeTab === 'ot-shift-audit' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
+                {isEn ? 'Audit Focus:' : 'ফিল্টার:'}
+              </span>
+              {(
+                [
+                  {key: 'ALL', label: isEn ? 'All Staff' : 'সকল কর্মী'},
+                  {key: 'OT_LOGGED', label: isEn ? 'Has OT Hours' : 'OT ঘণ্টা আছে'},
+                  {key: 'INELIGIBLE_WITH_OT', label: isEn ? 'Non-OT with OT Hours' : 'OT অযোগ্য কিন্তু OT আছে'},
+                  {key: 'NIGHT_OR_LATE', label: isEn ? 'Night Shifts / Late' : 'নাইট শিফট / দেরি'},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setOtAuditFilter(opt.key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                    otAuditFilter === opt.key
+                      ? 'border-teal-700 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-num text-xs text-slate-500">
+              {activeDataset.rows.length} {isEn ? 'staff' : 'জন'}
+            </span>
           </div>
         )}
       </div>

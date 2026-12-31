@@ -55,10 +55,14 @@ export type NavTab =
   | 'dashboard'
   | 'employees'
   | 'attendance'
+  | 'leaves'
   | 'ot'
   | 'bonus'
+  | 'loans'
   | 'salary-sheet'
   | 'salary-slip'
+  | 'increments'
+  | 'settlements'
   | 'reports'
   | 'settings'
   | 'backup';
@@ -1728,8 +1732,9 @@ export default function DashboardView({
                 {formatHours(monthlyOtHours)} {isEn ? 'hrs' : 'ঘণ্টা'}
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                Regular: {formatHours(monthlyRegularOtHours)} hrs · Holiday:{' '}
-                {formatHours(monthlyHolidayOtHours)} hrs
+                {isEn
+                  ? `Regular: ${formatHours(monthlyRegularOtHours)} hrs · Holiday: ${formatHours(monthlyHolidayOtHours)} hrs`
+                  : `সাধারণ: ${formatHours(monthlyRegularOtHours)} ঘ. · ছুটির দিন: ${formatHours(monthlyHolidayOtHours)} ঘ.`}
               </div>
             </div>
 
@@ -1906,56 +1911,92 @@ export default function DashboardView({
               <div className="divide-y divide-slate-100">
                 {[
                   {
-                    title: isEn ? '1. Worker Management' : '১. শ্রমিক তথ্য হালনাগাদ',
+                    title: isEn ? 'Worker Management' : 'শ্রমিক তথ্য হালনাগাদ',
                     desc: isEn
                       ? 'Add new workers or update basic salaries'
                       : 'নতুন শ্রমিক যোগ বা মূল বেতন পরিবর্তন করুন',
                     tab: 'employees' as NavTab,
                   },
                   {
-                    title: isEn ? '2. Holidays & Policy Settings' : '২. মাসিক ছুটি ও নিয়ম সেটিংস',
+                    title: isEn ? 'Holidays & Policy Settings' : 'মাসিক ছুটি ও নিয়ম সেটিংস',
                     desc: isEn
                       ? 'Configure weekly holidays, OT rates & deduction rules'
                       : 'সেটিংস থেকে সাপ্তাহিক ছুটি, OT হার ও কর্তন নিয়ম ঠিক করুন',
                     tab: 'settings' as NavTab,
                   },
                   {
-                    title: isEn ? '3. Daily Attendance Calendar' : '৩. দৈনিক হাজিরা ক্যালেন্ডার',
+                    title: isEn ? 'Daily Attendance Calendar' : 'দৈনিক হাজিরা ক্যালেন্ডার',
                     desc: isEn
                       ? 'Record present, absent, half-day & daily OT'
                       : 'উপস্থিতি, অনুপস্থিতি, হাফ-ডে ও দৈনিক OT দিন',
                     tab: 'attendance' as NavTab,
                   },
                   {
-                    title: isEn ? '4. Overtime & Bonus Adjustments' : '৪. ওভারটাইম ও বোনাস সমন্বয়',
+                    title: isEn ? 'Leave Requests & Balances' : 'ছুটি ব্যবস্থাপনা ও ব্যালেন্স',
+                    desc: isEn
+                      ? 'Approve annual, casual, sick & half-day leave requests'
+                      : 'বার্ষিক, নৈমিত্তিক, অসুস্থতা ও হাফ-ডে ছুটি অনুমোদন করুন',
+                    tab: 'leaves' as NavTab,
+                  },
+                  {
+                    title: isEn ? 'Advances & Loan EMI Recovery' : 'অগ্রিম বেতন ও লোন কিস্তি',
+                    desc: isEn
+                      ? 'Disburse advances/loans and post monthly EMI deductions'
+                      : 'অগ্রিম বা লোন প্রদান এবং মাসিক কিস্তি সমন্বয় করুন',
+                    tab: 'loans' as NavTab,
+                  },
+                  {
+                    title: isEn ? 'Overtime & Bonus Adjustments' : 'ওভারটাইম ও বোনাস সমন্বয়',
                     desc: isEn
                       ? 'Add Regular/Holiday OT and 5 types of bonuses'
                       : 'Regular/Holiday OT ও ৫ ধরনের বোনাস যুক্ত করুন',
                     tab: 'bonus' as NavTab,
                   },
                   {
-                    title: isEn ? '5. Salary Sheet & Payslips' : '৫. স্যালারি শিট ও পে-স্লিপ',
+                    title: isEn ? 'Salary Increments & Promotions' : 'বেতন বৃদ্ধি ও পদোন্নতি',
+                    desc: isEn
+                      ? 'Schedule or apply salary increments, grades & transfers'
+                      : 'ইনক্রিমেন্ট, পদোন্নতি ও গ্রেড পরিবর্তন রেকর্ড করুন',
+                    tab: 'increments' as NavTab,
+                  },
+                  {
+                    title: isEn ? 'Salary Sheet & Payslips' : 'স্যালারি শিট ও পে-স্লিপ',
                     desc: isEn
                       ? 'Print and export in Excel, CSV or PDF'
                       : 'Excel, CSV বা PDF আকারে প্রিন্ট ও এক্সপোর্ট করুন',
                     tab: 'salary-sheet' as NavTab,
                   },
+                  {
+                    title: isEn ? 'Full & Final Settlement' : 'চূড়ান্ত হিসাব (F&F)',
+                    desc: isEn
+                      ? 'Calculate exit dues, leave encashment & loan recovery'
+                      : 'চাকরি ছাড়ার পর বকেয়া, ছুটি ও লোন সমন্বয় করে চূড়ান্ত বিল তৈরি করুন',
+                    tab: 'settlements' as NavTab,
+                  },
                 ]
                   .filter((item) => canAccessNavTab(effectiveUser, item.tab))
-                  .map((item) => (
-                  <button
-                    key={item.tab}
-                    type="button"
-                    onClick={() => onNavigate(item.tab)}
-                    className="flex w-full items-center justify-between py-3 text-left hover:bg-slate-50 rounded-lg px-2 transition-colors cursor-pointer"
-                  >
-                    <div>
-                      <div className="text-sm font-medium text-slate-900">{item.title}</div>
-                      <div className="text-xs text-slate-500">{item.desc}</div>
-                    </div>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
-                  </button>
-                ))}
+                  .map((item, idx) => {
+                    const bnDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+                    const stepNum = isEn
+                      ? String(idx + 1)
+                      : String(idx + 1).replace(/\d/g, (d) => bnDigits[Number(d)]);
+                    return (
+                      <button
+                        key={item.tab}
+                        type="button"
+                        onClick={() => onNavigate(item.tab)}
+                        className="flex w-full items-center justify-between py-3 text-left hover:bg-slate-50 rounded-lg px-2 transition-colors cursor-pointer"
+                      >
+                        <div>
+                          <div className="text-sm font-medium text-slate-900">
+                            {stepNum}. {item.title}
+                          </div>
+                          <div className="text-xs text-slate-500">{item.desc}</div>
+                        </div>
+                        <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+                      </button>
+                    );
+                  })}
               </div>
             </div>
           </div>

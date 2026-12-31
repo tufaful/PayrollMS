@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {apiFetch} from '../utils/authClient';
 import {
   buildSampleZktecoDatContent,
@@ -62,6 +63,8 @@ export default function PunchImportModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  useEscapeKey(open && !submitting, onClose);
 
   const runParse = async (
     name: string,

@@ -7,22 +7,29 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {formatBDT, formatHours, formatMonthLabel, formatNum, getCurrencySymbol} from '../shared/formatters';
 import {
   normalizeStaffCategory,
-  parsePaymentChannel,
+  resolveEmployeePaymentDisplay,
   round2,
   STAFF_CATEGORY_LABELS,
   type AppSettings,
   type CalculatedSalaryRow,
+  type Employee,
+  type EmployeeRecurringItem,
   type MonthConfig,
+  type PaymentMethodDefinition,
+  type PfLedgerEntry,
   type RosterEntry,
+  type SalaryArrear,
   type ShiftDefinition,
 } from '../shared/payrollEngine';
 import {exportToCSV, exportToExcel, triggerPrintPdf} from '../utils/exportUtils';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
+import PayrollCompliancePanel, {type CompliancePanelTab} from './PayrollCompliancePanel';
 import ViewModeToggle, {useResponsiveViewMode} from './ViewModeToggle';
 import WorkerFilterBar, {
   buildRosterShiftMap,
@@ -56,8 +63,15 @@ interface SalarySheetViewProps {
   settings: AppSettings;
   monthConfig: MonthConfig;
   salaryRows: CalculatedSalaryRow[];
+  employees?: Employee[];
   shifts?: ShiftDefinition[];
   rosterEntries?: RosterEntry[];
+  paymentMethods?: PaymentMethodDefinition[];
+  recurringItems?: EmployeeRecurringItem[];
+  salaryArrears?: SalaryArrear[];
+  pfLedger?: PfLedgerEntry[];
+  canManagePayroll?: boolean;
+  onRefresh?: () => Promise<void>;
   onOpenPayslip: (employeeId: string) => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -66,8 +80,15 @@ export default function SalarySheetView({
   settings,
   monthConfig,
   salaryRows,
+  employees = [],
   shifts = [],
   rosterEntries = [],
+  paymentMethods = [],
+  recurringItems = [],
+  salaryArrears = [],
+  pfLedger = [],
+  canManagePayroll = false,
+  onRefresh,
   onOpenPayslip,
   onOpenEmployeeProfile,
 }: SalarySheetViewProps) {
@@ -78,9 +99,12 @@ export default function SalarySheetView({
     [isEn, currSym]
   );
 
+  const [sheetSubTab, setSheetSubTab] = useState<'sheet' | CompliancePanelTab>('sheet');
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
   const [detailRow, setDetailRow] = useState<CalculatedSalaryRow | null>(null);
   const [viewMode, setViewMode] = useResponsiveViewMode();
+
+  useEscapeKey(Boolean(detailRow), () => setDetailRow(null));
   const [compactMode, setCompactMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('payroll_salary_sheet_compact_v1') === '1';
@@ -116,14 +140,14 @@ export default function SalarySheetView({
         return r.absentDays === 0 && r.halfDays === 0;
       }
       if (filters.conditionFilter === 'PAYMENT_CASH') {
-        return parsePaymentChannel(r.employee.bankInfo).channel === 'Cash';
+        return resolveEmployeePaymentDisplay(r.employee, paymentMethods).category === 'cash';
       }
       if (filters.conditionFilter === 'PAYMENT_DIGITAL') {
-        return parsePaymentChannel(r.employee.bankInfo).channel !== 'Cash';
+        return resolveEmployeePaymentDisplay(r.employee, paymentMethods).category !== 'cash';
       }
       return true;
     });
-  }, [salaryRows, filters, rosterShiftMap]);
+  }, [salaryRows, filters, rosterShiftMap, paymentMethods]);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const salaryResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}`;
@@ -151,8 +175,16 @@ export default function SalarySheetView({
         nightAllow: round2(acc.nightAllow + r.nightAllowance),
         otherBonus: round2(acc.otherBonus + r.otherBonus),
         totalBonus: round2(acc.totalBonus + r.totalBonus),
+        recAllow: round2(acc.recAllow + (r.recurringAllowance || 0)),
+        arrearAmt: round2(acc.arrearAmt + (r.arrearAmount || 0)),
         attDed: round2(acc.attDed + r.attendanceDeduction),
+        lateDed: round2(acc.lateDed + (r.latePenaltyAmount || 0)),
         otherDed: round2(acc.otherDed + r.otherDeduction),
+        recDed: round2(acc.recDed + (r.recurringDeduction || 0)),
+        loanDed: round2(acc.loanDed + (r.loanDeduction || 0)),
+        taxDed: round2(acc.taxDed + (r.taxDeduction || 0)),
+        pfDed: round2(acc.pfDed + (r.pfEmployeeDeduction || 0)),
+        totalDed: round2(acc.totalDed + r.totalDeduction),
         net: round2(acc.net + r.netSalary),
       }),
       {
@@ -172,12 +204,27 @@ export default function SalarySheetView({
         nightAllow: 0,
         otherBonus: 0,
         totalBonus: 0,
+        recAllow: 0,
+        arrearAmt: 0,
         attDed: 0,
+        lateDed: 0,
         otherDed: 0,
+        recDed: 0,
+        loanDed: 0,
+        taxDed: 0,
+        pfDed: 0,
+        totalDed: 0,
         net: 0,
       }
     );
   }, [filtered]);
+
+  const showRecAllowCol = totals.recAllow > 0;
+  const showArrearCol = totals.arrearAmt > 0;
+  const showLateCol = totals.lateDed > 0;
+  const showRecDedCol = totals.recDed > 0;
+  const showTaxCol = totals.taxDed > 0;
+  const showPfCol = totals.pfDed > 0;
 
   const getExportData = () => {
     const headers = [
@@ -209,8 +256,16 @@ export default function SalarySheetView({
       'Night Allowance',
       'Other Bonus',
       'Total Bonus',
+      'Recurring Allowance',
+      'Salary Arrears',
       'Attendance Deduction',
+      'Late Penalty',
       'Other Deduction',
+      'Recurring Deduction',
+      'Advance / Loan EMI',
+      'Income Tax (TDS)',
+      'PF (Employee)',
+      'Total Deduction',
       'Net Salary',
     ];
 
@@ -245,8 +300,16 @@ export default function SalarySheetView({
         r.nightAllowance,
         r.otherBonus,
         r.totalBonus,
+        r.recurringAllowance || 0,
+        r.arrearAmount || 0,
         r.attendanceDeduction,
+        r.latePenaltyAmount || 0,
         r.otherDeduction,
+        r.recurringDeduction || 0,
+        r.loanDeduction || 0,
+        r.taxDeduction || 0,
+        r.pfEmployeeDeduction || 0,
+        r.totalDeduction,
         r.netSalary,
       ];
     });
@@ -281,8 +344,16 @@ export default function SalarySheetView({
         totals.nightAllow,
         totals.otherBonus,
         totals.totalBonus,
+        totals.recAllow,
+        totals.arrearAmt,
         totals.attDed,
+        totals.lateDed,
         totals.otherDed,
+        totals.recDed,
+        totals.loanDed,
+        totals.taxDed,
+        totals.pfDed,
+        totals.totalDed,
         totals.net,
       ]);
     }
@@ -307,6 +378,46 @@ export default function SalarySheetView({
 
   return (
     <div className="space-y-5">
+      {/* Sub-navigation for Universal Payroll Items */}
+      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 no-print">
+        {(
+          [
+            {id: 'sheet', en: 'Salary Sheet', bn: 'বেতন শিট'},
+            {id: 'recurring', en: `Recurring Items (${recurringItems.length})`, bn: `স্থায়ী ভাতা/কর্তন (${recurringItems.length})`},
+            {id: 'arrears', en: `Arrears (${salaryArrears.length})`, bn: `এরিয়া (${salaryArrears.length})`},
+            {id: 'pf-ledger', en: `PF Ledger (${pfLedger.length})`, bn: `PF লেজার (${pfLedger.length})`},
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setSheetSubTab(tab.id)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              sheetSubTab === tab.id
+                ? 'bg-teal-700 text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            {isEn ? tab.en : tab.bn}
+          </button>
+        ))}
+      </div>
+
+      {sheetSubTab !== 'sheet' ? (
+        <PayrollCompliancePanel
+          activeTab={sheetSubTab}
+          settings={settings}
+          monthConfig={monthConfig}
+          employees={employees.length > 0 ? employees : allEmployees}
+          recurringItems={recurringItems}
+          salaryArrears={salaryArrears}
+          pfLedger={pfLedger}
+          canManage={canManagePayroll}
+          onRefresh={onRefresh || (async () => {})}
+          onOpenEmployeeProfile={onOpenEmployeeProfile}
+        />
+      ) : (
+        <>
       {/* Header & Toolbar */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 no-print">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -385,13 +496,15 @@ export default function SalarySheetView({
             </div>
           </div>
           <div>
-            <span className="text-slate-500">{isEn ? 'Total Bonus' : 'মোট Bonus'}</span>
-            <div className="font-mono-num font-bold text-slate-900">{formatBDT(totals.totalBonus, settings.currency)}</div>
+            <span className="text-slate-500">{isEn ? 'Total Bonus / Extra' : 'মোট বোনাস / এরিয়া'}</span>
+            <div className="font-mono-num font-bold text-slate-900">
+              {formatBDT(round2(totals.totalBonus + totals.recAllow + totals.arrearAmt), settings.currency)}
+            </div>
           </div>
           <div>
             <span className="text-slate-500">{isEn ? 'Total Deduction' : 'মোট Deduction'}</span>
             <div className="font-mono-num font-bold text-rose-700">
-              {formatBDT(round2(totals.attDed + totals.otherDed), settings.currency)}
+              {formatBDT(totals.totalDed, settings.currency)}
             </div>
           </div>
           <div>
@@ -464,7 +577,13 @@ export default function SalarySheetView({
             {(viewMode === 'card' || viewMode === 'cards') && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 p-4 no-print bg-slate-50/50">
                 {salaryPagination.pagedItems.map((r, idx) => {
-                  const channel = parsePaymentChannel(r.employee.bankInfo);
+                  const paymentInfo = resolveEmployeePaymentDisplay(r.employee, paymentMethods);
+                  const paymentLabel =
+                    paymentInfo.category === 'cash'
+                      ? isEn
+                        ? 'Cash'
+                        : 'নগদ'
+                      : paymentInfo.bankOrProvider || (isEn ? paymentInfo.labelEn : paymentInfo.labelBn);
                   const catObj = STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)];
                   return (
                     <div
@@ -527,7 +646,7 @@ export default function SalarySheetView({
                           </div>
                           <div className="text-slate-500 text-[11px] flex justify-between gap-2 min-w-0">
                             <span className="shrink-0">{isEn ? 'Payment:' : 'পেমেন্ট:'}</span>
-                            <strong className="text-slate-700 font-medium truncate" title={channel.channel}>{channel.channel}</strong>
+                            <strong className="text-slate-700 font-medium truncate" title={paymentInfo.summaryText || paymentLabel}>{paymentLabel}</strong>
                           </div>
                         </div>
                       </div>
@@ -605,8 +724,15 @@ export default function SalarySheetView({
                 {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Night Allow.' : 'নাইট ভাতা'}</th>}
                 {!compactMode && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Other Bonus' : 'অন্যান্য বোনাস'}</th>}
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-100 px-2.5 py-2.5 text-right whitespace-nowrap">{isEn ? 'Total Bonus' : 'মোট বোনাস'}</th>
+                {showRecAllowCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-emerald-50 px-2.5 py-2.5 text-right text-emerald-800 whitespace-nowrap">{isEn ? 'Rec. Allow.' : 'স্থায়ী ভাতা'}</th>}
+                {showArrearCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-emerald-50 px-2.5 py-2.5 text-right text-emerald-800 whitespace-nowrap">{isEn ? 'Arrears' : 'এরিয়া'}</th>}
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Att. Ded.' : 'অনুপস্থিতি কর্তন'}</th>
+                {showLateCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Late Pen.' : 'লেইট কর্তন'}</th>}
                 <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Other Ded.' : 'অন্যান্য কর্তন'}</th>
+                {showRecDedCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Rec. Ded.' : 'স্থায়ী কর্তন'}</th>}
+                <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Loan EMI' : 'অগ্রিম/লোন'}</th>
+                {showTaxCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'Tax/TDS' : 'আয়কর'}</th>}
+                {showPfCol && <th className="lg:sticky lg:top-0 z-20 border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-right text-rose-700 whitespace-nowrap">{isEn ? 'PF (Emp)' : 'PF'}</th>}
                 <th className="sticky right-[72px] lg:top-0 z-30 min-w-[112px] border-b border-l border-b-teal-200 border-l-teal-200 bg-teal-50 px-2.5 py-2.5 text-right font-bold text-teal-900 whitespace-nowrap print:static">
                   {isEn ? 'Net Salary' : 'নিট বেতন'}
                 </th>
@@ -692,8 +818,15 @@ export default function SalarySheetView({
                     <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right whitespace-nowrap">{formatNum(r.otherBonus)}</td>
                   )}
                   <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right font-semibold bg-slate-50 whitespace-nowrap">{formatNum(r.totalBonus)}</td>
+                  {showRecAllowCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-emerald-700 whitespace-nowrap">{formatNum(r.recurringAllowance || 0)}</td>}
+                  {showArrearCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-emerald-700 whitespace-nowrap">{formatNum(r.arrearAmount || 0)}</td>}
                   <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.attendanceDeduction)}</td>
+                  {showLateCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.latePenaltyAmount || 0)}</td>}
                   <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.otherDeduction)}</td>
+                  {showRecDedCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.recurringDeduction || 0)}</td>}
+                  <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.loanDeduction || 0)}</td>
+                  {showTaxCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.taxDeduction || 0)}</td>}
+                  {showPfCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.pfEmployeeDeduction || 0)}</td>}
                   <td className="sticky right-[72px] z-10 min-w-[112px] border-b border-l border-b-teal-100 border-l-teal-200 font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50 group-hover:bg-teal-100 whitespace-nowrap print:static">
                     {formatBDT(r.netSalary, settings.currency)}
                   </td>
@@ -744,8 +877,15 @@ export default function SalarySheetView({
                 {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.nightAllow)}</td>}
                 {!compactMode && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.otherBonus)}</td>}
                 <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right whitespace-nowrap">{formatNum(totals.totalBonus)}</td>
+                {showRecAllowCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-emerald-700 whitespace-nowrap">{formatNum(totals.recAllow)}</td>}
+                {showArrearCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-emerald-700 whitespace-nowrap">{formatNum(totals.arrearAmt)}</td>}
                 <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.attDed)}</td>
+                {showLateCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.lateDed)}</td>}
                 <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.otherDed)}</td>
+                {showRecDedCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.recDed)}</td>}
+                <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.loanDed)}</td>
+                {showTaxCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.taxDed)}</td>}
+                {showPfCol && <td className="border-t-2 border-slate-300 bg-slate-100 font-mono-num px-2.5 py-3 text-right text-rose-700 whitespace-nowrap">{formatNum(totals.pfDed)}</td>}
                 <td className="sticky right-[72px] z-10 min-w-[112px] border-t-2 border-l border-t-slate-300 border-l-teal-200 font-mono-num px-2.5 py-3 text-right text-teal-900 bg-teal-50 whitespace-nowrap print:static">
                   {formatBDT(totals.net, settings.currency)}
                 </td>
@@ -851,6 +991,18 @@ export default function SalarySheetView({
                     <span className="text-slate-600">{isEn ? 'Total Bonus & Allowances' : 'মোট বোনাস ও অতিরিক্ত ভাতা'}</span>
                     <span className="font-mono-num shrink-0">{formatBDT(detailRow.totalBonus, settings.currency)}</span>
                   </div>
+                  {(detailRow.recurringAllowance || 0) > 0 && (
+                    <div className="flex justify-between gap-2 text-emerald-700">
+                      <span>{isEn ? 'Recurring Allowance' : 'স্থায়ী ভাতা'}</span>
+                      <span className="font-mono-num shrink-0">+{formatBDT(detailRow.recurringAllowance || 0, settings.currency)}</span>
+                    </div>
+                  )}
+                  {(detailRow.arrearAmount || 0) > 0 && (
+                    <div className="flex justify-between gap-2 text-emerald-700">
+                      <span>{isEn ? 'Salary Arrears' : 'বকেয়া এরিয়া'}</span>
+                      <span className="font-mono-num shrink-0">+{formatBDT(detailRow.arrearAmount || 0, settings.currency)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-2 text-rose-700">
                     <span>
                       {isEn
@@ -859,10 +1011,40 @@ export default function SalarySheetView({
                     </span>
                     <span className="font-mono-num shrink-0">-{formatBDT(detailRow.attendanceDeduction, settings.currency)}</span>
                   </div>
+                  {(detailRow.latePenaltyAmount || 0) > 0 && (
+                    <div className="flex justify-between gap-2 text-rose-700">
+                      <span>{isEn ? `Late Penalty (${detailRow.latePenaltyDays || 0}d)` : `লেইট পেনাল্টি (${detailRow.latePenaltyDays || 0} দিন)`}</span>
+                      <span className="font-mono-num shrink-0">-{formatBDT(detailRow.latePenaltyAmount || 0, settings.currency)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-2 text-rose-700">
                     <span>{isEn ? 'Other Deduction' : 'অন্যান্য কর্তন'}</span>
                     <span className="font-mono-num shrink-0">-{formatBDT(detailRow.otherDeduction, settings.currency)}</span>
                   </div>
+                  {(detailRow.recurringDeduction || 0) > 0 && (
+                    <div className="flex justify-between gap-2 text-rose-700">
+                      <span>{isEn ? 'Recurring Deduction' : 'স্থায়ী কর্তন'}</span>
+                      <span className="font-mono-num shrink-0">-{formatBDT(detailRow.recurringDeduction || 0, settings.currency)}</span>
+                    </div>
+                  )}
+                  {(detailRow.loanDeduction || 0) > 0 && (
+                    <div className="flex justify-between gap-2 text-rose-700">
+                      <span>{isEn ? 'Advance / Loan EMI' : 'অগ্রিম / লোন কিস্তি'}</span>
+                      <span className="font-mono-num shrink-0">-{formatBDT(detailRow.loanDeduction || 0, settings.currency)}</span>
+                    </div>
+                  )}
+                  {(detailRow.taxDeduction || 0) > 0 && (
+                    <div className="flex justify-between gap-2 text-rose-700">
+                      <span>{isEn ? 'Income Tax (TDS)' : 'আয়কর (TDS)'}</span>
+                      <span className="font-mono-num shrink-0">-{formatBDT(detailRow.taxDeduction || 0, settings.currency)}</span>
+                    </div>
+                  )}
+                  {(detailRow.pfEmployeeDeduction || 0) > 0 && (
+                    <div className="flex justify-between gap-2 text-rose-700">
+                      <span>{isEn ? 'Provident Fund (Emp)' : 'প্রভিডেন্ট ফান্ড (কর্মী)'}</span>
+                      <span className="font-mono-num shrink-0">-{formatBDT(detailRow.pfEmployeeDeduction || 0, settings.currency)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-2 border-t border-slate-200 pt-2 text-base font-bold text-teal-700">
                     <span>{isEn ? 'Net Payable Salary' : 'নিট প্রদেয় বেতন (Net)'}</span>
                     <span className="font-mono-num shrink-0">{formatBDT(detailRow.netSalary, settings.currency)}</span>
@@ -894,6 +1076,8 @@ export default function SalarySheetView({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

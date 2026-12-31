@@ -12,6 +12,7 @@ import {
 } from '../shared/payrollEngine';
 import {createRole, deleteRole, updateRole} from '../utils/authClient';
 import ConfirmDialog from './ConfirmDialog';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 
 interface RolesMatrixSubTabProps {
   language: AppLanguage;
@@ -56,6 +57,8 @@ export default function RolesMatrixSubTab({
   const [createDescBn, setCreateDescBn] = useState('');
   const [cloneFromSlug, setCloneFromSlug] = useState<string>('');
   const [creating, setCreating] = useState(false);
+
+  useEscapeKey(createOpen && !creating, () => setCreateOpen(false));
 
   const [deleteTarget, setDeleteTarget] = useState<RoleDefinition | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -269,7 +272,7 @@ export default function RolesMatrixSubTab({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h4 className="text-sm font-bold text-slate-900">
-            {isEn ? 'Custom Roles & 9-Module Permission Matrix' : 'কাস্টম রোল ও মডিউল পারমিশন ম্যাট্রিক্স'}
+            {isEn ? 'Custom Roles & Module Permission Matrix' : 'কাস্টম রোল ও মডিউল পারমিশন ম্যাট্রিক্স'}
           </h4>
           <p className="mt-0.5 text-xs text-slate-500">
             {isEn

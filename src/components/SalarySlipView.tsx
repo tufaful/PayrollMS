@@ -10,7 +10,6 @@ import {
   getCurrencySymbol,
 } from '../shared/formatters';
 import {
-  parsePaymentChannel,
   resolveEmployeePaymentDisplay,
   type AppSettings,
   type CalculatedSalaryRow,
@@ -203,11 +202,18 @@ function PayslipCard({
     (customization.showFestivalBonus ? row.festivalBonus : 0) +
     (customization.showProductionBonus ? row.productionBonus : 0) +
     (customization.showNightAllowance ? row.nightAllowance : 0) +
-    (customization.showOtherBonus ? row.otherBonus : 0);
+    (customization.showOtherBonus ? row.otherBonus : 0) +
+    (row.recurringAllowance || 0) +
+    (row.arrearAmount || 0);
 
   const visibleDeductions =
     (customization.showAttendanceDeduction ? row.attendanceDeduction : 0) +
-    (customization.showOtherDeduction ? row.otherDeduction : 0);
+    (customization.showOtherDeduction ? row.otherDeduction : 0) +
+    (row.loanDeduction || 0) +
+    (row.latePenaltyAmount || 0) +
+    (row.recurringDeduction || 0) +
+    (row.taxDeduction || 0) +
+    (row.pfEmployeeDeduction || 0);
 
   const visibleNet = visibleGross + visibleOtBonus - visibleDeductions;
   const hasHiddenAmountFields =
@@ -254,12 +260,20 @@ function PayslipCard({
     customization.showProductionBonus ||
     customization.showNightAllowance ||
     customization.showOtherBonus ||
-    customization.showTotalOtBonus;
+    customization.showTotalOtBonus ||
+    (row.recurringAllowance || 0) > 0 ||
+    (row.arrearAmount || 0) > 0;
 
   const hasDeductions =
     customization.showAttendanceDeduction ||
     customization.showOtherDeduction ||
-    customization.showTotalDeduction;
+    customization.showTotalDeduction ||
+    (row.loanDeduction || 0) > 0 ||
+    (row.latePenaltyAmount || 0) > 0 ||
+    (row.recurringDeduction || 0) > 0 ||
+    (row.taxDeduction || 0) > 0 ||
+    (row.pfEmployeeDeduction || 0) > 0 ||
+    (row.pfEmployerContribution || 0) > 0;
 
   const hasSignatures =
     customization.showEmployeeSignature || customization.showAuthorizedSignature;
@@ -527,6 +541,22 @@ function PayslipCard({
                 </span>
               </div>
             )}
+            {(row.recurringAllowance || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2">
+                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Recurring Allowance' : 'স্থায়ী ভাতা'}</span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  {formatBDT(row.recurringAllowance || 0, settings.currency)}
+                </span>
+              </div>
+            )}
+            {(row.arrearAmount || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2">
+                <span className="min-w-0 break-words text-slate-600">{isEn ? 'Salary Arrears' : 'বকেয়া এরিয়া'}</span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  {formatBDT(row.arrearAmount || 0, settings.currency)}
+                </span>
+              </div>
+            )}
             {customization.showTotalOtBonus && (
               <div className="flex items-start justify-between gap-2 border-t border-slate-300 pt-0.5 font-bold text-slate-900">
                 <span className="min-w-0 break-words">{isEn ? 'Total OT + Bonus' : 'মোট OT + বোনাস'}</span>
@@ -561,6 +591,62 @@ function PayslipCard({
                 <span className="min-w-0 break-words">{isEn ? 'Other Deduction' : 'অন্যান্য কর্তন'}</span>
                 <span className="font-mono-num shrink-0 whitespace-nowrap">
                   -{formatBDT(row.otherDeduction, settings.currency)}
+                </span>
+              </div>
+            )}
+            {(row.loanDeduction || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
+                <span className="min-w-0 break-words">{isEn ? 'Advance / Loan EMI' : 'অগ্রিম / লোন কিস্তি'}</span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  -{formatBDT(row.loanDeduction || 0, settings.currency)}
+                </span>
+              </div>
+            )}
+            {(row.latePenaltyAmount || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
+                <span className="min-w-0 break-words">
+                  {isEn
+                    ? `Late Penalty (${row.latePenaltyDays || 0}d)`
+                    : `লেইট পেনাল্টি (${row.latePenaltyDays || 0} দিন)`}
+                </span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  -{formatBDT(row.latePenaltyAmount || 0, settings.currency)}
+                </span>
+              </div>
+            )}
+            {(row.recurringDeduction || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
+                <span className="min-w-0 break-words">{isEn ? 'Recurring Deduction' : 'স্থায়ী কর্তন'}</span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  -{formatBDT(row.recurringDeduction || 0, settings.currency)}
+                </span>
+              </div>
+            )}
+            {(row.taxDeduction || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
+                <span className="min-w-0 break-words">{isEn ? 'Income Tax (TDS)' : 'আয়কর (TDS)'}</span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  -{formatBDT(row.taxDeduction || 0, settings.currency)}
+                </span>
+              </div>
+            )}
+            {(row.pfEmployeeDeduction || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2 text-rose-700 print:text-slate-900">
+                <span className="min-w-0 break-words">
+                  {isEn ? 'Provident Fund (Emp)' : 'প্রভিডেন্ট ফান্ড (কর্মী)'}
+                </span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  -{formatBDT(row.pfEmployeeDeduction || 0, settings.currency)}
+                </span>
+              </div>
+            )}
+            {(row.pfEmployerContribution || 0) > 0 && (
+              <div className="flex items-start justify-between gap-2 text-[9.5px] text-teal-800 print:text-slate-700">
+                <span className="min-w-0 break-words">
+                  {isEn ? 'Employer PF (info)' : 'কোম্পানি PF অংশ (তথ্য)'}
+                </span>
+                <span className="font-mono-num shrink-0 whitespace-nowrap">
+                  +{formatBDT(row.pfEmployerContribution || 0, settings.currency)}
                 </span>
               </div>
             )}
@@ -750,14 +836,14 @@ export default function SalarySlipView({
         return r.absentDays === 0 && r.halfDays === 0;
       }
       if (filters.conditionFilter === 'PAYMENT_CASH') {
-        return parsePaymentChannel(r.employee.bankInfo).channel === 'Cash';
+        return resolveEmployeePaymentDisplay(r.employee, paymentMethods).category === 'cash';
       }
       if (filters.conditionFilter === 'PAYMENT_DIGITAL') {
-        return parsePaymentChannel(r.employee.bankInfo).channel !== 'Cash';
+        return resolveEmployeePaymentDisplay(r.employee, paymentMethods).category !== 'cash';
       }
       return true;
     });
-  }, [salaryRows, filters, rosterShiftMap]);
+  }, [salaryRows, filters, rosterShiftMap, paymentMethods]);
 
   const payslipResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}|${printAllMode ? 'all' : 'single'}`;
   const payslipPagination = usePagination(filteredRows, {

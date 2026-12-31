@@ -12,8 +12,9 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {usePagination} from '../hooks/usePagination';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import TablePagination from './TablePagination';
 import {apiFetch, ensureReauthenticated} from '../utils/authClient';
 import {formatBDT, formatMonthLabel} from '../shared/formatters';
@@ -102,6 +103,37 @@ export default function BankDisbursementPanel({
         ? 'Please debit our company account and credit the respective employee accounts as listed below.'
         : 'অনুগ্রহ করে আমাদের কোম্পানির হিসাব থেকে ডেবিট করে নিচের তালিকা অনুযায়ী কর্মীদের নিজ নিজ হিসাবে বেতন জমা দিন।')
   );
+
+  useEscapeKey(payModalOpen && !submitting, () => {
+    setPayModalOpen(false);
+    setActionError('');
+  });
+  useEscapeKey(adviceOpen, () => setAdviceOpen(false));
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setAdviceRef(`ADV/${monthConfig.monthKey}/001`);
+    setAdviceSubject(
+      settings.bankAdvice?.defaultSubject ||
+        (isEn
+          ? `Request for Salary Disbursement — ${monthLabel}`
+          : `বেতন প্রদানের অনুরোধ — ${monthLabel}`)
+    );
+    setAdviceNote(
+      settings.bankAdvice?.defaultFooterNote ||
+        (isEn
+          ? 'Please debit our company account and credit the respective employee accounts as listed below.'
+          : 'অনুগ্রহ করে আমাদের কোম্পানির হিসাব থেকে ডেবিট করে নিচের তালিকা অনুযায়ী কর্মীদের নিজ নিজ হিসাবে বেতন জমা দিন।')
+    );
+    setAdviceSourceId(defaultAccount ? String(defaultAccount.id) : '');
+  }, [
+    monthConfig.monthKey,
+    monthLabel,
+    isEn,
+    settings.bankAdvice?.defaultSubject,
+    settings.bankAdvice?.defaultFooterNote,
+    defaultAccount,
+  ]);
 
   const disbMap = useMemo(() => {
     const map = new Map<string, SalaryDisbursement>();

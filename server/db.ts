@@ -5,7 +5,12 @@ import path from 'node:path';
 import {backup, DatabaseSync} from 'node:sqlite';
 import {
   calculateEmployeeRosterNightSummary,
+  calculateEmployeeSalary,
+  calculateGrossSalary,
+  computeLoanDeductionForMonth,
+  computeRecurringTotalsForMonth,
   getDaysInMonth,
+  getMonthCalendarStats,
   getMonthKey,
   normalizeStaffCategory,
   normalizeTimeHHMM,
@@ -13,9 +18,13 @@ import {
   formatStructuredBankSummary,
   parseLegacyBankInfo,
   round2,
+  DEFAULT_LATE_POLICY_CONFIG,
+  DEFAULT_PF_CONFIG,
   DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_TAX_CONFIG,
   EMPTY_PERMISSIONS,
   FULL_ADMIN_PERMISSIONS,
+  computeMonthlyPfContribution,
   type AppSettings,
   type AttendanceRecord,
   type AttendanceStatus,
@@ -24,6 +33,25 @@ import {
   type Designation,
   type DisbursementStatus,
   type Employee,
+  type EmployeeIncrementRecord,
+  type EmployeeLeaveBalance,
+  type EmployeeLoan,
+  type EmployeeRecurringItem,
+  type EmployeeSettlement,
+  type IncrementChangeType,
+  type IncrementStatus,
+  type LeaveCredit,
+  type LeaveDaysPreview,
+  type LeaveGenderRule,
+  type LeaveQuotaConfig,
+  type LeaveRequest,
+  type LeaveStatus,
+  type LeaveType,
+  type LeaveTypeDefinition,
+  type LoanRepayment,
+  type LoanRepaymentSource,
+  type LoanStatus,
+  type LoanType,
   type LoginEventType,
   type LoginHistoryEntry,
   type MonthConfig,
@@ -32,11 +60,20 @@ import {
   type PaymentMethodDefinition,
   type PermissionLevel,
   type PermissionModule,
+  type PfLedgerEntry,
+  type PfLedgerSource,
+  type RecurringCalcMode,
+  type RecurringItemType,
   type RoleDefinition,
   type RolePermissions,
   type RosterEntry,
+  type SalaryArrear,
+  type SalaryArrearStatus,
   type SalaryDisbursement,
   type SalaryGrade,
+  type SettlementPreview,
+  type SettlementSeparationType,
+  type SettlementStatus,
   type ShiftColorKey,
   type ShiftDefinition,
   type UserRole,
@@ -364,6 +401,238 @@ db.exec(`
     UNIQUE(monthKey, employeeId),
     FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS employee_loans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    loanType TEXT NOT NULL CHECK(loanType IN ('advance', 'loan')) DEFAULT 'advance',
+    principalAmount REAL NOT NULL CHECK(principalAmount > 0),
+    monthlyInstallment REAL NOT NULL CHECK(monthlyInstallment > 0),
+    totalInstallments INTEGER NOT NULL DEFAULT 1,
+    paidAmount REAL NOT NULL DEFAULT 0,
+    startMonthKey TEXT NOT NULL,
+    reason TEXT DEFAULT '',
+    status TEXT NOT NULL CHECK(status IN ('active', 'paused', 'paid', 'cancelled')) DEFAULT 'active',
+    createdBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS loan_repayments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    loanId INTEGER NOT NULL,
+    employeeId TEXT NOT NULL,
+    monthKey TEXT NOT NULL,
+    amount REAL NOT NULL CHECK(amount > 0),
+    source TEXT NOT NULL CHECK(source IN ('payroll', 'manual')) DEFAULT 'payroll',
+    paymentMethod TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    recordedBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    FOREIGN KEY(loanId) REFERENCES employee_loans(id) ON DELETE CASCADE,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_employee_loans_emp ON employee_loans(employeeId);
+  CREATE INDEX IF NOT EXISTS idx_loan_repayments_loan ON loan_repayments(loanId);
+  CREATE INDEX IF NOT EXISTS idx_loan_repayments_month ON loan_repayments(monthKey);
+
+  CREATE TABLE IF NOT EXISTS leave_quotas (
+    year INTEGER PRIMARY KEY,
+    annualQuota REAL NOT NULL DEFAULT 18,
+    casualQuota REAL NOT NULL DEFAULT 10,
+    sickQuota REAL NOT NULL DEFAULT 14,
+    updatedAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS leave_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    leaveType TEXT NOT NULL CHECK(leaveType IN ('annual', 'casual', 'sick', 'unpaid')) DEFAULT 'casual',
+    startDate TEXT NOT NULL,
+    endDate TEXT NOT NULL,
+    totalDays REAL NOT NULL CHECK(totalDays > 0),
+    reason TEXT DEFAULT '',
+    status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected', 'cancelled')) DEFAULT 'pending',
+    reviewedBy TEXT DEFAULT '',
+    reviewedAt TEXT DEFAULT '',
+    reviewNote TEXT DEFAULT '',
+    syncedToAttendance INTEGER NOT NULL DEFAULT 0,
+    createdBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS employee_increments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    changeType TEXT NOT NULL CHECK(changeType IN ('increment', 'promotion', 'both', 'transfer')) DEFAULT 'increment',
+    effectiveDate TEXT NOT NULL,
+    prevBasic REAL NOT NULL DEFAULT 0,
+    newBasic REAL NOT NULL DEFAULT 0,
+    prevHouseRent REAL NOT NULL DEFAULT 0,
+    newHouseRent REAL NOT NULL DEFAULT 0,
+    prevMedical REAL NOT NULL DEFAULT 0,
+    newMedical REAL NOT NULL DEFAULT 0,
+    prevTransport REAL NOT NULL DEFAULT 0,
+    newTransport REAL NOT NULL DEFAULT 0,
+    prevOtherAllowance REAL NOT NULL DEFAULT 0,
+    newOtherAllowance REAL NOT NULL DEFAULT 0,
+    prevGross REAL NOT NULL DEFAULT 0,
+    newGross REAL NOT NULL DEFAULT 0,
+    prevDesignation TEXT DEFAULT '',
+    newDesignation TEXT DEFAULT '',
+    prevDepartment TEXT DEFAULT '',
+    newDepartment TEXT DEFAULT '',
+    prevSalaryGradeId INTEGER DEFAULT NULL,
+    newSalaryGradeId INTEGER DEFAULT NULL,
+    reason TEXT DEFAULT '',
+    appliedToProfile INTEGER NOT NULL DEFAULT 1,
+    recordedBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS employee_settlements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    employeeName TEXT NOT NULL,
+    department TEXT DEFAULT '',
+    designation TEXT DEFAULT '',
+    joiningDate TEXT DEFAULT '',
+    separationType TEXT NOT NULL CHECK(separationType IN ('resigned', 'terminated', 'retired', 'other')) DEFAULT 'resigned',
+    lastWorkingDay TEXT NOT NULL,
+    settlementMonthKey TEXT NOT NULL,
+    workedDaysInMonth REAL NOT NULL DEFAULT 0,
+    payableDaysInMonth REAL NOT NULL DEFAULT 30,
+    proRataBasic REAL NOT NULL DEFAULT 0,
+    proRataGross REAL NOT NULL DEFAULT 0,
+    overtimeAmount REAL NOT NULL DEFAULT 0,
+    bonusAmount REAL NOT NULL DEFAULT 0,
+    leaveEncashmentDays REAL NOT NULL DEFAULT 0,
+    leaveEncashmentAmount REAL NOT NULL DEFAULT 0,
+    serviceBenefitAmount REAL NOT NULL DEFAULT 0,
+    otherAddition REAL NOT NULL DEFAULT 0,
+    attendanceDeduction REAL NOT NULL DEFAULT 0,
+    loanRecoveryAmount REAL NOT NULL DEFAULT 0,
+    otherDeduction REAL NOT NULL DEFAULT 0,
+    grossSettlement REAL NOT NULL DEFAULT 0,
+    totalDeduction REAL NOT NULL DEFAULT 0,
+    netPayable REAL NOT NULL DEFAULT 0,
+    note TEXT DEFAULT '',
+    status TEXT NOT NULL CHECK(status IN ('draft', 'finalized')) DEFAULT 'draft',
+    loansSettled INTEGER NOT NULL DEFAULT 0,
+    employeeDeactivated INTEGER NOT NULL DEFAULT 0,
+    finalizedBy TEXT DEFAULT '',
+    finalizedAt TEXT DEFAULT '',
+    createdBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_leave_requests_emp ON leave_requests(employeeId);
+  CREATE INDEX IF NOT EXISTS idx_leave_requests_dates ON leave_requests(startDate, endDate);
+  CREATE INDEX IF NOT EXISTS idx_employee_increments_emp ON employee_increments(employeeId);
+  CREATE INDEX IF NOT EXISTS idx_employee_settlements_emp ON employee_settlements(employeeId);
+
+  CREATE TABLE IF NOT EXISTS leave_types (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    nameEn TEXT NOT NULL,
+    nameBn TEXT NOT NULL,
+    defaultQuota REAL NOT NULL DEFAULT 0,
+    isPaid INTEGER NOT NULL DEFAULT 1,
+    genderRule TEXT NOT NULL CHECK(genderRule IN ('all', 'female', 'male')) DEFAULT 'all',
+    allowHalfDay INTEGER NOT NULL DEFAULT 1,
+    isSystem INTEGER NOT NULL DEFAULT 0,
+    isActive INTEGER NOT NULL DEFAULT 1,
+    sortOrder INTEGER NOT NULL DEFAULT 10,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS leave_credits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    year INTEGER NOT NULL,
+    leaveTypeCode TEXT NOT NULL,
+    days REAL NOT NULL,
+    reason TEXT DEFAULT '',
+    grantedBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS employee_recurring_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    itemType TEXT NOT NULL CHECK(itemType IN ('allowance', 'deduction')) DEFAULT 'allowance',
+    name TEXT NOT NULL,
+    calcMode TEXT NOT NULL CHECK(calcMode IN ('fixed', 'percent_basic')) DEFAULT 'fixed',
+    amount REAL NOT NULL CHECK(amount >= 0),
+    startMonthKey TEXT NOT NULL,
+    endMonthKey TEXT DEFAULT NULL,
+    isActive INTEGER NOT NULL DEFAULT 1,
+    note TEXT DEFAULT '',
+    createdBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS salary_arrears (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    incrementId INTEGER DEFAULT NULL,
+    fromDate TEXT NOT NULL,
+    toDate TEXT NOT NULL,
+    monthsCount REAL NOT NULL DEFAULT 1,
+    monthlyDiff REAL NOT NULL DEFAULT 0,
+    amount REAL NOT NULL CHECK(amount >= 0),
+    targetMonthKey TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending', 'posted')) DEFAULT 'pending',
+    note TEXT DEFAULT '',
+    createdBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS pf_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monthKey TEXT NOT NULL,
+    employeeId TEXT NOT NULL,
+    employeeShare REAL NOT NULL DEFAULT 0,
+    employerShare REAL NOT NULL DEFAULT 0,
+    source TEXT NOT NULL CHECK(source IN ('payroll', 'manual', 'settlement')) DEFAULT 'payroll',
+    note TEXT DEFAULT '',
+    recordedBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS employee_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employeeId TEXT NOT NULL,
+    docType TEXT NOT NULL DEFAULT 'other',
+    title TEXT NOT NULL,
+    originalFilename TEXT NOT NULL,
+    storedFilename TEXT NOT NULL,
+    mimeType TEXT NOT NULL,
+    sizeBytes INTEGER NOT NULL DEFAULT 0,
+    uploadedBy TEXT DEFAULT '',
+    uploadedAt TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_leave_credits_emp_year ON leave_credits(employeeId, year);
+  CREATE INDEX IF NOT EXISTS idx_recurring_items_emp ON employee_recurring_items(employeeId);
+  CREATE INDEX IF NOT EXISTS idx_salary_arrears_emp ON salary_arrears(employeeId);
+  CREATE INDEX IF NOT EXISTS idx_salary_arrears_target ON salary_arrears(targetMonthKey, status);
+  CREATE INDEX IF NOT EXISTS idx_pf_ledger_emp ON pf_ledger(employeeId);
+  CREATE INDEX IF NOT EXISTS idx_pf_ledger_month ON pf_ledger(monthKey);
+  CREATE INDEX IF NOT EXISTS idx_employee_documents_emp ON employee_documents(employeeId);
 `);
 
 function ensureEmployeeColumns(): void {
@@ -459,6 +728,63 @@ function ensureEmployeeColumns(): void {
   if (!existing.has('routingNumber')) {
     db.exec("ALTER TABLE employees ADD COLUMN routingNumber TEXT DEFAULT ''");
   }
+  if (!existing.has('isPfEnrolled')) {
+    db.exec('ALTER TABLE employees ADD COLUMN isPfEnrolled INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!existing.has('isTaxExempt')) {
+    db.exec('ALTER TABLE employees ADD COLUMN isTaxExempt INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!existing.has('monthlyTaxOverride')) {
+    db.exec('ALTER TABLE employees ADD COLUMN monthlyTaxOverride REAL DEFAULT NULL');
+  }
+  if (!existing.has('isOvertimeEligible')) {
+    db.exec('ALTER TABLE employees ADD COLUMN isOvertimeEligible INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!existing.has('email')) {
+    db.exec("ALTER TABLE employees ADD COLUMN email TEXT DEFAULT ''");
+  }
+  if (!existing.has('maritalStatus')) {
+    db.exec("ALTER TABLE employees ADD COLUMN maritalStatus TEXT DEFAULT ''");
+  }
+  if (!existing.has('nationality')) {
+    db.exec("ALTER TABLE employees ADD COLUMN nationality TEXT DEFAULT ''");
+  }
+  if (!existing.has('passportOrBirthNo')) {
+    db.exec("ALTER TABLE employees ADD COLUMN passportOrBirthNo TEXT DEFAULT ''");
+  }
+  if (!existing.has('religion')) {
+    db.exec("ALTER TABLE employees ADD COLUMN religion TEXT DEFAULT ''");
+  }
+  if (!existing.has('employmentType')) {
+    db.exec("ALTER TABLE employees ADD COLUMN employmentType TEXT DEFAULT 'permanent'");
+  }
+  if (!existing.has('confirmationDate')) {
+    db.exec("ALTER TABLE employees ADD COLUMN confirmationDate TEXT DEFAULT ''");
+  }
+  if (!existing.has('contractEndDate')) {
+    db.exec("ALTER TABLE employees ADD COLUMN contractEndDate TEXT DEFAULT ''");
+  }
+  if (!existing.has('noticePeriodDays')) {
+    db.exec('ALTER TABLE employees ADD COLUMN noticePeriodDays INTEGER DEFAULT NULL');
+  }
+  if (!existing.has('workLocation')) {
+    db.exec("ALTER TABLE employees ADD COLUMN workLocation TEXT DEFAULT ''");
+  }
+  if (!existing.has('reportingManagerId')) {
+    db.exec("ALTER TABLE employees ADD COLUMN reportingManagerId TEXT DEFAULT ''");
+  }
+  if (!existing.has('tinNumber')) {
+    db.exec("ALTER TABLE employees ADD COLUMN tinNumber TEXT DEFAULT ''");
+  }
+  if (!existing.has('taxZone')) {
+    db.exec("ALTER TABLE employees ADD COLUMN taxZone TEXT DEFAULT ''");
+  }
+  if (!existing.has('pfJoinDate')) {
+    db.exec("ALTER TABLE employees ADD COLUMN pfJoinDate TEXT DEFAULT ''");
+  }
+  if (!existing.has('pfMemberId')) {
+    db.exec("ALTER TABLE employees ADD COLUMN pfMemberId TEXT DEFAULT ''");
+  }
 }
 
 function ensureMonthConfigColumns(): void {
@@ -466,6 +792,131 @@ function ensureMonthConfigColumns(): void {
   const existing = new Set(columns.map((c) => c.name));
   if (!existing.has('defaultAttendanceBonus')) {
     db.exec('ALTER TABLE month_configs ADD COLUMN defaultAttendanceBonus REAL NOT NULL DEFAULT 1000');
+  }
+}
+
+function ensureLeaveIncrementSettlementColumns(): void {
+  const leaveCols = new Set(
+    (db.prepare('PRAGMA table_info(leave_requests)').all() as {name: string}[]).map((c) => c.name)
+  );
+  if (!leaveCols.has('isHalfDay')) {
+    db.exec('ALTER TABLE leave_requests ADD COLUMN isHalfDay INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!leaveCols.has('excludeHolidays')) {
+    db.exec('ALTER TABLE leave_requests ADD COLUMN excludeHolidays INTEGER NOT NULL DEFAULT 1');
+  }
+
+  const incCols = new Set(
+    (db.prepare('PRAGMA table_info(employee_increments)').all() as {name: string}[]).map((c) => c.name)
+  );
+  if (!incCols.has('status')) {
+    db.exec("ALTER TABLE employee_increments ADD COLUMN status TEXT NOT NULL DEFAULT 'applied'");
+  }
+  if (!incCols.has('appliedAt')) {
+    db.exec("ALTER TABLE employee_increments ADD COLUMN appliedAt TEXT DEFAULT ''");
+  }
+  if (!incCols.has('revertedAt')) {
+    db.exec("ALTER TABLE employee_increments ADD COLUMN revertedAt TEXT DEFAULT ''");
+  }
+
+  const settleCols = new Set(
+    (db.prepare('PRAGMA table_info(employee_settlements)').all() as {name: string}[]).map((c) => c.name)
+  );
+  if (!settleCols.has('leaveEncashmentDivisor')) {
+    db.exec('ALTER TABLE employee_settlements ADD COLUMN leaveEncashmentDivisor INTEGER NOT NULL DEFAULT 30');
+  }
+  if (!settleCols.has('pfPayoutAmount')) {
+    db.exec('ALTER TABLE employee_settlements ADD COLUMN pfPayoutAmount REAL NOT NULL DEFAULT 0');
+  }
+  if (!settleCols.has('pfSettled')) {
+    db.exec('ALTER TABLE employee_settlements ADD COLUMN pfSettled INTEGER NOT NULL DEFAULT 0');
+  }
+
+  // Drop old CHECK constraint on leave_requests.leaveType so custom leave types work cleanly
+  const lrTable = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'leave_requests'")
+    .get() as {sql?: string} | undefined;
+  if (lrTable?.sql && lrTable.sql.includes("CHECK(leaveType IN")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN;');
+    try {
+      db.exec(`
+        CREATE TABLE leave_requests_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          employeeId TEXT NOT NULL,
+          leaveType TEXT NOT NULL DEFAULT 'casual',
+          startDate TEXT NOT NULL,
+          endDate TEXT NOT NULL,
+          totalDays REAL NOT NULL CHECK(totalDays > 0),
+          isHalfDay INTEGER NOT NULL DEFAULT 0,
+          excludeHolidays INTEGER NOT NULL DEFAULT 1,
+          reason TEXT DEFAULT '',
+          status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected', 'cancelled')) DEFAULT 'pending',
+          reviewedBy TEXT DEFAULT '',
+          reviewedAt TEXT DEFAULT '',
+          reviewNote TEXT DEFAULT '',
+          syncedToAttendance INTEGER NOT NULL DEFAULT 0,
+          createdBy TEXT DEFAULT '',
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL,
+          FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+        );
+        INSERT INTO leave_requests_new (
+          id, employeeId, leaveType, startDate, endDate, totalDays, isHalfDay, excludeHolidays,
+          reason, status, reviewedBy, reviewedAt, reviewNote, syncedToAttendance,
+          createdBy, createdAt, updatedAt
+        )
+        SELECT
+          id, employeeId, leaveType, startDate, endDate, totalDays,
+          COALESCE(isHalfDay, 0), COALESCE(excludeHolidays, 1),
+          reason, status, reviewedBy, reviewedAt, reviewNote, syncedToAttendance,
+          createdBy, createdAt, updatedAt
+        FROM leave_requests;
+        DROP TABLE leave_requests;
+        ALTER TABLE leave_requests_new RENAME TO leave_requests;
+        CREATE INDEX IF NOT EXISTS idx_leave_requests_emp ON leave_requests(employeeId);
+        CREATE INDEX IF NOT EXISTS idx_leave_requests_dates ON leave_requests(startDate, endDate);
+      `);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  ensureLeaveTypesSeeded();
+}
+
+function ensureLeaveTypesSeeded(): void {
+  const now = new Date().toISOString();
+  const seeds: Array<{
+    code: string;
+    nameEn: string;
+    nameBn: string;
+    defaultQuota: number;
+    isPaid: number;
+    genderRule: LeaveGenderRule;
+    allowHalfDay: number;
+    isSystem: number;
+    sortOrder: number;
+  }> = [
+    {code: 'annual', nameEn: 'Annual / Earned Leave', nameBn: 'বার্ষিক / অর্জিত ছুটি', defaultQuota: 18, isPaid: 1, genderRule: 'all', allowHalfDay: 1, isSystem: 1, sortOrder: 1},
+    {code: 'casual', nameEn: 'Casual Leave', nameBn: 'নৈমিত্তিক ছুটি', defaultQuota: 10, isPaid: 1, genderRule: 'all', allowHalfDay: 1, isSystem: 1, sortOrder: 2},
+    {code: 'sick', nameEn: 'Sick Leave', nameBn: 'অসুস্থতা ছুটি', defaultQuota: 14, isPaid: 1, genderRule: 'all', allowHalfDay: 1, isSystem: 1, sortOrder: 3},
+    {code: 'unpaid', nameEn: 'Leave Without Pay', nameBn: 'বিনা বেতনে ছুটি', defaultQuota: 0, isPaid: 0, genderRule: 'all', allowHalfDay: 1, isSystem: 1, sortOrder: 4},
+    {code: 'maternity', nameEn: 'Maternity Leave', nameBn: 'মাতৃত্বকালীন ছুটি', defaultQuota: 112, isPaid: 1, genderRule: 'female', allowHalfDay: 0, isSystem: 0, sortOrder: 5},
+    {code: 'paternity', nameEn: 'Paternity Leave', nameBn: 'পিতৃত্বকালীন ছুটি', defaultQuota: 7, isPaid: 1, genderRule: 'male', allowHalfDay: 0, isSystem: 0, sortOrder: 6},
+    {code: 'comp_off', nameEn: 'Compensatory Off', nameBn: 'বদলি ছুটি (Comp-Off)', defaultQuota: 0, isPaid: 1, genderRule: 'all', allowHalfDay: 1, isSystem: 0, sortOrder: 7},
+  ];
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO leave_types (
+      code, nameEn, nameBn, defaultQuota, isPaid, genderRule, allowHalfDay, isSystem, isActive, sortOrder, createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+  `);
+  for (const s of seeds) {
+    stmt.run(s.code, s.nameEn, s.nameBn, s.defaultQuota, s.isPaid, s.genderRule, s.allowHalfDay, s.isSystem, s.sortOrder, now, now);
   }
 }
 
@@ -682,13 +1133,81 @@ function ensureUsersAndRolesSchema(): void {
   }
 }
 
+ensureThreeCategoryConstraints();
 ensureEmployeeColumns();
 ensureMonthConfigColumns();
+ensureLeaveIncrementSettlementColumns();
 ensureAdjustmentColumns();
 ensureShiftColumns();
 ensureAttendanceColumns();
-ensureThreeCategoryConstraints();
 ensureUsersAndRolesSchema();
+
+export const LOG_RETENTION_LIMITS = {
+  loginHistory: 5000,
+  securityAuditLogs: 5000,
+  generalAuditLogs: 10000,
+} as const;
+
+export const LOG_DISPLAY_LIMITS = {
+  securityLogsApi: 500,
+  perUserModalLogs: 100,
+  bootstrapAuditLogs: 200,
+  monthlySettingsLogs: 50,
+} as const;
+
+const SECURITY_AUDIT_WHERE_SQL =
+  "(action LIKE 'USER_%' OR action LIKE 'ROLE_%' OR action LIKE 'AUTH_%' OR action LIKE 'SESSION_%')";
+
+function isSecurityAuditAction(action: string): boolean {
+  const upper = String(action || '').toUpperCase();
+  return (
+    upper.startsWith('USER_') ||
+    upper.startsWith('ROLE_') ||
+    upper.startsWith('AUTH_') ||
+    upper.startsWith('SESSION_')
+  );
+}
+
+export function pruneLoginHistory(): void {
+  db.prepare(
+    `DELETE FROM login_history
+     WHERE id NOT IN (
+       SELECT id FROM login_history ORDER BY id DESC LIMIT ?
+     )`
+  ).run(LOG_RETENTION_LIMITS.loginHistory);
+}
+
+export function pruneSecurityAuditLogs(): void {
+  db.prepare(
+    `DELETE FROM audit_logs
+     WHERE ${SECURITY_AUDIT_WHERE_SQL}
+       AND id NOT IN (
+         SELECT id FROM audit_logs
+         WHERE ${SECURITY_AUDIT_WHERE_SQL}
+         ORDER BY id DESC LIMIT ?
+       )`
+  ).run(LOG_RETENTION_LIMITS.securityAuditLogs);
+}
+
+export function pruneGeneralAuditLogs(): void {
+  db.prepare(
+    `DELETE FROM audit_logs
+     WHERE NOT ${SECURITY_AUDIT_WHERE_SQL}
+       AND id NOT IN (
+         SELECT id FROM audit_logs
+         WHERE NOT ${SECURITY_AUDIT_WHERE_SQL}
+         ORDER BY id DESC LIMIT ?
+       )`
+  ).run(LOG_RETENTION_LIMITS.generalAuditLogs);
+}
+
+export function pruneAllLogs(): void {
+  pruneLoginHistory();
+  pruneSecurityAuditLogs();
+  pruneGeneralAuditLogs();
+}
+
+pruneAllLogs();
 
 export const DEFAULT_DEPARTMENTS = [
   'Sewing',
@@ -1458,6 +1977,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     defaultSubject: 'Request for Salary Disbursement via Bank Transfer / MFS',
     defaultFooterNote: 'Please debit our company account and credit the respective employee accounts as listed above.',
   },
+  taxConfig: {...DEFAULT_TAX_CONFIG, slabs: DEFAULT_TAX_CONFIG.slabs.map((s) => ({...s}))},
+  pfConfig: {...DEFAULT_PF_CONFIG},
+  latePolicyConfig: {...DEFAULT_LATE_POLICY_CONFIG},
 };
 
 export function normalizeIdleTimeoutMinutes(value: unknown): number {
@@ -1466,6 +1988,61 @@ export function normalizeIdleTimeoutMinutes(value: unknown): number {
     return num;
   }
   return 15;
+}
+
+export function normalizeTaxConfig(raw: unknown): AppSettings['taxConfig'] {
+  if (!raw || typeof raw !== 'object') {
+    return {...DEFAULT_TAX_CONFIG, slabs: DEFAULT_TAX_CONFIG.slabs.map((s) => ({...s}))};
+  }
+  const obj = raw as Record<string, unknown>;
+  const slabs = Array.isArray(obj.slabs)
+    ? obj.slabs
+        .map((s) => {
+          const item = s as Record<string, unknown>;
+          const upTo =
+            item.upToAnnualAmount === null || item.upToAnnualAmount === undefined || String(item.upToAnnualAmount).trim() === ''
+              ? null
+              : Math.max(0, Number(item.upToAnnualAmount) || 0);
+          return {
+            upToAnnualAmount: upTo === 0 ? null : upTo,
+            ratePercent: Math.max(0, Math.min(100, Number(item.ratePercent) || 0)),
+          };
+        })
+        .slice(0, 12)
+    : DEFAULT_TAX_CONFIG.slabs.map((s) => ({...s}));
+  return {
+    enabled: Boolean(obj.enabled),
+    basis: obj.basis === 'basic' ? 'basic' : 'gross',
+    annualExemptionAmount: Math.max(0, Number(obj.annualExemptionAmount) || 0),
+    slabs: slabs.length > 0 ? slabs : DEFAULT_TAX_CONFIG.slabs.map((s) => ({...s})),
+  };
+}
+
+export function normalizePfConfig(raw: unknown): AppSettings['pfConfig'] {
+  if (!raw || typeof raw !== 'object') return {...DEFAULT_PF_CONFIG};
+  const obj = raw as Record<string, unknown>;
+  return {
+    enabled: Boolean(obj.enabled),
+    basis: obj.basis === 'gross' ? 'gross' : 'basic',
+    employeeContributionPercent: Math.max(0, Math.min(100, Number(obj.employeeContributionPercent) || 0)),
+    employerContributionPercent: Math.max(0, Math.min(100, Number(obj.employerContributionPercent) || 0)),
+  };
+}
+
+export function normalizeLatePolicyConfig(raw: unknown): AppSettings['latePolicyConfig'] {
+  if (!raw || typeof raw !== 'object') return {...DEFAULT_LATE_POLICY_CONFIG};
+  const obj = raw as Record<string, unknown>;
+  const maxRaw =
+    obj.maxPenaltyDaysPerMonth === null || obj.maxPenaltyDaysPerMonth === undefined || String(obj.maxPenaltyDaysPerMonth).trim() === ''
+      ? null
+      : Math.max(0, Number(obj.maxPenaltyDaysPerMonth) || 0);
+  return {
+    enabled: Boolean(obj.enabled),
+    lateDaysPerPenalty: Math.max(1, Math.floor(Number(obj.lateDaysPerPenalty) || 3)),
+    deductDaysPerPenalty: Math.max(0, Number(obj.deductDaysPerPenalty) || 0),
+    basis: obj.basis === 'gross' ? 'gross' : 'basic',
+    maxPenaltyDaysPerMonth: maxRaw,
+  };
 }
 
 export function getSettings(): AppSettings {
@@ -1487,6 +2064,9 @@ export function getSettings(): AppSettings {
         ...parsed,
         language: 'en' as const,
         idleTimeoutMinutes: normalizeIdleTimeoutMinutes(parsed.idleTimeoutMinutes),
+        taxConfig: normalizeTaxConfig(parsed.taxConfig),
+        pfConfig: normalizePfConfig(parsed.pfConfig),
+        latePolicyConfig: normalizeLatePolicyConfig(parsed.latePolicyConfig),
       };
       db.prepare(
         'INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data'
@@ -1499,6 +2079,9 @@ export function getSettings(): AppSettings {
       ...parsed,
       language: parsed.language === 'bn' ? 'bn' : 'en',
       idleTimeoutMinutes: normalizeIdleTimeoutMinutes(parsed.idleTimeoutMinutes),
+      taxConfig: normalizeTaxConfig(parsed.taxConfig),
+      pfConfig: normalizePfConfig(parsed.pfConfig),
+      latePolicyConfig: normalizeLatePolicyConfig(parsed.latePolicyConfig),
     };
   } catch {
     return {...DEFAULT_SETTINGS, language: 'en'};
@@ -1513,6 +2096,9 @@ export function saveSettings(next: AppSettings): AppSettings {
     currency: (next.currency || 'BDT').trim().toUpperCase() || 'BDT',
     currencySymbol: (next.currencySymbol || '').trim(),
     idleTimeoutMinutes: normalizeIdleTimeoutMinutes(next.idleTimeoutMinutes),
+    taxConfig: normalizeTaxConfig(next.taxConfig),
+    pfConfig: normalizePfConfig(next.pfConfig),
+    latePolicyConfig: normalizeLatePolicyConfig(next.latePolicyConfig),
   };
   db.prepare(
     'INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data'
@@ -1531,6 +2117,11 @@ export function addAuditLog(
   db.prepare(
     'INSERT INTO audit_logs (monthKey, action, details, actorUsername, targetUsername, createdAt) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(monthKey, action, details, actorUsername, targetUsername, new Date().toISOString());
+  if (isSecurityAuditAction(action)) {
+    pruneSecurityAuditLogs();
+  } else {
+    pruneGeneralAuditLogs();
+  }
 }
 
 export function computeMonthDataHash(monthKey: string): string {
@@ -1988,7 +2579,7 @@ export function ensureLegacyBankInfoMigratedV1(): void {
     WHERE id = ?
   `);
 
-  db.exec('BEGIN');
+  db.exec('SAVEPOINT sp_legacy_bank_v1;');
   try {
     for (const row of rows) {
       const parsed = parseLegacyBankInfo(row.bankInfo);
@@ -2014,9 +2605,9 @@ export function ensureLegacyBankInfoMigratedV1(): void {
       );
       updateStmt.run(matched.id, bankName, accountHolderName, accountNumber, summary || row.bankInfo || '', row.id);
     }
-    db.exec('COMMIT');
+    db.exec('RELEASE SAVEPOINT sp_legacy_bank_v1;');
   } catch (err) {
-    db.exec('ROLLBACK');
+    db.exec('ROLLBACK TO SAVEPOINT sp_legacy_bank_v1; RELEASE SAVEPOINT sp_legacy_bank_v1;');
     throw err;
   }
 }
@@ -2267,6 +2858,29 @@ export function listEmployees(): Employee[] {
     isAttendanceBonusEligible: row.isAttendanceBonusEligible !== 0,
     attendanceBonusAmount:
       row.attendanceBonusAmount != null ? Number(row.attendanceBonusAmount) : null,
+    isPfEnrolled: row.isPfEnrolled !== 0,
+    isTaxExempt: Boolean(Number(row.isTaxExempt)),
+    monthlyTaxOverride:
+      row.monthlyTaxOverride != null ? Number(row.monthlyTaxOverride) : null,
+    isOvertimeEligible: row.isOvertimeEligible !== 0,
+    email: String(row.email || ''),
+    maritalStatus: (row.maritalStatus as Employee['maritalStatus']) || '',
+    nationality: String(row.nationality || ''),
+    passportOrBirthNo: String(row.passportOrBirthNo || ''),
+    religion: String(row.religion || ''),
+    employmentType: (row.employmentType as Employee['employmentType']) || 'permanent',
+    confirmationDate: String(row.confirmationDate || ''),
+    contractEndDate: String(row.contractEndDate || ''),
+    noticePeriodDays:
+      row.noticePeriodDays != null && Number.isFinite(Number(row.noticePeriodDays))
+        ? Math.max(0, Math.floor(Number(row.noticePeriodDays)))
+        : null,
+    workLocation: String(row.workLocation || ''),
+    reportingManagerId: String(row.reportingManagerId || ''),
+    tinNumber: String(row.tinNumber || ''),
+    taxZone: String(row.taxZone || ''),
+    pfJoinDate: String(row.pfJoinDate || ''),
+    pfMemberId: String(row.pfMemberId || ''),
     createdAt: String(row.createdAt || ''),
     updatedAt: String(row.updatedAt || ''),
   }));
@@ -2482,9 +3096,29 @@ export function markOnboardingChoice(
 }
 
 export function resetAllApplicationData(): void {
+  const docFilesToRemove: string[] = [];
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN');
   try {
+    const docRows = db
+      .prepare('SELECT storedFilename FROM employee_documents')
+      .all() as Array<{storedFilename: string}>;
+    for (const r of docRows) {
+      if (r.storedFilename) docFilesToRemove.push(r.storedFilename);
+    }
+
+    db.prepare('DELETE FROM pf_ledger').run();
+    db.prepare('DELETE FROM salary_arrears').run();
+    db.prepare('DELETE FROM employee_recurring_items').run();
+    db.prepare('DELETE FROM employee_documents').run();
+    db.prepare('DELETE FROM employee_settlements').run();
+    db.prepare('DELETE FROM employee_increments').run();
+    db.prepare('DELETE FROM leave_credits').run();
+    db.prepare('DELETE FROM leave_requests').run();
+    db.prepare('DELETE FROM leave_types').run();
+    db.prepare('DELETE FROM leave_quotas').run();
+    db.prepare('DELETE FROM loan_repayments').run();
+    db.prepare('DELETE FROM employee_loans').run();
     db.prepare('DELETE FROM salary_disbursements').run();
     db.prepare('DELETE FROM company_payment_accounts').run();
     db.prepare('DELETE FROM payment_methods').run();
@@ -2502,7 +3136,7 @@ export function resetAllApplicationData(): void {
     db.prepare('DELETE FROM meta').run();
 
     try {
-      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'attendance', 'monthly_adjustments', 'roster_entries', 'audit_logs')").run();
+      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'employee_loans', 'loan_repayments', 'leave_types', 'leave_credits', 'leave_requests', 'employee_increments', 'employee_settlements', 'employee_recurring_items', 'salary_arrears', 'pf_ledger', 'employee_documents', 'attendance', 'monthly_adjustments', 'roster_entries', 'audit_logs')").run();
     } catch {
       // sqlite_sequence table may not exist if no rows were written
     }
@@ -2515,10 +3149,22 @@ export function resetAllApplicationData(): void {
     db.exec('PRAGMA foreign_keys = ON;');
   }
 
+  for (const fname of docFilesToRemove) {
+    const resolved = resolveConfinedDocumentPath(fname);
+    if (resolved && fs.existsSync(resolved)) {
+      try {
+        fs.unlinkSync(resolved);
+      } catch {
+        // ignore missing file cleanup error
+      }
+    }
+  }
+
   ensureDepartmentsInitialized();
   ensureDesignationsInitialized();
   ensureSalaryGradesInitialized();
   ensureShiftsInitialized();
+  ensureLeaveTypesSeeded();
   seedInitialDataIfNeeded();
 
   // Explicit factory reset yields a clean production state unless user explicitly clicks Load Demo
@@ -2606,6 +3252,10 @@ export function getDatabaseResetSummary(): DatabaseResetSummary {
        UNION
        SELECT monthKey FROM salary_disbursements
        UNION
+       SELECT monthKey FROM pf_ledger
+       UNION
+       SELECT targetMonthKey AS monthKey FROM salary_arrears
+       UNION
        SELECT monthKey FROM audit_logs
        ORDER BY monthKey DESC`
     )
@@ -2667,6 +3317,7 @@ export function executeCustomReset(params: {
   }
 
   const clearedSections: string[] = [];
+  const docFilesToRemove: string[] = [];
 
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN');
@@ -2686,14 +3337,48 @@ export function executeCustomReset(params: {
       if (scopedMonthKey) {
         db.prepare('DELETE FROM monthly_adjustments WHERE monthKey = ?').run(scopedMonthKey);
         db.prepare('DELETE FROM salary_disbursements WHERE monthKey = ?').run(scopedMonthKey);
+        db.prepare("DELETE FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'").run(scopedMonthKey);
+        db.prepare("UPDATE salary_arrears SET status = 'pending' WHERE targetMonthKey = ? AND status = 'posted'").run(scopedMonthKey);
+        const affectedLoanRows = db
+          .prepare("SELECT DISTINCT loanId FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'")
+          .all(scopedMonthKey) as Array<{loanId: number}>;
+        db.prepare("DELETE FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'").run(scopedMonthKey);
+        for (const r of affectedLoanRows) {
+          recalculateLoanPaidAmountTx(r.loanId);
+        }
       } else {
         db.prepare('DELETE FROM monthly_adjustments').run();
         db.prepare('DELETE FROM salary_disbursements').run();
+        db.prepare("DELETE FROM pf_ledger WHERE source = 'payroll'").run();
+        db.prepare("UPDATE salary_arrears SET status = 'pending' WHERE status = 'posted'").run();
+        const affectedLoanRows = db
+          .prepare("SELECT DISTINCT loanId FROM loan_repayments WHERE source = 'payroll'")
+          .all() as Array<{loanId: number}>;
+        db.prepare("DELETE FROM loan_repayments WHERE source = 'payroll'").run();
+        for (const r of affectedLoanRows) {
+          recalculateLoanPaidAmountTx(r.loanId);
+        }
       }
       clearedSections.push('OT, Bonus, Disbursements & Deductions');
     }
 
     if (clearEmployees) {
+      const docRows = db
+        .prepare('SELECT storedFilename FROM employee_documents')
+        .all() as Array<{storedFilename: string}>;
+      for (const r of docRows) {
+        if (r.storedFilename) docFilesToRemove.push(r.storedFilename);
+      }
+      db.prepare('DELETE FROM pf_ledger').run();
+      db.prepare('DELETE FROM salary_arrears').run();
+      db.prepare('DELETE FROM employee_recurring_items').run();
+      db.prepare('DELETE FROM employee_documents').run();
+      db.prepare('DELETE FROM employee_settlements').run();
+      db.prepare('DELETE FROM employee_increments').run();
+      db.prepare('DELETE FROM leave_credits').run();
+      db.prepare('DELETE FROM leave_requests').run();
+      db.prepare('DELETE FROM loan_repayments').run();
+      db.prepare('DELETE FROM employee_loans').run();
       db.prepare('DELETE FROM salary_disbursements').run();
       db.prepare('DELETE FROM employees').run();
       clearedSections.push('Employees');
@@ -2754,7 +3439,22 @@ export function executeCustomReset(params: {
       const seqTargets: string[] = [];
       if (clearAttendance) seqTargets.push('attendance', 'roster_entries');
       if (clearAdjustments) seqTargets.push('monthly_adjustments', 'salary_disbursements');
-      if (clearEmployees) seqTargets.push('employees', 'salary_disbursements');
+      if (clearEmployees) {
+        seqTargets.push(
+          'employees',
+          'salary_disbursements',
+          'employee_loans',
+          'loan_repayments',
+          'leave_credits',
+          'leave_requests',
+          'employee_increments',
+          'employee_settlements',
+          'employee_recurring_items',
+          'salary_arrears',
+          'pf_ledger',
+          'employee_documents'
+        );
+      }
       if (clearOrgStructure) seqTargets.push('departments', 'designations', 'shifts', 'salary_grades');
       if (clearSettings) seqTargets.push('company_payment_accounts');
       if (clearAuditAndLocks) seqTargets.push('audit_logs');
@@ -2795,6 +3495,16 @@ export function executeCustomReset(params: {
     }
 
     db.exec('COMMIT');
+    for (const fname of docFilesToRemove) {
+      const resolved = resolveConfinedDocumentPath(fname);
+      if (resolved && fs.existsSync(resolved)) {
+        try {
+          fs.unlinkSync(resolved);
+        } catch {
+          // ignore missing file cleanup error
+        }
+      }
+    }
     return {clearedSections, scopedMonthKey};
   } catch (err) {
     db.exec('ROLLBACK');
@@ -2841,13 +3551,25 @@ const VALID_PERMISSION_MODULES: PermissionModule[] = [
   'dashboard',
   'employees',
   'attendance',
+  'leaves',
   'overtime',
   'bonus',
+  'loans',
+  'increments',
+  'settlements',
   'payroll',
   'reports',
   'organization',
   'system',
+  'users_security',
+  'backup',
 ];
+
+function maxPermissionLevel(a: PermissionLevel | undefined, b: PermissionLevel | undefined): PermissionLevel {
+  const rank = (lvl: PermissionLevel | undefined) => (lvl === 'manage' ? 2 : lvl === 'view' ? 1 : 0);
+  const best = Math.max(rank(a), rank(b));
+  return best === 2 ? 'manage' : best === 1 ? 'view' : 'none';
+}
 
 export function normalizeRolePermissions(
   raw: unknown,
@@ -2856,10 +3578,26 @@ export function normalizeRolePermissions(
   const source =
     raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : ({} as Record<string, unknown>);
   const out: RolePermissions = {...fallback};
+  const validVal = (v: unknown): PermissionLevel | undefined =>
+    v === 'none' || v === 'view' || v === 'manage' ? v : undefined;
+
+  const legacySystemVal = validVal(source.system);
+  const legacyAttendanceVal = validVal(source.attendance);
+  const legacyEmployeesVal = validVal(source.employees);
+  const legacyPayrollVal = validVal(source.payroll);
+
   for (const mod of VALID_PERMISSION_MODULES) {
-    const val = source[mod];
-    if (val === 'none' || val === 'view' || val === 'manage') {
+    const val = validVal(source[mod]);
+    if (val !== undefined) {
       out[mod] = mod === 'dashboard' && val === 'manage' ? 'view' : val;
+    } else if ((mod === 'users_security' || mod === 'backup') && legacySystemVal !== undefined) {
+      out[mod] = legacySystemVal;
+    } else if (mod === 'leaves' && legacyAttendanceVal !== undefined) {
+      out[mod] = legacyAttendanceVal;
+    } else if ((mod === 'loans' || mod === 'settlements') && legacyPayrollVal !== undefined) {
+      out[mod] = legacyPayrollVal;
+    } else if (mod === 'increments' && (legacyEmployeesVal !== undefined || legacyPayrollVal !== undefined)) {
+      out[mod] = maxPermissionLevel(legacyEmployeesVal, legacyPayrollVal);
     }
   }
   return out;
@@ -3390,18 +4128,59 @@ export function recordLoginHistory(params: {
     (params.userAgent || '').slice(0, 220),
     new Date().toISOString()
   );
+  pruneLoginHistory();
 }
 
-export function listLoginHistory(limit = 150): LoginHistoryEntry[] {
-  const safeLimit = Math.min(300, Math.max(1, limit));
-  const rows = db
-    .prepare(
-      `SELECT id, userId, username, eventType, details, ipAddress, userAgent, createdAt
-       FROM login_history
-       ORDER BY id DESC
-       LIMIT ?`
-    )
-    .all(safeLimit) as unknown as Record<string, unknown>[];
+export function listLoginHistory(
+  limit: number = LOG_DISPLAY_LIMITS.securityLogsApi,
+  filter?: {userId?: number | null; username?: string}
+): LoginHistoryEntry[] {
+  const safeLimit = Math.min(LOG_RETENTION_LIMITS.loginHistory, Math.max(1, Math.floor(limit || LOG_DISPLAY_LIMITS.securityLogsApi)));
+  const cleanUsername = (filter?.username || '').trim().toLowerCase();
+  const hasUserId = typeof filter?.userId === 'number' && Number.isFinite(filter.userId) && filter.userId > 0;
+
+  let rows: Record<string, unknown>[];
+  if (hasUserId && cleanUsername) {
+    rows = db
+      .prepare(
+        `SELECT id, userId, username, eventType, details, ipAddress, userAgent, createdAt
+         FROM login_history
+         WHERE userId = ? OR LOWER(username) = ?
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(Math.floor(filter!.userId!), cleanUsername, safeLimit) as unknown as Record<string, unknown>[];
+  } else if (cleanUsername) {
+    rows = db
+      .prepare(
+        `SELECT id, userId, username, eventType, details, ipAddress, userAgent, createdAt
+         FROM login_history
+         WHERE LOWER(username) = ?
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(cleanUsername, safeLimit) as unknown as Record<string, unknown>[];
+  } else if (hasUserId) {
+    rows = db
+      .prepare(
+        `SELECT id, userId, username, eventType, details, ipAddress, userAgent, createdAt
+         FROM login_history
+         WHERE userId = ?
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(Math.floor(filter!.userId!), safeLimit) as unknown as Record<string, unknown>[];
+  } else {
+    rows = db
+      .prepare(
+        `SELECT id, userId, username, eventType, details, ipAddress, userAgent, createdAt
+         FROM login_history
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(safeLimit) as unknown as Record<string, unknown>[];
+  }
+
   return rows.map((r) => ({
     id: Number(r.id),
     userId: r.userId !== null && r.userId !== undefined ? Number(r.userId) : null,
@@ -3414,7 +4193,10 @@ export function listLoginHistory(limit = 150): LoginHistoryEntry[] {
   }));
 }
 
-export function listSecurityAuditLogs(limit = 150): Array<{
+export function listSecurityAuditLogs(
+  limit: number = LOG_DISPLAY_LIMITS.securityLogsApi,
+  filter?: {username?: string}
+): Array<{
   id: number;
   monthKey: string;
   action: string;
@@ -3423,17 +4205,32 @@ export function listSecurityAuditLogs(limit = 150): Array<{
   targetUsername: string;
   createdAt: string;
 }> {
-  const safeLimit = Math.min(300, Math.max(1, limit));
-  const rows = db
-    .prepare(
-      `SELECT id, monthKey, action, details, COALESCE(actorUsername, '') AS actorUsername,
-              COALESCE(targetUsername, '') AS targetUsername, createdAt
-       FROM audit_logs
-       WHERE action LIKE 'USER_%' OR action LIKE 'ROLE_%' OR action LIKE 'AUTH_%' OR action LIKE 'SESSION_%'
-       ORDER BY id DESC
-       LIMIT ?`
-    )
-    .all(safeLimit) as unknown as Record<string, unknown>[];
+  const safeLimit = Math.min(LOG_RETENTION_LIMITS.securityAuditLogs, Math.max(1, Math.floor(limit || LOG_DISPLAY_LIMITS.securityLogsApi)));
+  const cleanUsername = (filter?.username || '').trim().toLowerCase();
+
+  const rows = (cleanUsername
+    ? db
+        .prepare(
+          `SELECT id, monthKey, action, details, COALESCE(actorUsername, '') AS actorUsername,
+                  COALESCE(targetUsername, '') AS targetUsername, createdAt
+           FROM audit_logs
+           WHERE ${SECURITY_AUDIT_WHERE_SQL}
+             AND (LOWER(COALESCE(targetUsername, '')) = ? OR LOWER(COALESCE(actorUsername, '')) = ?)
+           ORDER BY id DESC
+           LIMIT ?`
+        )
+        .all(cleanUsername, cleanUsername, safeLimit)
+    : db
+        .prepare(
+          `SELECT id, monthKey, action, details, COALESCE(actorUsername, '') AS actorUsername,
+                  COALESCE(targetUsername, '') AS targetUsername, createdAt
+           FROM audit_logs
+           WHERE ${SECURITY_AUDIT_WHERE_SQL}
+           ORDER BY id DESC
+           LIMIT ?`
+        )
+        .all(safeLimit)) as unknown as Record<string, unknown>[];
+
   return rows.map((r) => ({
     id: Number(r.id),
     monthKey: String(r.monthKey || ''),
@@ -3463,6 +4260,18 @@ export interface PayrollBackupData {
   paymentMethods?: Array<Record<string, unknown>>;
   companyPaymentAccounts?: Array<Record<string, unknown>>;
   salaryDisbursements?: Array<Record<string, unknown>>;
+  employeeLoans?: Array<Record<string, unknown>>;
+  loanRepayments?: Array<Record<string, unknown>>;
+  leaveQuotas?: Array<Record<string, unknown>>;
+  leaveTypes?: Array<Record<string, unknown>>;
+  leaveCredits?: Array<Record<string, unknown>>;
+  leaveRequests?: Array<Record<string, unknown>>;
+  employeeIncrements?: Array<Record<string, unknown>>;
+  employeeSettlements?: Array<Record<string, unknown>>;
+  recurringItems?: Array<Record<string, unknown>>;
+  salaryArrears?: Array<Record<string, unknown>>;
+  pfLedger?: Array<Record<string, unknown>>;
+  employeeDocuments?: Array<Record<string, unknown>>;
   customRoles?: Array<Record<string, unknown>>;
   auditLogs?: Array<Record<string, unknown>>;
 }
@@ -3609,13 +4418,25 @@ export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
       paymentMethods: safeReadOptionalTable('payment_methods', 'SELECT * FROM payment_methods ORDER BY sortOrder ASC, id ASC'),
       companyPaymentAccounts: safeReadOptionalTable('company_payment_accounts', 'SELECT * FROM company_payment_accounts ORDER BY id ASC'),
       salaryDisbursements: safeReadOptionalTable('salary_disbursements', 'SELECT * FROM salary_disbursements'),
+      employeeLoans: safeReadOptionalTable('employee_loans', 'SELECT * FROM employee_loans ORDER BY id ASC'),
+      loanRepayments: safeReadOptionalTable('loan_repayments', 'SELECT * FROM loan_repayments ORDER BY id ASC'),
+      leaveQuotas: safeReadOptionalTable('leave_quotas', 'SELECT * FROM leave_quotas ORDER BY year ASC'),
+      leaveTypes: safeReadOptionalTable('leave_types', 'SELECT * FROM leave_types ORDER BY sortOrder ASC, id ASC'),
+      leaveCredits: safeReadOptionalTable('leave_credits', 'SELECT * FROM leave_credits ORDER BY id ASC'),
+      leaveRequests: safeReadOptionalTable('leave_requests', 'SELECT * FROM leave_requests ORDER BY id ASC'),
+      employeeIncrements: safeReadOptionalTable('employee_increments', 'SELECT * FROM employee_increments ORDER BY id ASC'),
+      employeeSettlements: safeReadOptionalTable('employee_settlements', 'SELECT * FROM employee_settlements ORDER BY id ASC'),
+      recurringItems: safeReadOptionalTable('employee_recurring_items', 'SELECT * FROM employee_recurring_items ORDER BY id ASC'),
+      salaryArrears: safeReadOptionalTable('salary_arrears', 'SELECT * FROM salary_arrears ORDER BY id ASC'),
+      pfLedger: safeReadOptionalTable('pf_ledger', 'SELECT * FROM pf_ledger ORDER BY id ASC'),
+      employeeDocuments: safeReadOptionalTable('employee_documents', 'SELECT * FROM employee_documents ORDER BY id ASC'),
       customRoles: safeReadOptionalTable('roles', 'SELECT * FROM roles WHERE isSystem = 0 ORDER BY id ASC'),
       auditLogs: safeReadOptionalTable(
         'audit_logs',
         `SELECT monthKey, action, details, actorUsername, targetUsername, createdAt
          FROM audit_logs
          WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
-         ORDER BY id ASC LIMIT 250`
+         ORDER BY id ASC`
       ),
     };
   } finally {
@@ -3664,6 +4485,18 @@ export function restorePayrollDataPayload(
       paymentMethods = [],
       companyPaymentAccounts = [],
       salaryDisbursements = [],
+      employeeLoans = [],
+      loanRepayments = [],
+      leaveQuotas = [],
+      leaveTypes = [],
+      leaveCredits = [],
+      leaveRequests = [],
+      employeeIncrements = [],
+      employeeSettlements = [],
+      recurringItems = [],
+      salaryArrears = [],
+      pfLedger = [],
+      employeeDocuments = [],
       customRoles = [],
       auditLogs = [],
     } = payload;
@@ -3678,6 +4511,18 @@ export function restorePayrollDataPayload(
       const validEmployeeIds = new Set<string>();
 
       if (mode === 'replace') {
+        db.exec('DELETE FROM pf_ledger');
+        db.exec('DELETE FROM employee_documents');
+        db.exec('DELETE FROM salary_arrears');
+        db.exec('DELETE FROM employee_recurring_items');
+        db.exec('DELETE FROM employee_settlements');
+        db.exec('DELETE FROM employee_increments');
+        db.exec('DELETE FROM leave_credits');
+        db.exec('DELETE FROM leave_requests');
+        db.exec('DELETE FROM leave_types');
+        db.exec('DELETE FROM leave_quotas');
+        db.exec('DELETE FROM loan_repayments');
+        db.exec('DELETE FROM employee_loans');
         db.exec('DELETE FROM salary_disbursements');
         db.exec('DELETE FROM company_payment_accounts');
         db.exec('DELETE FROM payment_methods');
@@ -3696,7 +4541,7 @@ export function restorePayrollDataPayload(
 
         try {
           db.exec(
-            "DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'attendance', 'monthly_adjustments', 'roster_entries')"
+            "DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'employee_loans', 'loan_repayments', 'leave_types', 'leave_credits', 'leave_requests', 'employee_increments', 'employee_settlements', 'employee_recurring_items', 'salary_arrears', 'pf_ledger', 'employee_documents', 'attendance', 'monthly_adjustments', 'roster_entries')"
           );
         } catch {
           // sqlite_sequence may not exist yet
@@ -3978,11 +4823,16 @@ export function restorePayrollDataPayload(
         staffCategory, salaryGradeId, defaultShiftId, defaultOffDays, department, designation, section,
         joiningDate, basicSalary, houseRent, medicalAllowance, transportAllowance, otherAllowance,
         bankInfo, paymentMethodId, bankName, branchName, accountHolderName, accountNumber, routingNumber,
-        isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount, status,
+        isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount,
+        isPfEnrolled, isTaxExempt, monthlyTaxOverride, isOvertimeEligible,
+        email, maritalStatus, nationality, passportOrBirthNo, religion,
+        employmentType, confirmationDate, contractEndDate, noticePeriodDays,
+        workLocation, reportingManagerId, tinNumber, taxZone, pfJoinDate, pfMemberId,
+        status,
         photo, dob, gender, bloodGroup, emergencyContactName, emergencyContactMobile,
         emergencyContactRelation, nomineeName, nomineeRelation, nomineeMobile, nomineeNid,
         education, experienceDetails, punchCardId, createdAt, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(employeeId) DO UPDATE SET
         name = excluded.name,
         guardianName = excluded.guardianName,
@@ -4013,6 +4863,25 @@ export function restorePayrollDataPayload(
         isNightAllowanceEligible = excluded.isNightAllowanceEligible,
         isAttendanceBonusEligible = excluded.isAttendanceBonusEligible,
         attendanceBonusAmount = excluded.attendanceBonusAmount,
+        isPfEnrolled = excluded.isPfEnrolled,
+        isTaxExempt = excluded.isTaxExempt,
+        monthlyTaxOverride = excluded.monthlyTaxOverride,
+        isOvertimeEligible = excluded.isOvertimeEligible,
+        email = excluded.email,
+        maritalStatus = excluded.maritalStatus,
+        nationality = excluded.nationality,
+        passportOrBirthNo = excluded.passportOrBirthNo,
+        religion = excluded.religion,
+        employmentType = excluded.employmentType,
+        confirmationDate = excluded.confirmationDate,
+        contractEndDate = excluded.contractEndDate,
+        noticePeriodDays = excluded.noticePeriodDays,
+        workLocation = excluded.workLocation,
+        reportingManagerId = excluded.reportingManagerId,
+        tinNumber = excluded.tinNumber,
+        taxZone = excluded.taxZone,
+        pfJoinDate = excluded.pfJoinDate,
+        pfMemberId = excluded.pfMemberId,
         status = excluded.status,
         photo = excluded.photo,
         dob = excluded.dob,
@@ -4090,6 +4959,29 @@ export function restorePayrollDataPayload(
         e.attendanceBonusAmount != null && Number.isFinite(Number(e.attendanceBonusAmount))
           ? Math.max(0, Number(e.attendanceBonusAmount))
           : null,
+        e.isPfEnrolled === false || e.isPfEnrolled === 0 ? 0 : 1,
+        e.isTaxExempt === true || e.isTaxExempt === 1 ? 1 : 0,
+        e.monthlyTaxOverride != null && Number.isFinite(Number(e.monthlyTaxOverride))
+          ? Math.max(0, Number(e.monthlyTaxOverride))
+          : null,
+        e.isOvertimeEligible === false || e.isOvertimeEligible === 0 ? 0 : 1,
+        sanitizeRestoreText(e.email, 120),
+        sanitizeRestoreText(e.maritalStatus, 20),
+        sanitizeRestoreText(e.nationality, 60),
+        sanitizeRestoreText(e.passportOrBirthNo, 50),
+        sanitizeRestoreText(e.religion, 40),
+        sanitizeRestoreText(e.employmentType, 30) || 'permanent',
+        sanitizeRestoreText(e.confirmationDate, 20),
+        sanitizeRestoreText(e.contractEndDate, 20),
+        e.noticePeriodDays != null && Number.isFinite(Number(e.noticePeriodDays))
+          ? Math.max(0, Math.floor(Number(e.noticePeriodDays)))
+          : null,
+        sanitizeRestoreText(e.workLocation, 100),
+        sanitizeRestoreText(e.reportingManagerId, 40),
+        sanitizeRestoreText(e.tinNumber, 40),
+        sanitizeRestoreText(e.taxZone, 80),
+        sanitizeRestoreText(e.pfJoinDate, 20),
+        sanitizeRestoreText(e.pfMemberId, 40),
         e.status === 'Inactive' ? 'Inactive' : 'Active',
         sanitizeImageDataUrl(e.photo),
         sanitizeRestoreText(e.dob, 20),
@@ -4341,6 +5233,455 @@ export function restorePayrollDataPayload(
       }
     }
 
+    if (employeeLoans.length > 0) {
+      const loanIdMap = new Map<number, number>();
+      const findExistingLoan = db.prepare(
+        `SELECT id FROM employee_loans
+         WHERE employeeId = ? AND startMonthKey = ? AND principalAmount = ? AND createdAt = ?
+         LIMIT 1`
+      );
+      const insertLoanStmt = db.prepare(`
+        INSERT INTO employee_loans (
+          employeeId, loanType, principalAmount, monthlyInstallment, totalInstallments,
+          paidAmount, startMonthKey, reason, status, createdBy, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const l of employeeLoans) {
+        const empId = sanitizeRestoreText(l.employeeId, 40);
+        const startMk = sanitizeRestoreText(l.startMonthKey, 10);
+        const principal = Math.max(0.01, Number(l.principalAmount) || 0);
+        const installment = Math.max(0.01, Number(l.monthlyInstallment) || principal);
+        if (!empId || !validEmployeeIds.has(empId) || !/^\d{4}-\d{2}$/.test(startMk)) continue;
+        const createdAt = sanitizeRestoreText(l.createdAt, 40) || now;
+        const oldLoanId = normalizePositiveInt(l.id);
+        let newLoanId: number | null = null;
+        if (mode === 'merge') {
+          const existing = findExistingLoan.get(empId, startMk, principal, createdAt) as {id: number} | undefined;
+          if (existing) newLoanId = Number(existing.id);
+        }
+        if (newLoanId === null) {
+          const rawStatus = sanitizeRestoreText(l.status, 20);
+          const loanStatus: LoanStatus =
+            rawStatus === 'paused' || rawStatus === 'paid' || rawStatus === 'cancelled' ? rawStatus : 'active';
+          const info = insertLoanStmt.run(
+            empId,
+            l.loanType === 'loan' ? 'loan' : 'advance',
+            principal,
+            installment,
+            Math.max(1, Math.round(Number(l.totalInstallments) || 1)),
+            Math.max(0, Number(l.paidAmount) || 0),
+            startMk,
+            sanitizeRestoreText(l.reason, 240),
+            loanStatus,
+            sanitizeRestoreText(l.createdBy, 80),
+            createdAt,
+            sanitizeRestoreText(l.updatedAt, 40) || now
+          );
+          newLoanId = Number(info.lastInsertRowid);
+        }
+        if (oldLoanId !== null) {
+          loanIdMap.set(oldLoanId, newLoanId);
+        }
+      }
+
+      if (loanRepayments.length > 0) {
+        const findExistingRep = db.prepare(
+          `SELECT id FROM loan_repayments WHERE loanId = ? AND monthKey = ? AND amount = ? AND createdAt = ? LIMIT 1`
+        );
+        const insertRepStmt = db.prepare(`
+          INSERT INTO loan_repayments (
+            loanId, employeeId, monthKey, amount, source, paymentMethod, note, recordedBy, createdAt
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        const affectedLoanIds = new Set<number>();
+        for (const r of loanRepayments) {
+          const oldLoanId = normalizePositiveInt(r.loanId);
+          const mappedLoanId = oldLoanId !== null ? loanIdMap.get(oldLoanId) : undefined;
+          const empId = sanitizeRestoreText(r.employeeId, 40);
+          const mk = sanitizeRestoreText(r.monthKey, 10);
+          const amt = Math.max(0.01, Number(r.amount) || 0);
+          const createdAt = sanitizeRestoreText(r.createdAt, 40) || now;
+          if (!mappedLoanId || !empId || !validEmployeeIds.has(empId) || !/^\d{4}-\d{2}$/.test(mk)) continue;
+          if (mode === 'merge') {
+            const existing = findExistingRep.get(mappedLoanId, mk, amt, createdAt);
+            if (existing) continue;
+          }
+          insertRepStmt.run(
+            mappedLoanId,
+            empId,
+            mk,
+            amt,
+            r.source === 'manual' ? 'manual' : 'payroll',
+            sanitizeRestoreText(r.paymentMethod, 80),
+            sanitizeRestoreText(r.note, 240),
+            sanitizeRestoreText(r.recordedBy, 80),
+            createdAt
+          );
+          affectedLoanIds.add(mappedLoanId);
+        }
+        for (const lid of affectedLoanIds) {
+          recalculateLoanPaidAmountTx(lid);
+        }
+      }
+    }
+
+    if (leaveQuotas.length > 0) {
+      const upsertQuotaStmt = db.prepare(`
+        INSERT INTO leave_quotas (year, annualQuota, casualQuota, sickQuota, updatedAt)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(year) DO UPDATE SET
+          annualQuota = excluded.annualQuota,
+          casualQuota = excluded.casualQuota,
+          sickQuota = excluded.sickQuota,
+          updatedAt = excluded.updatedAt
+      `);
+      for (const q of leaveQuotas) {
+        const yr = Number(q.year);
+        if (!Number.isInteger(yr) || yr < 2000 || yr > 2100) continue;
+        upsertQuotaStmt.run(
+          yr,
+          Math.max(0, Number(q.annualQuota) || 0),
+          Math.max(0, Number(q.casualQuota) || 0),
+          Math.max(0, Number(q.sickQuota) || 0),
+          sanitizeRestoreText(q.updatedAt, 40) || now
+        );
+      }
+    }
+
+    if (leaveRequests.length > 0) {
+      const findExistingLeave = db.prepare(
+        `SELECT id FROM leave_requests WHERE employeeId = ? AND startDate = ? AND endDate = ? LIMIT 1`
+      );
+      const insertLeaveStmt = db.prepare(`
+        INSERT INTO leave_requests (
+          employeeId, leaveType, startDate, endDate, totalDays, isHalfDay, excludeHolidays,
+          reason, status, reviewedBy, reviewedAt, reviewNote, syncedToAttendance, createdBy, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const lr of leaveRequests) {
+        const empId = sanitizeRestoreText(lr.employeeId, 40);
+        const startDate = sanitizeRestoreText(lr.startDate, 20);
+        const endDate = sanitizeRestoreText(lr.endDate, 20);
+        if (!empId || !validEmployeeIds.has(empId) || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) continue;
+        if (mode === 'merge' && findExistingLeave.get(empId, startDate, endDate)) continue;
+        const rawType = sanitizeRestoreText(lr.leaveType, 32)
+          .toLowerCase()
+          .replace(/[^a-z0-9_]/g, '_')
+          .replace(/_+/g, '_');
+        const lType: LeaveType = rawType || 'casual';
+        const rawStatus = sanitizeRestoreText(lr.status, 20);
+        const lStatus: LeaveStatus =
+          rawStatus === 'approved' || rawStatus === 'rejected' || rawStatus === 'cancelled' ? rawStatus : 'pending';
+        insertLeaveStmt.run(
+          empId,
+          lType,
+          startDate,
+          endDate,
+          Math.max(0.5, Number(lr.totalDays) || 1),
+          lr.isHalfDay ? 1 : 0,
+          lr.excludeHolidays === 0 || lr.excludeHolidays === false ? 0 : 1,
+          sanitizeRestoreText(lr.reason, 300),
+          lStatus,
+          sanitizeRestoreText(lr.reviewedBy, 80),
+          sanitizeRestoreText(lr.reviewedAt, 40),
+          sanitizeRestoreText(lr.reviewNote, 240),
+          lr.syncedToAttendance ? 1 : 0,
+          sanitizeRestoreText(lr.createdBy, 80),
+          sanitizeRestoreText(lr.createdAt, 40) || now,
+          sanitizeRestoreText(lr.updatedAt, 40) || now
+        );
+      }
+    }
+
+    if (employeeIncrements.length > 0) {
+      const findExistingInc = db.prepare(
+        `SELECT id FROM employee_increments WHERE employeeId = ? AND effectiveDate = ? AND changeType = ? AND newGross = ? LIMIT 1`
+      );
+      const insertIncStmt = db.prepare(`
+        INSERT INTO employee_increments (
+          employeeId, changeType, effectiveDate,
+          prevBasic, newBasic, prevHouseRent, newHouseRent, prevMedical, newMedical,
+          prevTransport, newTransport, prevOtherAllowance, newOtherAllowance, prevGross, newGross,
+          prevDesignation, newDesignation, prevDepartment, newDepartment,
+          prevSalaryGradeId, newSalaryGradeId, reason, appliedToProfile, status, appliedAt, revertedAt, recordedBy, createdAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const inc of employeeIncrements) {
+        const empId = sanitizeRestoreText(inc.employeeId, 40);
+        const effDate = sanitizeRestoreText(inc.effectiveDate, 20);
+        if (!empId || !validEmployeeIds.has(empId) || !/^\d{4}-\d{2}-\d{2}$/.test(effDate)) continue;
+        const rawCt = sanitizeRestoreText(inc.changeType, 20);
+        const ct: IncrementChangeType =
+          rawCt === 'promotion' || rawCt === 'both' || rawCt === 'transfer' ? rawCt : 'increment';
+        const newGross = Math.max(0, Number(inc.newGross) || 0);
+        if (mode === 'merge' && findExistingInc.get(empId, effDate, ct, newGross)) continue;
+        const prevGId = normalizePositiveInt(inc.prevSalaryGradeId);
+        const newGId = normalizePositiveInt(inc.newSalaryGradeId);
+        const rawSt = sanitizeRestoreText(inc.status, 20);
+        const incStatus: IncrementStatus =
+          rawSt === 'scheduled' || rawSt === 'reverted' ? rawSt : inc.appliedToProfile === 0 || inc.appliedToProfile === false ? 'scheduled' : 'applied';
+        insertIncStmt.run(
+          empId,
+          ct,
+          effDate,
+          Math.max(0, Number(inc.prevBasic) || 0),
+          Math.max(0, Number(inc.newBasic) || 0),
+          Math.max(0, Number(inc.prevHouseRent) || 0),
+          Math.max(0, Number(inc.newHouseRent) || 0),
+          Math.max(0, Number(inc.prevMedical) || 0),
+          Math.max(0, Number(inc.newMedical) || 0),
+          Math.max(0, Number(inc.prevTransport) || 0),
+          Math.max(0, Number(inc.newTransport) || 0),
+          Math.max(0, Number(inc.prevOtherAllowance) || 0),
+          Math.max(0, Number(inc.newOtherAllowance) || 0),
+          Math.max(0, Number(inc.prevGross) || 0),
+          newGross,
+          sanitizeRestoreText(inc.prevDesignation, 80),
+          sanitizeRestoreText(inc.newDesignation, 80),
+          sanitizeRestoreText(inc.prevDepartment, 80),
+          sanitizeRestoreText(inc.newDepartment, 80),
+          prevGId !== null && gradeIdMap.has(prevGId) ? gradeIdMap.get(prevGId)! : null,
+          newGId !== null && gradeIdMap.has(newGId) ? gradeIdMap.get(newGId)! : null,
+          sanitizeRestoreText(inc.reason, 300),
+          inc.appliedToProfile ? 1 : 0,
+          incStatus,
+          sanitizeRestoreText(inc.appliedAt, 40),
+          sanitizeRestoreText(inc.revertedAt, 40),
+          sanitizeRestoreText(inc.recordedBy, 80),
+          sanitizeRestoreText(inc.createdAt, 40) || now
+        );
+      }
+    }
+
+    if (employeeSettlements.length > 0) {
+      const findExistingSettle = db.prepare(
+        `SELECT id FROM employee_settlements WHERE employeeId = ? AND lastWorkingDay = ? AND status = ? LIMIT 1`
+      );
+      const insertSettleStmt = db.prepare(`
+        INSERT INTO employee_settlements (
+          employeeId, employeeName, department, designation, joiningDate,
+          separationType, lastWorkingDay, settlementMonthKey,
+          workedDaysInMonth, payableDaysInMonth, proRataBasic, proRataGross,
+          overtimeAmount, bonusAmount, leaveEncashmentDays, leaveEncashmentDivisor, leaveEncashmentAmount,
+          serviceBenefitAmount, otherAddition, attendanceDeduction, loanRecoveryAmount,
+          otherDeduction, grossSettlement, totalDeduction, netPayable,
+          note, status, loansSettled, employeeDeactivated, finalizedBy, finalizedAt,
+          createdBy, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const st of employeeSettlements) {
+        const empId = sanitizeRestoreText(st.employeeId, 40);
+        const lwd = sanitizeRestoreText(st.lastWorkingDay, 20);
+        if (!empId || !validEmployeeIds.has(empId) || !/^\d{4}-\d{2}-\d{2}$/.test(lwd)) continue;
+        const stStatus: SettlementStatus = st.status === 'finalized' ? 'finalized' : 'draft';
+        if (mode === 'merge' && findExistingSettle.get(empId, lwd, stStatus)) continue;
+        const rawSep = sanitizeRestoreText(st.separationType, 20);
+        const sepType: SettlementSeparationType =
+          rawSep === 'terminated' || rawSep === 'retired' || rawSep === 'other' ? rawSep : 'resigned';
+        insertSettleStmt.run(
+          empId,
+          sanitizeRestoreText(st.employeeName, 120) || empId,
+          sanitizeRestoreText(st.department, 80),
+          sanitizeRestoreText(st.designation, 80),
+          sanitizeRestoreText(st.joiningDate, 20),
+          sepType,
+          lwd,
+          sanitizeRestoreText(st.settlementMonthKey, 10) || lwd.slice(0, 7),
+          Math.max(0, Number(st.workedDaysInMonth) || 0),
+          Math.max(1, Number(st.payableDaysInMonth) || 30),
+          Math.max(0, Number(st.proRataBasic) || 0),
+          Math.max(0, Number(st.proRataGross) || 0),
+          Math.max(0, Number(st.overtimeAmount) || 0),
+          Math.max(0, Number(st.bonusAmount) || 0),
+          Math.max(0, Number(st.leaveEncashmentDays) || 0),
+          Number(st.leaveEncashmentDivisor) === 26 ? 26 : 30,
+          Math.max(0, Number(st.leaveEncashmentAmount) || 0),
+          Math.max(0, Number(st.serviceBenefitAmount) || 0),
+          Math.max(0, Number(st.otherAddition) || 0),
+          Math.max(0, Number(st.attendanceDeduction) || 0),
+          Math.max(0, Number(st.loanRecoveryAmount) || 0),
+          Math.max(0, Number(st.otherDeduction) || 0),
+          Math.max(0, Number(st.grossSettlement) || 0),
+          Math.max(0, Number(st.totalDeduction) || 0),
+          Number(st.netPayable) || 0,
+          sanitizeRestoreText(st.note, 400),
+          stStatus,
+          st.loansSettled ? 1 : 0,
+          st.employeeDeactivated ? 1 : 0,
+          sanitizeRestoreText(st.finalizedBy, 80),
+          sanitizeRestoreText(st.finalizedAt, 40),
+          sanitizeRestoreText(st.createdBy, 80),
+          sanitizeRestoreText(st.createdAt, 40) || now,
+          sanitizeRestoreText(st.updatedAt, 40) || now
+        );
+      }
+    }
+
+    if (leaveTypes.length > 0) {
+      const upsertLtStmt = db.prepare(`
+        INSERT INTO leave_types (
+          code, nameEn, nameBn, defaultQuota, isPaid, genderRule, allowHalfDay, isSystem, isActive, sortOrder, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(code) DO UPDATE SET
+          nameEn = excluded.nameEn,
+          nameBn = excluded.nameBn,
+          defaultQuota = excluded.defaultQuota,
+          isPaid = excluded.isPaid,
+          genderRule = excluded.genderRule,
+          allowHalfDay = excluded.allowHalfDay,
+          isActive = excluded.isActive,
+          sortOrder = excluded.sortOrder,
+          updatedAt = excluded.updatedAt
+      `);
+      for (const lt of leaveTypes) {
+        const code = sanitizeRestoreText(lt.code, 40).toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        if (!code) continue;
+        const gRaw = sanitizeRestoreText(lt.genderRule, 10);
+        const genderRule: LeaveGenderRule = gRaw === 'female' || gRaw === 'male' ? gRaw : 'all';
+        upsertLtStmt.run(
+          code,
+          sanitizeRestoreText(lt.nameEn, 80) || code,
+          sanitizeRestoreText(lt.nameBn, 80) || code,
+          Math.max(0, Number(lt.defaultQuota) || 0),
+          lt.isPaid === 0 || lt.isPaid === false ? 0 : 1,
+          genderRule,
+          lt.allowHalfDay === 0 || lt.allowHalfDay === false ? 0 : 1,
+          lt.isSystem ? 1 : 0,
+          lt.isActive === 0 || lt.isActive === false ? 0 : 1,
+          Math.max(0, Number(lt.sortOrder) || 10),
+          sanitizeRestoreText(lt.createdAt, 40) || now,
+          sanitizeRestoreText(lt.updatedAt, 40) || now
+        );
+      }
+    }
+    ensureLeaveTypesSeeded();
+
+    if (leaveCredits.length > 0) {
+      const insertCreditStmt = db.prepare(`
+        INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const lc of leaveCredits) {
+        const empId = sanitizeRestoreText(lc.employeeId, 40);
+        if (!empId || !validEmployeeIds.has(empId)) continue;
+        const yr = Math.floor(Number(lc.year) || 0);
+        const days = Number(lc.days) || 0;
+        if (yr < 2000 || yr > 2100 || days === 0) continue;
+        insertCreditStmt.run(
+          empId,
+          yr,
+          sanitizeRestoreText(lc.leaveTypeCode, 40) || 'comp_off',
+          days,
+          sanitizeRestoreText(lc.reason, 200),
+          sanitizeRestoreText(lc.grantedBy, 80),
+          sanitizeRestoreText(lc.createdAt, 40) || now
+        );
+      }
+    }
+
+    if (recurringItems.length > 0) {
+      const insertRecStmt = db.prepare(`
+        INSERT INTO employee_recurring_items (
+          employeeId, itemType, name, calcMode, amount, startMonthKey, endMonthKey, isActive, note, createdBy, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const ri of recurringItems) {
+        const empId = sanitizeRestoreText(ri.employeeId, 40);
+        if (!empId || !validEmployeeIds.has(empId)) continue;
+        const itemType: RecurringItemType = ri.itemType === 'deduction' ? 'deduction' : 'allowance';
+        const calcMode: RecurringCalcMode = ri.calcMode === 'percent_basic' ? 'percent_basic' : 'fixed';
+        insertRecStmt.run(
+          empId,
+          itemType,
+          sanitizeRestoreText(ri.name, 80) || (itemType === 'allowance' ? 'Allowance' : 'Deduction'),
+          calcMode,
+          Math.max(0, Number(ri.amount) || 0),
+          sanitizeRestoreText(ri.startMonthKey, 10) || now.slice(0, 7),
+          ri.endMonthKey ? sanitizeRestoreText(ri.endMonthKey, 10) || null : null,
+          ri.isActive === 0 || ri.isActive === false ? 0 : 1,
+          sanitizeRestoreText(ri.note, 240),
+          sanitizeRestoreText(ri.createdBy, 80),
+          sanitizeRestoreText(ri.createdAt, 40) || now,
+          sanitizeRestoreText(ri.updatedAt, 40) || now
+        );
+      }
+    }
+
+    if (salaryArrears.length > 0) {
+      const insertArrStmt = db.prepare(`
+        INSERT INTO salary_arrears (
+          employeeId, incrementId, fromDate, toDate, monthsCount, monthlyDiff, amount, targetMonthKey, status, note, createdBy, createdAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const ar of salaryArrears) {
+        const empId = sanitizeRestoreText(ar.employeeId, 40);
+        if (!empId || !validEmployeeIds.has(empId)) continue;
+        const st: SalaryArrearStatus = ar.status === 'posted' ? 'posted' : 'pending';
+        insertArrStmt.run(
+          empId,
+          ar.incrementId != null ? Number(ar.incrementId) : null,
+          sanitizeRestoreText(ar.fromDate, 20),
+          sanitizeRestoreText(ar.toDate, 20),
+          Math.max(0, Number(ar.monthsCount) || 0),
+          Number(ar.monthlyDiff) || 0,
+          Math.max(0, Number(ar.amount) || 0),
+          sanitizeRestoreText(ar.targetMonthKey, 10) || now.slice(0, 7),
+          st,
+          sanitizeRestoreText(ar.note, 240),
+          sanitizeRestoreText(ar.createdBy, 80),
+          sanitizeRestoreText(ar.createdAt, 40) || now
+        );
+      }
+    }
+
+    if (pfLedger.length > 0) {
+      const insertPfStmt = db.prepare(`
+        INSERT INTO pf_ledger (
+          monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const pf of pfLedger) {
+        const empId = sanitizeRestoreText(pf.employeeId, 40);
+        if (!empId || !validEmployeeIds.has(empId)) continue;
+        const rawSrc = sanitizeRestoreText(pf.source, 20);
+        const src: PfLedgerSource = rawSrc === 'manual' || rawSrc === 'settlement' ? rawSrc : 'payroll';
+        insertPfStmt.run(
+          sanitizeRestoreText(pf.monthKey, 10) || now.slice(0, 7),
+          empId,
+          Number(pf.employeeShare) || 0,
+          Number(pf.employerShare) || 0,
+          src,
+          sanitizeRestoreText(pf.note, 240),
+          sanitizeRestoreText(pf.recordedBy, 80),
+          sanitizeRestoreText(pf.createdAt, 40) || now
+        );
+      }
+    }
+
+    if (employeeDocuments.length > 0) {
+      const insertDocStmt = db.prepare(`
+        INSERT INTO employee_documents (
+          employeeId, docType, title, originalFilename, storedFilename, mimeType, sizeBytes, uploadedBy, uploadedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const d of employeeDocuments) {
+        const empId = sanitizeRestoreText(d.employeeId, 40);
+        const storedFilename = path.basename(sanitizeRestoreText(d.storedFilename, 120));
+        if (!empId || !validEmployeeIds.has(empId) || !storedFilename) continue;
+        insertDocStmt.run(
+          empId,
+          sanitizeRestoreText(d.docType, 40) || 'other',
+          sanitizeRestoreText(d.title, 120) || 'Document',
+          sanitizeRestoreText(d.originalFilename, 160) || storedFilename,
+          storedFilename,
+          sanitizeRestoreText(d.mimeType, 80) || 'application/octet-stream',
+          Math.max(0, Math.floor(Number(d.sizeBytes) || 0)),
+          sanitizeRestoreText(d.uploadedBy, 80),
+          sanitizeRestoreText(d.uploadedAt, 40) || now
+        );
+      }
+    }
+
     ensureDepartmentsInitialized();
     ensureDesignationsInitialized();
     ensurePaymentMethodsInitialized();
@@ -4426,6 +5767,7 @@ export function restorePayrollDataPayload(
             sanitizeRestoreText(log.createdAt, 40) || now
           );
         }
+        pruneGeneralAuditLogs();
       }
     }
 
@@ -4490,6 +5832,3003 @@ export function loadDemoDatabase(actorUsername = ''): {
     demoDbPath: demoPath,
   };
 }
+
+// ===== Advance & Loan (EMI) Management Helpers =====
+
+function mapLoanRepaymentRow(row: Record<string, unknown>): LoanRepayment {
+  return {
+    id: Number(row.id),
+    loanId: Number(row.loanId),
+    employeeId: String(row.employeeId || ''),
+    monthKey: String(row.monthKey || ''),
+    amount: round2(Number(row.amount) || 0),
+    source: row.source === 'manual' ? 'manual' : 'payroll',
+    paymentMethod: String(row.paymentMethod || ''),
+    note: String(row.note || ''),
+    recordedBy: String(row.recordedBy || ''),
+    createdAt: String(row.createdAt || ''),
+  };
+}
+
+function mapLoanRow(
+  row: Record<string, unknown>,
+  repayments: LoanRepayment[] = [],
+  monthKey?: string
+): EmployeeLoan {
+  const principalAmount = round2(Number(row.principalAmount) || 0);
+  const monthlyInstallment = round2(Number(row.monthlyInstallment) || 0);
+  const paidAmount = round2(Number(row.paidAmount) || 0);
+  const remainingBalance = round2(Math.max(0, principalAmount - paidAmount));
+  const loanType: LoanType = row.loanType === 'loan' ? 'loan' : 'advance';
+  const rawStatus = String(row.status || 'active');
+  const status: LoanStatus =
+    rawStatus === 'paused' || rawStatus === 'paid' || rawStatus === 'cancelled'
+      ? rawStatus
+      : 'active';
+
+  const base: EmployeeLoan = {
+    id: Number(row.id),
+    employeeId: String(row.employeeId || ''),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    designation: row.designation ? String(row.designation) : undefined,
+    loanType,
+    principalAmount,
+    monthlyInstallment,
+    totalInstallments: Math.max(1, Number(row.totalInstallments) || 1),
+    paidAmount,
+    remainingBalance,
+    startMonthKey: String(row.startMonthKey || ''),
+    reason: String(row.reason || ''),
+    status,
+    createdBy: String(row.createdBy || ''),
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+    repayments,
+  };
+
+  if (monthKey) {
+    const calc = computeLoanDeductionForMonth(base, monthKey, repayments);
+    base.scheduledForMonth = calc.amount;
+    base.postedForMonth = calc.posted ? calc.amount : 0;
+  }
+
+  return base;
+}
+
+export function listLoans(options?: {
+  monthKey?: string;
+  includeRepayments?: boolean;
+}): EmployeeLoan[] {
+  const includeRepayments = options?.includeRepayments !== false;
+  const rows = db
+    .prepare(
+      `SELECT l.id, l.employeeId, l.loanType, l.principalAmount, l.monthlyInstallment,
+              l.totalInstallments, l.paidAmount, l.startMonthKey, l.reason, l.status,
+              l.createdBy, l.createdAt, l.updatedAt,
+              e.name AS employeeName, e.department AS department, e.designation AS designation
+       FROM employee_loans l
+       LEFT JOIN employees e ON e.employeeId = l.employeeId
+       ORDER BY
+         CASE l.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'paid' THEN 2 ELSE 3 END,
+         l.id DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const repaymentsByLoan = new Map<number, LoanRepayment[]>();
+  if (includeRepayments || options?.monthKey) {
+    const repRows = db
+      .prepare(
+        `SELECT id, loanId, employeeId, monthKey, amount, source, paymentMethod, note, recordedBy, createdAt
+         FROM loan_repayments
+         ORDER BY monthKey DESC, id DESC`
+      )
+      .all() as Record<string, unknown>[];
+    for (const rr of repRows) {
+      const mapped = mapLoanRepaymentRow(rr);
+      const list = repaymentsByLoan.get(mapped.loanId);
+      if (list) list.push(mapped);
+      else repaymentsByLoan.set(mapped.loanId, [mapped]);
+    }
+  }
+
+  return rows.map((row) => {
+    const id = Number(row.id);
+    const reps = repaymentsByLoan.get(id) || [];
+    return mapLoanRow(row, includeRepayments ? reps : [], options?.monthKey);
+  });
+}
+
+export function getLoanById(id: number, monthKey?: string): EmployeeLoan | null {
+  const row = db
+    .prepare(
+      `SELECT l.id, l.employeeId, l.loanType, l.principalAmount, l.monthlyInstallment,
+              l.totalInstallments, l.paidAmount, l.startMonthKey, l.reason, l.status,
+              l.createdBy, l.createdAt, l.updatedAt,
+              e.name AS employeeName, e.department AS department, e.designation AS designation
+       FROM employee_loans l
+       LEFT JOIN employees e ON e.employeeId = l.employeeId
+       WHERE l.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+
+  const repRows = db
+    .prepare(
+      `SELECT id, loanId, employeeId, monthKey, amount, source, paymentMethod, note, recordedBy, createdAt
+       FROM loan_repayments
+       WHERE loanId = ?
+       ORDER BY monthKey DESC, id DESC`
+    )
+    .all(id) as Record<string, unknown>[];
+  return mapLoanRow(row, repRows.map(mapLoanRepaymentRow), monthKey);
+}
+
+export function getMonthLoanDeductionsMap(monthKey: string): Map<string, number> {
+  const map = new Map<string, number>();
+  const loans = db
+    .prepare(
+      `SELECT id, employeeId, principalAmount, monthlyInstallment, paidAmount, startMonthKey, status
+       FROM employee_loans`
+    )
+    .all() as Record<string, unknown>[];
+
+  const repRows = db
+    .prepare(
+      `SELECT loanId, monthKey, amount, source
+       FROM loan_repayments
+       WHERE monthKey = ? AND source = 'payroll'`
+    )
+    .all(monthKey) as Record<string, unknown>[];
+
+  const postedByLoan = new Map<number, Pick<LoanRepayment, 'monthKey' | 'amount' | 'source'>[]>();
+  for (const r of repRows) {
+    const loanId = Number(r.loanId);
+    const entry = {
+      monthKey: String(r.monthKey || ''),
+      amount: round2(Number(r.amount) || 0),
+      source: 'payroll' as LoanRepaymentSource,
+    };
+    const list = postedByLoan.get(loanId);
+    if (list) list.push(entry);
+    else postedByLoan.set(loanId, [entry]);
+  }
+
+  for (const l of loans) {
+    const id = Number(l.id);
+    const empId = String(l.employeeId || '');
+    const calc = computeLoanDeductionForMonth(
+      {
+        principalAmount: Number(l.principalAmount) || 0,
+        monthlyInstallment: Number(l.monthlyInstallment) || 0,
+        paidAmount: Number(l.paidAmount) || 0,
+        startMonthKey: String(l.startMonthKey || ''),
+        status: (String(l.status || 'active') as LoanStatus),
+      },
+      monthKey,
+      postedByLoan.get(id) || []
+    );
+    if (calc.amount > 0) {
+      map.set(empId, round2((map.get(empId) || 0) + calc.amount));
+    }
+  }
+  return map;
+}
+
+export function createLoan(input: {
+  employeeId: string;
+  loanType: LoanType;
+  principalAmount: number;
+  monthlyInstallment: number;
+  startMonthKey: string;
+  reason?: string;
+  createdBy?: string;
+}): EmployeeLoan {
+  const now = new Date().toISOString();
+  const principal = round2(input.principalAmount);
+  const installment = round2(Math.min(input.monthlyInstallment, principal));
+  const totalInstallments = Math.max(1, Math.ceil(principal / Math.max(0.01, installment)));
+  const reason = String(input.reason || '').trim().slice(0, 300);
+
+  const info = db
+    .prepare(
+      `INSERT INTO employee_loans (
+        employeeId, loanType, principalAmount, monthlyInstallment, totalInstallments,
+        paidAmount, startMonthKey, reason, status, createdBy, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?, ?)`
+    )
+    .run(
+      input.employeeId,
+      input.loanType,
+      principal,
+      installment,
+      totalInstallments,
+      input.startMonthKey,
+      reason,
+      String(input.createdBy || ''),
+      now,
+      now
+    );
+
+  bumpDataRevision();
+  const created = getLoanById(Number(info.lastInsertRowid), input.startMonthKey);
+  if (!created) {
+    throw new Error('Failed to load newly created loan.');
+  }
+  return created;
+}
+
+export function updateLoan(
+  id: number,
+  input: {
+    monthlyInstallment?: number;
+    startMonthKey?: string;
+    reason?: string;
+    status?: LoanStatus;
+  }
+): EmployeeLoan | null {
+  const existing = getLoanById(id);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const nextInstallment =
+    input.monthlyInstallment !== undefined
+      ? round2(Math.min(Math.max(1, input.monthlyInstallment), existing.principalAmount))
+      : existing.monthlyInstallment;
+  const totalInstallments = Math.max(
+    1,
+    Math.ceil(existing.principalAmount / Math.max(0.01, nextInstallment))
+  );
+  const nextStartMonthKey = input.startMonthKey ?? existing.startMonthKey;
+  const nextReason =
+    input.reason !== undefined ? String(input.reason).trim().slice(0, 300) : existing.reason;
+
+  let nextStatus: LoanStatus = input.status ?? existing.status;
+  if (existing.paidAmount >= existing.principalAmount - 0.005) {
+    nextStatus = 'paid';
+  }
+
+  db.prepare(
+    `UPDATE employee_loans
+     SET monthlyInstallment = ?, totalInstallments = ?, startMonthKey = ?, reason = ?, status = ?, updatedAt = ?
+     WHERE id = ?`
+  ).run(nextInstallment, totalInstallments, nextStartMonthKey, nextReason, nextStatus, now, id);
+
+  bumpDataRevision();
+  return getLoanById(id, nextStartMonthKey);
+}
+
+function recalculateLoanPaidAmountTx(loanId: number): {paidAmount: number; status: LoanStatus} {
+  const loanRow = db
+    .prepare('SELECT principalAmount, status FROM employee_loans WHERE id = ?')
+    .get(loanId) as {principalAmount: number; status: string} | undefined;
+  if (!loanRow) throw new Error('Loan not found.');
+
+  const sumRow = db
+    .prepare('SELECT COALESCE(SUM(amount), 0) AS totalPaid FROM loan_repayments WHERE loanId = ?')
+    .get(loanId) as {totalPaid: number};
+  const paidAmount = round2(Math.min(Number(loanRow.principalAmount), Number(sumRow.totalPaid) || 0));
+  const currentStatus = loanRow.status as LoanStatus;
+  let nextStatus: LoanStatus = currentStatus;
+  if (paidAmount >= Number(loanRow.principalAmount) - 0.005) {
+    nextStatus = 'paid';
+  } else if (currentStatus === 'paid') {
+    nextStatus = 'active';
+  }
+
+  db.prepare(
+    'UPDATE employee_loans SET paidAmount = ?, status = ?, updatedAt = ? WHERE id = ?'
+  ).run(paidAmount, nextStatus, new Date().toISOString(), loanId);
+
+  return {paidAmount, status: nextStatus};
+}
+
+export function recordLoanRepayment(input: {
+  loanId: number;
+  monthKey: string;
+  amount: number;
+  source: LoanRepaymentSource;
+  paymentMethod?: string;
+  note?: string;
+  recordedBy?: string;
+}): {loan: EmployeeLoan; repayment: LoanRepayment} {
+  const now = new Date().toISOString();
+  let insertedId = 0;
+
+  db.exec('BEGIN');
+  try {
+    const loan = db
+      .prepare('SELECT id, employeeId, principalAmount, paidAmount, status FROM employee_loans WHERE id = ?')
+      .get(input.loanId) as
+      | {id: number; employeeId: string; principalAmount: number; paidAmount: number; status: string}
+      | undefined;
+    if (!loan) {
+      throw new Error('Loan record not found.');
+    }
+    if (loan.status === 'cancelled') {
+      throw new Error('Cannot record repayment on a cancelled loan.');
+    }
+    const remaining = round2(Math.max(0, Number(loan.principalAmount) - Number(loan.paidAmount)));
+    const amount = round2(input.amount);
+    if (amount <= 0) {
+      throw new Error('Repayment amount must be greater than zero.');
+    }
+    if (amount > remaining + 0.01) {
+      throw new Error(`Repayment amount exceeds remaining balance (${remaining}).`);
+    }
+
+    const cappedAmount = round2(Math.min(amount, remaining));
+    const info = db
+      .prepare(
+        `INSERT INTO loan_repayments (
+          loanId, employeeId, monthKey, amount, source, paymentMethod, note, recordedBy, createdAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        loan.id,
+        loan.employeeId,
+        input.monthKey,
+        cappedAmount,
+        input.source,
+        String(input.paymentMethod || '').trim().slice(0, 80),
+        String(input.note || '').trim().slice(0, 240),
+        String(input.recordedBy || ''),
+        now
+      );
+    insertedId = Number(info.lastInsertRowid);
+    recalculateLoanPaidAmountTx(loan.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  const updatedLoan = getLoanById(input.loanId, input.monthKey);
+  const repRow = db
+    .prepare(
+      `SELECT id, loanId, employeeId, monthKey, amount, source, paymentMethod, note, recordedBy, createdAt
+       FROM loan_repayments WHERE id = ?`
+    )
+    .get(insertedId) as Record<string, unknown>;
+  if (!updatedLoan || !repRow) {
+    throw new Error('Failed to load recorded repayment.');
+  }
+  return {loan: updatedLoan, repayment: mapLoanRepaymentRow(repRow)};
+}
+
+export function deleteLoanRepayment(loanId: number, repaymentId: number): EmployeeLoan | null {
+  let deleted = false;
+  db.exec('BEGIN');
+  try {
+    const info = db
+      .prepare('DELETE FROM loan_repayments WHERE id = ? AND loanId = ?')
+      .run(repaymentId, loanId);
+    if (info.changes > 0) {
+      deleted = true;
+      recalculateLoanPaidAmountTx(loanId);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  if (!deleted) return null;
+  bumpDataRevision();
+  return getLoanById(loanId);
+}
+
+export function applyMonthLoanEmis(
+  monthKey: string,
+  recordedBy: string,
+  allowedEmployeeIds?: Set<string> | null,
+  options?: {useExistingTransaction?: boolean}
+): {postedCount: number; totalAmount: number; skippedCount: number} {
+  const loans = listLoans({monthKey, includeRepayments: true});
+  let postedCount = 0;
+  let totalAmount = 0;
+  let skippedCount = 0;
+  const now = new Date().toISOString();
+  const useOuterTx = Boolean(options?.useExistingTransaction);
+
+  if (!useOuterTx) db.exec('BEGIN');
+  try {
+    for (const loan of loans) {
+      if (allowedEmployeeIds && !allowedEmployeeIds.has(loan.employeeId)) continue;
+      if (loan.status !== 'active') continue;
+      const calc = computeLoanDeductionForMonth(loan, monthKey, loan.repayments || []);
+      if (calc.posted) {
+        skippedCount++;
+        continue;
+      }
+      if (calc.amount <= 0) continue;
+
+      db.prepare(
+        `INSERT INTO loan_repayments (
+          loanId, employeeId, monthKey, amount, source, paymentMethod, note, recordedBy, createdAt
+        ) VALUES (?, ?, ?, ?, 'payroll', 'Salary Deduction', ?, ?, ?)`
+      ).run(
+        loan.id,
+        loan.employeeId,
+        monthKey,
+        calc.amount,
+        `Monthly EMI (${monthKey})`,
+        recordedBy,
+        now
+      );
+      recalculateLoanPaidAmountTx(loan.id);
+      postedCount++;
+      totalAmount = round2(totalAmount + calc.amount);
+    }
+    if (!useOuterTx) db.exec('COMMIT');
+  } catch (err) {
+    if (!useOuterTx) db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (postedCount > 0) {
+    bumpDataRevision();
+  }
+  return {postedCount, totalAmount, skippedCount};
+}
+
+// ===== Leave Management Helpers =====
+
+function parseYmdDate(ymd: string): {year: number; month: number; day: number; utcMs: number} | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || '').trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > getDaysInMonth(year, month)) return null;
+  const utcMs = Date.UTC(year, month - 1, day);
+  return {year, month, day, utcMs};
+}
+
+function enumerateYmdDates(startDate: string, endDate: string): Array<{year: number; month: number; day: number; monthKey: string}> {
+  const s = parseYmdDate(startDate);
+  const e = parseYmdDate(endDate);
+  if (!s || !e || e.utcMs < s.utcMs) return [];
+  const out: Array<{year: number; month: number; day: number; monthKey: string}> = [];
+  const maxSpan = 120;
+  for (let ms = s.utcMs, idx = 0; ms <= e.utcMs && idx < maxSpan; ms += 86_400_000, idx++) {
+    const d = new Date(ms);
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    out.push({year, month, day, monthKey: getMonthKey(year, month)});
+  }
+  return out;
+}
+
+export function getLeaveQuotaConfig(year: number): LeaveQuotaConfig {
+  const row = db
+    .prepare('SELECT year, annualQuota, casualQuota, sickQuota, updatedAt FROM leave_quotas WHERE year = ?')
+    .get(year) as {year: number; annualQuota: number; casualQuota: number; sickQuota: number; updatedAt: string} | undefined;
+  if (row) {
+    return {
+      year: Number(row.year),
+      annualQuota: round2(Number(row.annualQuota) || 0),
+      casualQuota: round2(Number(row.casualQuota) || 0),
+      sickQuota: round2(Number(row.sickQuota) || 0),
+      updatedAt: String(row.updatedAt || ''),
+    };
+  }
+  return {year, annualQuota: 18, casualQuota: 10, sickQuota: 14};
+}
+
+export function saveLeaveQuotaConfig(input: {
+  year: number;
+  annualQuota: number;
+  casualQuota: number;
+  sickQuota: number;
+}): LeaveQuotaConfig {
+  const now = new Date().toISOString();
+  const annual = round2(Math.max(0, input.annualQuota));
+  const casual = round2(Math.max(0, input.casualQuota));
+  const sick = round2(Math.max(0, input.sickQuota));
+  db.prepare(
+    `INSERT INTO leave_quotas (year, annualQuota, casualQuota, sickQuota, updatedAt)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(year) DO UPDATE SET
+       annualQuota = excluded.annualQuota,
+       casualQuota = excluded.casualQuota,
+       sickQuota = excluded.sickQuota,
+       updatedAt = excluded.updatedAt`
+  ).run(input.year, annual, casual, sick, now);
+  bumpDataRevision();
+  return {year: input.year, annualQuota: annual, casualQuota: casual, sickQuota: sick, updatedAt: now};
+}
+
+function mapLeaveRequestRow(row: Record<string, unknown>): LeaveRequest {
+  const rawType = String(row.leaveType || 'casual').trim().toLowerCase();
+  const leaveType: LeaveType = rawType || 'casual';
+  const rawStatus = String(row.status || 'pending');
+  const status: LeaveStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' || rawStatus === 'cancelled'
+      ? rawStatus
+      : 'pending';
+  return {
+    id: Number(row.id),
+    employeeId: String(row.employeeId || ''),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    designation: row.designation ? String(row.designation) : undefined,
+    leaveType,
+    startDate: String(row.startDate || ''),
+    endDate: String(row.endDate || ''),
+    totalDays: round2(Number(row.totalDays) || 0),
+    isHalfDay: Boolean(Number(row.isHalfDay)),
+    excludeHolidays: row.excludeHolidays === undefined ? true : Boolean(Number(row.excludeHolidays)),
+    reason: String(row.reason || ''),
+    status,
+    reviewedBy: String(row.reviewedBy || ''),
+    reviewedAt: String(row.reviewedAt || ''),
+    reviewNote: String(row.reviewNote || ''),
+    syncedToAttendance: Boolean(Number(row.syncedToAttendance)),
+    createdBy: String(row.createdBy || ''),
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+  };
+}
+
+interface EvaluatedLeaveDay {
+  year: number;
+  month: number;
+  day: number;
+  monthKey: string;
+  ymd: string;
+  isHoliday: boolean;
+  isWorking: boolean;
+  existingStatus?: AttendanceStatus;
+}
+
+function enumerateWorkingLeaveDatesTx(
+  employeeId: string,
+  startDate: string,
+  endDate: string,
+  excludeHolidays = true
+): EvaluatedLeaveDay[] {
+  const calendarDays = enumerateYmdDates(startDate, endDate);
+  if (calendarDays.length === 0) return [];
+
+  const emp = listEmployees().find((e) => e.employeeId === employeeId) || null;
+  const shifts = listShifts();
+  const shiftById = new Map<number, ShiftDefinition>();
+  for (const s of shifts) shiftById.set(s.id, s);
+
+  const monthKeys = Array.from(new Set(calendarDays.map((d) => d.monthKey)));
+  const cfgByMonth = new Map<string, MonthConfig>();
+  const rosterByEmpMonthDay = new Map<string, RosterEntry>();
+  const attByMonthDay = new Map<string, AttendanceStatus>();
+
+  for (const mk of monthKeys) {
+    const [yrStr, moStr] = mk.split('-');
+    const cfg = getOrCreateMonthConfig(Number(yrStr), Number(moStr));
+    cfgByMonth.set(mk, cfg);
+
+    const rosterRows = getMonthRosterEntries(mk).filter((r) => r.employeeId === employeeId);
+    for (const r of rosterRows) {
+      rosterByEmpMonthDay.set(`${mk}__${r.day}`, r);
+    }
+
+    const attRows = db
+      .prepare('SELECT day, status FROM attendance WHERE monthKey = ? AND employeeId = ?')
+      .all(mk, employeeId) as Array<{day: number; status: AttendanceStatus}>;
+    for (const a of attRows) {
+      attByMonthDay.set(`${mk}__${a.day}`, a.status);
+    }
+  }
+
+  return calendarDays.map((d) => {
+    const cfg = cfgByMonth.get(d.monthKey)!;
+    const existingStatus = attByMonthDay.get(`${d.monthKey}__${d.day}`);
+    let isWeeklyOffByRoster = false;
+    if (emp) {
+      const resolved = resolveEmployeeDayRoster({
+        year: d.year,
+        month: d.month,
+        day: d.day,
+        employee: emp,
+        monthWeeklyHolidays: cfg.weeklyHolidays,
+        rosterEntry: rosterByEmpMonthDay.get(`${d.monthKey}__${d.day}`),
+        shiftById,
+      });
+      isWeeklyOffByRoster = resolved.isWeeklyOff;
+    } else {
+      const dow = new Date(Date.UTC(d.year, d.month - 1, d.day)).getUTCDay();
+      isWeeklyOffByRoster = cfg.weeklyHolidays.includes(dow);
+    }
+
+    const isHoliday =
+      existingStatus === 'W' ||
+      existingStatus === 'G' ||
+      (existingStatus === undefined && isWeeklyOffByRoster);
+
+    const ymd = `${String(d.year).padStart(4, '0')}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
+    return {
+      ...d,
+      ymd,
+      isHoliday,
+      isWorking: excludeHolidays ? !isHoliday : true,
+      existingStatus,
+    };
+  });
+}
+
+function getYearlyWorkingDayDistribution(
+  employeeId: string,
+  startDate: string,
+  endDate: string,
+  totalDays: number,
+  isHalfDay: boolean,
+  excludeHolidays: boolean
+): Array<{year: number; days: number}> {
+  const s = parseYmdDate(startDate);
+  const e = parseYmdDate(endDate);
+  if (!s || !e) return [];
+  if (s.year === e.year) {
+    return [{year: s.year, days: round2(totalDays)}];
+  }
+  if (isHalfDay) {
+    return [{year: s.year, days: round2(totalDays)}];
+  }
+
+  const evaluated = enumerateWorkingLeaveDatesTx(employeeId, startDate, endDate, excludeHolidays);
+  const working = evaluated.filter((d) => d.isWorking);
+  const counts = new Map<number, number>();
+  for (const d of working) {
+    counts.set(d.year, (counts.get(d.year) || 0) + 1);
+  }
+  const totalWorking = working.length;
+  if (totalWorking <= 0) {
+    return [{year: s.year, days: round2(totalDays)}];
+  }
+
+  const entries = Array.from(counts.entries()).sort((a, b) => a[0] - b[0]);
+  return entries.map(([yr, cnt]) => ({
+    year: yr,
+    days:
+      Math.abs(totalWorking - totalDays) < 0.01
+        ? cnt
+        : round2((totalDays * cnt) / totalWorking),
+  }));
+}
+
+export function previewLeaveRequestDays(input: {
+  employeeId: string;
+  leaveType: LeaveType;
+  startDate: string;
+  endDate: string;
+  isHalfDay?: boolean;
+  excludeHolidays?: boolean;
+}): LeaveDaysPreview {
+  const s = parseYmdDate(input.startDate);
+  const e = parseYmdDate(input.endDate);
+  if (!s || !e) throw new Error('Start and end dates must be valid YYYY-MM-DD dates.');
+  if (e.utcMs < s.utcMs) throw new Error('End date cannot be earlier than start date.');
+
+  const isHalfDay = Boolean(input.isHalfDay);
+  const excludeHolidays = input.excludeHolidays !== false;
+
+  const evaluated = enumerateWorkingLeaveDatesTx(
+    input.employeeId,
+    input.startDate,
+    input.endDate,
+    excludeHolidays
+  );
+  const calendarDays = evaluated.length;
+  if (calendarDays > 90) throw new Error('Single leave request cannot exceed 90 days.');
+
+  const workingDaysList = evaluated.filter((d) => d.isWorking);
+  const workingDays = workingDaysList.length;
+  const excludedHolidayDays = evaluated.filter((d) => !d.isWorking).length;
+  const effectiveDays = isHalfDay
+    ? workingDays > 0 || !excludeHolidays
+      ? 0.5
+      : 0
+    : workingDays;
+
+  const yearlyBreakdown = getYearlyWorkingDayDistribution(
+    input.employeeId,
+    input.startDate,
+    input.endDate,
+    effectiveDays,
+    isHalfDay,
+    excludeHolidays
+  );
+
+  const leaveTypeMeta = listLeaveTypes(false).find((lt) => lt.code === input.leaveType);
+  const isPaidType = leaveTypeMeta ? leaveTypeMeta.isPaid : input.leaveType !== 'unpaid';
+  const emp = listEmployees().find((empItem) => empItem.employeeId === input.employeeId);
+  const balance = emp ? computeEmployeeLeaveBalances(s.year, [emp])[0] : undefined;
+  let remainingQuotaBefore = 0;
+  if (balance) {
+    if (input.leaveType === 'annual') remainingQuotaBefore = balance.annualRemaining;
+    else if (input.leaveType === 'casual') remainingQuotaBefore = balance.casualRemaining;
+    else if (input.leaveType === 'sick') remainingQuotaBefore = balance.sickRemaining;
+    else {
+      const custom = balance.customBalances?.find((cb) => cb.code === input.leaveType);
+      remainingQuotaBefore = custom ? custom.remaining : 0;
+    }
+  }
+
+  const startYearDays = yearlyBreakdown.find((b) => b.year === s.year)?.days ?? effectiveDays;
+  const exceedsQuota = isPaidType && startYearDays > remainingQuotaBefore;
+  const remainingQuotaAfter = !isPaidType
+    ? 0
+    : round2(Math.max(0, remainingQuotaBefore - startYearDays));
+  const excessDays = exceedsQuota ? round2(startYearDays - remainingQuotaBefore) : 0;
+
+  return {
+    employeeId: input.employeeId,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    calendarDays,
+    workingDays,
+    excludedHolidayDays,
+    effectiveDays: round2(effectiveDays),
+    isHalfDay,
+    spansMultipleYears: yearlyBreakdown.length > 1,
+    yearlyBreakdown,
+    remainingQuotaBefore: round2(remainingQuotaBefore),
+    remainingQuotaAfter,
+    exceedsQuota,
+    excessDays,
+  };
+}
+
+export function listLeaveRequests(year?: number): LeaveRequest[] {
+  const rows = year
+    ? (db
+        .prepare(
+          `SELECT lr.*, e.name AS employeeName, e.department AS department, e.designation AS designation
+           FROM leave_requests lr
+           LEFT JOIN employees e ON e.employeeId = lr.employeeId
+           WHERE substr(lr.startDate, 1, 4) = ? OR substr(lr.endDate, 1, 4) = ?
+           ORDER BY CASE lr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, lr.startDate DESC, lr.id DESC`
+        )
+        .all(String(year), String(year)) as Record<string, unknown>[])
+    : (db
+        .prepare(
+          `SELECT lr.*, e.name AS employeeName, e.department AS department, e.designation AS designation
+           FROM leave_requests lr
+           LEFT JOIN employees e ON e.employeeId = lr.employeeId
+           ORDER BY CASE lr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, lr.startDate DESC, lr.id DESC`
+        )
+        .all() as Record<string, unknown>[]);
+  return rows.map(mapLeaveRequestRow);
+}
+
+export function getLeaveRequestById(id: number): LeaveRequest | null {
+  const row = db
+    .prepare(
+      `SELECT lr.*, e.name AS employeeName, e.department AS department, e.designation AS designation
+       FROM leave_requests lr
+       LEFT JOIN employees e ON e.employeeId = lr.employeeId
+       WHERE lr.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapLeaveRequestRow(row) : null;
+}
+
+export function computeEmployeeLeaveBalances(year: number, employeesList?: Employee[]): EmployeeLeaveBalance[] {
+  const quota = getLeaveQuotaConfig(year);
+  const emps = employeesList || listEmployees();
+  const requests = listLeaveRequests(year);
+  const allLeaveTypes = listLeaveTypes(false);
+  const customTypes = allLeaveTypes.filter(
+    (lt) => lt.code !== 'annual' && lt.code !== 'casual' && lt.code !== 'sick' && lt.code !== 'unpaid'
+  );
+  const typeByCode = new Map<string, LeaveTypeDefinition>();
+  for (const lt of allLeaveTypes) typeByCode.set(lt.code, lt);
+
+  const credits = listLeaveCredits({year});
+  const creditsByEmpType = new Map<string, number>();
+  for (const c of credits) {
+    const key = `${c.employeeId}__${c.leaveTypeCode}`;
+    creditsByEmpType.set(key, round2((creditsByEmpType.get(key) || 0) + c.days));
+  }
+
+  const byEmp = new Map<
+    string,
+    {annual: number; casual: number; sick: number; unpaid: number; pending: number; custom: Record<string, number>}
+  >();
+  for (const r of requests) {
+    let bucket = byEmp.get(r.employeeId);
+    if (!bucket) {
+      bucket = {annual: 0, casual: 0, sick: 0, unpaid: 0, pending: 0, custom: {}};
+      byEmp.set(r.employeeId, bucket);
+    }
+    if (r.status === 'pending') {
+      bucket.pending += 1;
+    } else if (r.status === 'approved') {
+      const dist = getYearlyWorkingDayDistribution(
+        r.employeeId,
+        r.startDate,
+        r.endDate,
+        r.totalDays,
+        Boolean(r.isHalfDay),
+        r.excludeHolidays !== false
+      );
+      const daysForYear = dist.find((d) => d.year === year)?.days ?? 0;
+      if (daysForYear <= 0) continue;
+      if (r.leaveType === 'annual') bucket.annual = round2(bucket.annual + daysForYear);
+      else if (r.leaveType === 'casual') bucket.casual = round2(bucket.casual + daysForYear);
+      else if (r.leaveType === 'sick') bucket.sick = round2(bucket.sick + daysForYear);
+      else if (r.leaveType === 'unpaid') bucket.unpaid = round2(bucket.unpaid + daysForYear);
+      else {
+        bucket.custom[r.leaveType] = round2((bucket.custom[r.leaveType] || 0) + daysForYear);
+        const def = typeByCode.get(r.leaveType);
+        if (def && !def.isPaid) {
+          bucket.unpaid = round2(bucket.unpaid + daysForYear);
+        }
+      }
+    }
+  }
+
+  return emps.map((e) => {
+    const used = byEmp.get(e.employeeId) || {annual: 0, casual: 0, sick: 0, unpaid: 0, pending: 0, custom: {}};
+    const annualCredit = creditsByEmpType.get(`${e.employeeId}__annual`) || 0;
+    const casualCredit = creditsByEmpType.get(`${e.employeeId}__casual`) || 0;
+    const sickCredit = creditsByEmpType.get(`${e.employeeId}__sick`) || 0;
+    const effAnnualQuota = round2(quota.annualQuota + annualCredit);
+    const effCasualQuota = round2(quota.casualQuota + casualCredit);
+    const effSickQuota = round2(quota.sickQuota + sickCredit);
+
+    const customBalances = customTypes
+      .filter((ct) => ct.isActive || (used.custom[ct.code] || 0) > 0 || (creditsByEmpType.get(`${e.employeeId}__${ct.code}`) || 0) > 0)
+      .map((ct) => {
+        const credited = creditsByEmpType.get(`${e.employeeId}__${ct.code}`) || 0;
+        const totalQuota = round2(ct.defaultQuota + credited);
+        const usedDays = used.custom[ct.code] || 0;
+        return {
+          code: ct.code,
+          nameEn: ct.nameEn,
+          nameBn: ct.nameBn,
+          quota: totalQuota,
+          credited,
+          used: usedDays,
+          remaining: round2(Math.max(0, totalQuota - usedDays)),
+          isPaid: ct.isPaid,
+        };
+      });
+
+    return {
+      employeeId: e.employeeId,
+      employeeName: e.name,
+      department: e.department,
+      designation: e.designation,
+      year,
+      annualQuota: effAnnualQuota,
+      annualUsed: used.annual,
+      annualRemaining: round2(Math.max(0, effAnnualQuota - used.annual)),
+      casualQuota: effCasualQuota,
+      casualUsed: used.casual,
+      casualRemaining: round2(Math.max(0, effCasualQuota - used.casual)),
+      sickQuota: effSickQuota,
+      sickUsed: used.sick,
+      sickRemaining: round2(Math.max(0, effSickQuota - used.sick)),
+      unpaidUsed: used.unpaid,
+      pendingCount: used.pending,
+      customBalances,
+    };
+  });
+}
+
+function syncLeaveDatesToAttendanceTx(
+  employeeId: string,
+  startDate: string,
+  endDate: string,
+  mode: 'apply' | 'revert',
+  leaveType: LeaveType,
+  options: {isHalfDay?: boolean; excludeHolidays?: boolean} = {}
+): {syncedCount: number; skippedLockedMonths: string[]} {
+  const excludeHolidays = options.excludeHolidays !== false;
+  const isHalfDay = Boolean(options.isHalfDay);
+
+  const ltDef = listLeaveTypes(false).find((lt) => lt.code === leaveType);
+  const isPaidLeave = ltDef ? ltDef.isPaid : leaveType !== 'unpaid';
+
+  // Paid 0.5-day leave stays marked P on attendance so salary does not deduct 1.0 full day;
+  // Unpaid 0.5-day leave sets H (Half Day = 0.5 present + 0.5 absent deduction).
+  if (isHalfDay && isPaidLeave) {
+    return {syncedCount: 0, skippedLockedMonths: []};
+  }
+
+  const days = enumerateWorkingLeaveDatesTx(employeeId, startDate, endDate, excludeHolidays);
+  const cfgCache = new Map<string, MonthConfig>();
+  const skippedSet = new Set<string>();
+  let syncedCount = 0;
+
+  const targetStatus: AttendanceStatus = isHalfDay
+    ? 'H'
+    : !isPaidLeave
+      ? 'A'
+      : 'L';
+  const upsertStmt = db.prepare(
+    `INSERT INTO attendance (monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes)
+     VALUES (?, ?, ?, ?, 0, 0, '', '', 0)
+     ON CONFLICT(monthKey, employeeId, day) DO UPDATE SET
+       status = excluded.status,
+       regularOtHours = 0,
+       holidayOtHours = 0,
+       lateMinutes = 0`
+  );
+  const deleteStmt = db.prepare(
+    `DELETE FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ? AND status = ?`
+  );
+
+  for (const d of days) {
+    if (!d.isWorking) continue;
+    let cfg = cfgCache.get(d.monthKey);
+    if (!cfg) {
+      cfg = getOrCreateMonthConfig(d.year, d.month);
+      cfgCache.set(d.monthKey, cfg);
+    }
+    if (cfg.isLocked) {
+      skippedSet.add(d.monthKey);
+      continue;
+    }
+    if (mode === 'apply') {
+      // Never overwrite Weekly Holiday (W) or Public Holiday (G)
+      if (d.existingStatus === 'W' || d.existingStatus === 'G') {
+        continue;
+      }
+      upsertStmt.run(d.monthKey, employeeId, d.day, targetStatus);
+      syncedCount++;
+    } else {
+      const info = deleteStmt.run(d.monthKey, employeeId, d.day, targetStatus);
+      if (info.changes > 0) syncedCount++;
+    }
+  }
+
+  return {syncedCount, skippedLockedMonths: Array.from(skippedSet)};
+}
+
+export function createLeaveRequest(input: {
+  employeeId: string;
+  leaveType: LeaveType;
+  startDate: string;
+  endDate: string;
+  totalDays?: number;
+  isHalfDay?: boolean;
+  excludeHolidays?: boolean;
+  reason?: string;
+  autoApprove?: boolean;
+  syncAttendance?: boolean;
+  createdBy?: string;
+}): {leave: LeaveRequest; syncedDays: number; skippedLockedMonths: string[]} {
+  const s = parseYmdDate(input.startDate);
+  const e = parseYmdDate(input.endDate);
+  if (!s || !e) throw new Error('Start and end dates must be valid YYYY-MM-DD dates.');
+  if (e.utcMs < s.utcMs) throw new Error('End date cannot be earlier than start date.');
+
+  const calendarDays = Math.round((e.utcMs - s.utcMs) / 86_400_000) + 1;
+  if (calendarDays > 90) throw new Error('Single leave request cannot exceed 90 days.');
+
+  const isHalfDay = Boolean(input.isHalfDay);
+  const excludeHolidays = input.excludeHolidays !== false;
+  if (isHalfDay && input.startDate !== input.endDate) {
+    throw new Error('Half-day leave must be applied for a single date only.');
+  }
+
+  const evaluated = enumerateWorkingLeaveDatesTx(
+    input.employeeId,
+    input.startDate,
+    input.endDate,
+    excludeHolidays
+  );
+  const computedWorkingDays = evaluated.filter((d) => d.isWorking).length;
+  if (excludeHolidays && computedWorkingDays <= 0) {
+    throw new Error('Selected range contains only weekly/public holidays (0 working days).');
+  }
+
+  const totalDays = isHalfDay
+    ? 0.5
+    : input.totalDays !== undefined && Number.isFinite(input.totalDays) && input.totalDays > 0
+      ? round2(Math.min(calendarDays, input.totalDays))
+      : computedWorkingDays;
+
+  const overlap = db
+    .prepare(
+      `SELECT id FROM leave_requests
+       WHERE employeeId = ? AND status IN ('pending', 'approved')
+         AND NOT (endDate < ? OR startDate > ?)
+       LIMIT 1`
+    )
+    .get(input.employeeId, input.startDate, input.endDate) as {id: number} | undefined;
+  if (overlap) {
+    throw new Error('This employee already has a pending or approved leave overlapping these dates.');
+  }
+
+  const now = new Date().toISOString();
+  const status: LeaveStatus = input.autoApprove ? 'approved' : 'pending';
+  const reason = String(input.reason || '').trim().slice(0, 300);
+  const actor = String(input.createdBy || '');
+
+  let insertedId = 0;
+  let syncRes = {syncedCount: 0, skippedLockedMonths: [] as string[]};
+
+  db.exec('BEGIN');
+  try {
+    const info = db
+      .prepare(
+        `INSERT INTO leave_requests (
+          employeeId, leaveType, startDate, endDate, totalDays, isHalfDay, excludeHolidays, reason, status,
+          reviewedBy, reviewedAt, reviewNote, syncedToAttendance, createdBy, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`
+      )
+      .run(
+        input.employeeId,
+        input.leaveType,
+        input.startDate,
+        input.endDate,
+        totalDays,
+        isHalfDay ? 1 : 0,
+        excludeHolidays ? 1 : 0,
+        reason,
+        status,
+        input.autoApprove ? actor : '',
+        input.autoApprove ? now : '',
+        0,
+        actor,
+        now,
+        now
+      );
+    insertedId = Number(info.lastInsertRowid);
+
+    if (input.autoApprove && input.syncAttendance !== false) {
+      syncRes = syncLeaveDatesToAttendanceTx(
+        input.employeeId,
+        input.startDate,
+        input.endDate,
+        'apply',
+        input.leaveType,
+        {isHalfDay, excludeHolidays}
+      );
+      if (syncRes.syncedCount > 0) {
+        db.prepare('UPDATE leave_requests SET syncedToAttendance = 1 WHERE id = ?').run(insertedId);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  const created = getLeaveRequestById(insertedId);
+  if (!created) throw new Error('Failed to load leave request.');
+  return {leave: created, syncedDays: syncRes.syncedCount, skippedLockedMonths: syncRes.skippedLockedMonths};
+}
+
+export function updateLeaveRequestStatus(input: {
+  id: number;
+  status: LeaveStatus;
+  reviewNote?: string;
+  reviewedBy?: string;
+  syncAttendance?: boolean;
+}): {leave: LeaveRequest; syncedDays: number; skippedLockedMonths: string[]} {
+  const existing = getLeaveRequestById(input.id);
+  if (!existing) throw new Error('Leave request not found.');
+
+  const now = new Date().toISOString();
+  const actor = String(input.reviewedBy || '');
+  const reviewNote = String(input.reviewNote || '').trim().slice(0, 240);
+  let syncRes = {syncedCount: 0, skippedLockedMonths: [] as string[]};
+  let nextSyncedFlag = existing.syncedToAttendance ? 1 : 0;
+
+  db.exec('BEGIN');
+  try {
+    if (existing.status !== 'approved' && input.status === 'approved') {
+      if (input.syncAttendance !== false) {
+        syncRes = syncLeaveDatesToAttendanceTx(
+          existing.employeeId,
+          existing.startDate,
+          existing.endDate,
+          'apply',
+          existing.leaveType,
+          {isHalfDay: existing.isHalfDay, excludeHolidays: existing.excludeHolidays}
+        );
+        if (syncRes.syncedCount > 0) nextSyncedFlag = 1;
+      }
+    } else if (
+      existing.status === 'approved' &&
+      (input.status === 'cancelled' || input.status === 'rejected')
+    ) {
+      const evalDays = enumerateWorkingLeaveDatesTx(
+        existing.employeeId,
+        existing.startDate,
+        existing.endDate,
+        existing.excludeHolidays
+      );
+      const lockedMonths = Array.from(
+        new Set(
+          evalDays
+            .filter((d) => d.isWorking)
+            .map((d) => d.monthKey)
+            .filter((mk) => getOrCreateMonthConfig(Number(mk.slice(0, 4)), Number(mk.slice(5, 7))).isLocked)
+        )
+      );
+      if (lockedMonths.length > 0) {
+        throw new Error(
+          `Cannot ${input.status === 'rejected' ? 'reject' : 'cancel'} an approved leave overlapping locked month(s): ${lockedMonths.join(', ')}. Unlock the month first.`
+        );
+      }
+      if (existing.syncedToAttendance) {
+        syncRes = syncLeaveDatesToAttendanceTx(
+          existing.employeeId,
+          existing.startDate,
+          existing.endDate,
+          'revert',
+          existing.leaveType,
+          {isHalfDay: existing.isHalfDay, excludeHolidays: existing.excludeHolidays}
+        );
+        nextSyncedFlag = 0;
+      }
+    }
+
+    db.prepare(
+      `UPDATE leave_requests
+       SET status = ?, reviewedBy = ?, reviewedAt = ?, reviewNote = ?, syncedToAttendance = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(input.status, actor, now, reviewNote, nextSyncedFlag, now, input.id);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  const updated = getLeaveRequestById(input.id);
+  if (!updated) throw new Error('Leave request not found.');
+  return {leave: updated, syncedDays: syncRes.syncedCount, skippedLockedMonths: syncRes.skippedLockedMonths};
+}
+
+export function deleteLeaveRequest(id: number): boolean {
+  const existing = getLeaveRequestById(id);
+  if (!existing) return false;
+  db.exec('BEGIN');
+  try {
+    if (existing.status === 'approved') {
+      const evalDays = enumerateWorkingLeaveDatesTx(
+        existing.employeeId,
+        existing.startDate,
+        existing.endDate,
+        existing.excludeHolidays
+      );
+      const lockedMonths = Array.from(
+        new Set(
+          evalDays
+            .filter((d) => d.isWorking)
+            .map((d) => d.monthKey)
+            .filter((mk) => getOrCreateMonthConfig(Number(mk.slice(0, 4)), Number(mk.slice(5, 7))).isLocked)
+        )
+      );
+      if (lockedMonths.length > 0) {
+        throw new Error(
+          `Cannot delete an approved leave overlapping locked month(s): ${lockedMonths.join(', ')}. Unlock the month first.`
+        );
+      }
+      if (existing.syncedToAttendance) {
+        syncLeaveDatesToAttendanceTx(
+          existing.employeeId,
+          existing.startDate,
+          existing.endDate,
+          'revert',
+          existing.leaveType,
+          {isHalfDay: existing.isHalfDay, excludeHolidays: existing.excludeHolidays}
+        );
+      }
+    }
+    db.prepare('DELETE FROM leave_requests WHERE id = ?').run(id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  bumpDataRevision();
+  return true;
+}
+
+// ===== Increment & Promotion History Helpers =====
+
+function mapIncrementRow(row: Record<string, unknown>): EmployeeIncrementRecord {
+  const rawType = String(row.changeType || 'increment');
+  const changeType: IncrementChangeType =
+    rawType === 'promotion' || rawType === 'both' || rawType === 'transfer'
+      ? rawType
+      : 'increment';
+  const rawStatus = String(row.status || 'applied');
+  const status: IncrementStatus =
+    rawStatus === 'scheduled' || rawStatus === 'reverted' ? rawStatus : 'applied';
+  return {
+    id: Number(row.id),
+    employeeId: String(row.employeeId || ''),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    changeType,
+    effectiveDate: String(row.effectiveDate || ''),
+    prevBasic: round2(Number(row.prevBasic) || 0),
+    newBasic: round2(Number(row.newBasic) || 0),
+    prevHouseRent: round2(Number(row.prevHouseRent) || 0),
+    newHouseRent: round2(Number(row.newHouseRent) || 0),
+    prevMedical: round2(Number(row.prevMedical) || 0),
+    newMedical: round2(Number(row.newMedical) || 0),
+    prevTransport: round2(Number(row.prevTransport) || 0),
+    newTransport: round2(Number(row.newTransport) || 0),
+    prevOtherAllowance: round2(Number(row.prevOtherAllowance) || 0),
+    newOtherAllowance: round2(Number(row.newOtherAllowance) || 0),
+    prevGross: round2(Number(row.prevGross) || 0),
+    newGross: round2(Number(row.newGross) || 0),
+    prevDesignation: String(row.prevDesignation || ''),
+    newDesignation: String(row.newDesignation || ''),
+    prevDepartment: String(row.prevDepartment || ''),
+    newDepartment: String(row.newDepartment || ''),
+    prevSalaryGradeId: row.prevSalaryGradeId != null ? Number(row.prevSalaryGradeId) : null,
+    newSalaryGradeId: row.newSalaryGradeId != null ? Number(row.newSalaryGradeId) : null,
+    reason: String(row.reason || ''),
+    appliedToProfile: Boolean(Number(row.appliedToProfile)),
+    status,
+    appliedAt: String(row.appliedAt || ''),
+    revertedAt: String(row.revertedAt || ''),
+    recordedBy: String(row.recordedBy || ''),
+    createdAt: String(row.createdAt || ''),
+  };
+}
+
+export function listIncrements(employeeId?: string): EmployeeIncrementRecord[] {
+  const rows = employeeId
+    ? (db
+        .prepare(
+          `SELECT ei.*, e.name AS employeeName, e.department AS department
+           FROM employee_increments ei
+           LEFT JOIN employees e ON e.employeeId = ei.employeeId
+           WHERE ei.employeeId = ?
+           ORDER BY ei.effectiveDate DESC, ei.id DESC`
+        )
+        .all(employeeId) as Record<string, unknown>[])
+    : (db
+        .prepare(
+          `SELECT ei.*, e.name AS employeeName, e.department AS department
+           FROM employee_increments ei
+           LEFT JOIN employees e ON e.employeeId = ei.employeeId
+           ORDER BY ei.effectiveDate DESC, ei.id DESC`
+        )
+        .all() as Record<string, unknown>[]);
+  return rows.map(mapIncrementRow);
+}
+
+export function getIncrementById(id: number): EmployeeIncrementRecord | null {
+  const row = db
+    .prepare(
+      `SELECT ei.*, e.name AS employeeName, e.department AS department
+       FROM employee_increments ei
+       LEFT JOIN employees e ON e.employeeId = ei.employeeId
+       WHERE ei.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapIncrementRow(row) : null;
+}
+
+export function createIncrementRecord(input: {
+  employeeId: string;
+  changeType: IncrementChangeType;
+  effectiveDate: string;
+  newBasic: number;
+  newHouseRent: number;
+  newMedical: number;
+  newTransport: number;
+  newOtherAllowance: number;
+  newDesignation: string;
+  newDepartment: string;
+  newSalaryGradeId?: number | null;
+  reason?: string;
+  applyToProfile?: boolean;
+  scheduleForEffectiveDate?: boolean;
+  skipEmployeeUpdate?: boolean;
+  recordedBy?: string;
+  prevSnapshot?: {
+    basicSalary: number;
+    houseRent: number;
+    medicalAllowance: number;
+    transportAllowance: number;
+    otherAllowance: number;
+    designation: string;
+    department: string;
+    salaryGradeId?: number | null;
+  };
+}): EmployeeIncrementRecord {
+  const emp = listEmployees().find((e) => e.employeeId === input.employeeId);
+  if (!emp && !input.prevSnapshot) {
+    throw new Error('Employee not found.');
+  }
+
+  const prev = input.prevSnapshot || {
+    basicSalary: emp!.basicSalary,
+    houseRent: emp!.houseRent,
+    medicalAllowance: emp!.medicalAllowance,
+    transportAllowance: emp!.transportAllowance,
+    otherAllowance: emp!.otherAllowance,
+    designation: emp!.designation,
+    department: emp!.department,
+    salaryGradeId: emp!.salaryGradeId ?? null,
+  };
+
+  const prevBasic = round2(prev.basicSalary);
+  const prevHouseRent = round2(prev.houseRent);
+  const prevMedical = round2(prev.medicalAllowance);
+  const prevTransport = round2(prev.transportAllowance);
+  const prevOtherAllowance = round2(prev.otherAllowance);
+  const prevGross = round2(prevBasic + prevHouseRent + prevMedical + prevTransport + prevOtherAllowance);
+
+  const newBasic = round2(Math.max(0, input.newBasic));
+  const newHouseRent = round2(Math.max(0, input.newHouseRent));
+  const newMedical = round2(Math.max(0, input.newMedical));
+  const newTransport = round2(Math.max(0, input.newTransport));
+  const newOtherAllowance = round2(Math.max(0, input.newOtherAllowance));
+  const newGross = round2(newBasic + newHouseRent + newMedical + newTransport + newOtherAllowance);
+
+  const now = new Date().toISOString();
+  const todayYmd = now.slice(0, 10);
+  const isScheduled =
+    Boolean(input.scheduleForEffectiveDate) &&
+    input.effectiveDate > todayYmd &&
+    !input.skipEmployeeUpdate;
+  const applyToProfile = isScheduled ? false : input.applyToProfile !== false;
+  const status: IncrementStatus = isScheduled ? 'scheduled' : 'applied';
+  const appliedAt = !isScheduled && (applyToProfile || input.skipEmployeeUpdate) ? now : '';
+  let insertedId = 0;
+
+  db.exec('BEGIN');
+  try {
+    const info = db
+      .prepare(
+        `INSERT INTO employee_increments (
+          employeeId, changeType, effectiveDate,
+          prevBasic, newBasic, prevHouseRent, newHouseRent, prevMedical, newMedical,
+          prevTransport, newTransport, prevOtherAllowance, newOtherAllowance, prevGross, newGross,
+          prevDesignation, newDesignation, prevDepartment, newDepartment,
+          prevSalaryGradeId, newSalaryGradeId, reason, appliedToProfile, status, appliedAt, revertedAt,
+          recordedBy, createdAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`
+      )
+      .run(
+        input.employeeId,
+        input.changeType,
+        input.effectiveDate,
+        prevBasic,
+        newBasic,
+        prevHouseRent,
+        newHouseRent,
+        prevMedical,
+        newMedical,
+        prevTransport,
+        newTransport,
+        prevOtherAllowance,
+        newOtherAllowance,
+        prevGross,
+        newGross,
+        prev.designation,
+        input.newDesignation,
+        prev.department,
+        input.newDepartment,
+        prev.salaryGradeId ?? null,
+        input.newSalaryGradeId ?? null,
+        String(input.reason || '').trim().slice(0, 300),
+        applyToProfile || input.skipEmployeeUpdate ? 1 : 0,
+        status,
+        appliedAt,
+        String(input.recordedBy || ''),
+        now
+      );
+    insertedId = Number(info.lastInsertRowid);
+
+    if (applyToProfile && emp && !input.skipEmployeeUpdate) {
+      db.prepare(
+        `UPDATE employees SET
+          basicSalary = ?, houseRent = ?, medicalAllowance = ?, transportAllowance = ?, otherAllowance = ?,
+          designation = ?, department = ?, salaryGradeId = ?, updatedAt = ?
+         WHERE employeeId = ?`
+      ).run(
+        newBasic,
+        newHouseRent,
+        newMedical,
+        newTransport,
+        newOtherAllowance,
+        input.newDesignation,
+        input.newDepartment,
+        input.newSalaryGradeId ?? null,
+        now,
+        input.employeeId
+      );
+    }
+    if (applyToProfile && !isScheduled && newGross > prevGross && !input.skipEmployeeUpdate) {
+      maybeCreateAutoArrearTx({
+        employeeId: input.employeeId,
+        incrementId: insertedId,
+        effectiveDate: input.effectiveDate,
+        monthlyDiff: round2(newGross - prevGross),
+        actorUsername: String(input.recordedBy || ''),
+      });
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  const created = getIncrementById(insertedId);
+  if (!created) throw new Error('Failed to load increment record.');
+  return created;
+}
+
+export function applyIncrementRecord(id: number): EmployeeIncrementRecord {
+  const existing = getIncrementById(id);
+  if (!existing) throw new Error('Increment record not found.');
+  if (existing.status !== 'scheduled') {
+    throw new Error('Only scheduled increment records can be applied.');
+  }
+  const emp = listEmployees().find((e) => e.employeeId === existing.employeeId);
+  if (!emp) throw new Error('Employee not found.');
+
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `UPDATE employees SET
+        basicSalary = ?, houseRent = ?, medicalAllowance = ?, transportAllowance = ?, otherAllowance = ?,
+        designation = ?, department = ?, salaryGradeId = ?, updatedAt = ?
+       WHERE employeeId = ?`
+    ).run(
+      existing.newBasic,
+      existing.newHouseRent,
+      existing.newMedical,
+      existing.newTransport,
+      existing.newOtherAllowance,
+      existing.newDesignation || emp.designation,
+      existing.newDepartment || emp.department,
+      existing.newSalaryGradeId ?? null,
+      now,
+      existing.employeeId
+    );
+    db.prepare(
+      `UPDATE employee_increments SET status = 'applied', appliedToProfile = 1, appliedAt = ? WHERE id = ?`
+    ).run(now, id);
+    if (existing.newGross > existing.prevGross) {
+      maybeCreateAutoArrearTx({
+        employeeId: existing.employeeId,
+        incrementId: id,
+        effectiveDate: existing.effectiveDate,
+        monthlyDiff: round2(existing.newGross - existing.prevGross),
+        actorUsername: 'system',
+      });
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  const updated = getIncrementById(id);
+  if (!updated) throw new Error('Failed to load applied increment record.');
+  return updated;
+}
+
+export function applyDueScheduledIncrements(): {appliedCount: number; appliedIds: number[]} {
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const dueRows = db
+    .prepare(
+      `SELECT id FROM employee_increments
+       WHERE status = 'scheduled' AND effectiveDate <= ?
+       ORDER BY effectiveDate ASC, id ASC`
+    )
+    .all(todayYmd) as Array<{id: number}>;
+
+  if (dueRows.length === 0) return {appliedCount: 0, appliedIds: []};
+
+  const appliedIds: number[] = [];
+  for (const row of dueRows) {
+    try {
+      applyIncrementRecord(row.id);
+      appliedIds.push(row.id);
+    } catch {
+      // Skip if employee was deleted or record invalid
+    }
+  }
+  return {appliedCount: appliedIds.length, appliedIds};
+}
+
+export function revertIncrementRecord(id: number): EmployeeIncrementRecord {
+  const existing = getIncrementById(id);
+  if (!existing) throw new Error('Increment record not found.');
+  if (existing.status !== 'applied' || !existing.appliedToProfile) {
+    throw new Error('Only applied increments can be reverted.');
+  }
+
+  const newerApplied = db
+    .prepare(
+      `SELECT id FROM employee_increments
+       WHERE employeeId = ? AND id > ? AND status = 'applied' AND appliedToProfile = 1
+       LIMIT 1`
+    )
+    .get(existing.employeeId, existing.id) as {id: number} | undefined;
+  if (newerApplied) {
+    throw new Error('A newer increment is already applied for this employee. Revert the newest increment first.');
+  }
+
+  const emp = listEmployees().find((e) => e.employeeId === existing.employeeId);
+  if (!emp) throw new Error('Employee not found.');
+
+  const postedArrear = db
+    .prepare("SELECT id FROM salary_arrears WHERE incrementId = ? AND status = 'posted' LIMIT 1")
+    .get(id) as {id: number} | undefined;
+  if (postedArrear) {
+    throw new Error('The auto-generated salary arrear for this increment has already been posted to payroll and cannot be reverted automatically.');
+  }
+
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `UPDATE employees SET
+        basicSalary = ?, houseRent = ?, medicalAllowance = ?, transportAllowance = ?, otherAllowance = ?,
+        designation = ?, department = ?, salaryGradeId = ?, updatedAt = ?
+       WHERE employeeId = ?`
+    ).run(
+      existing.prevBasic,
+      existing.prevHouseRent,
+      existing.prevMedical,
+      existing.prevTransport,
+      existing.prevOtherAllowance,
+      existing.prevDesignation || emp.designation,
+      existing.prevDepartment || emp.department,
+      existing.prevSalaryGradeId ?? null,
+      now,
+      existing.employeeId
+    );
+    db.prepare("DELETE FROM salary_arrears WHERE incrementId = ? AND status = 'pending'").run(id);
+    db.prepare(
+      `UPDATE employee_increments SET status = 'reverted', appliedToProfile = 0, revertedAt = ? WHERE id = ?`
+    ).run(now, id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  const updated = getIncrementById(id);
+  if (!updated) throw new Error('Failed to load reverted increment record.');
+  return updated;
+}
+
+export function deleteIncrementRecord(id: number): boolean {
+  const info = db.prepare('DELETE FROM employee_increments WHERE id = ?').run(id);
+  if (info.changes > 0) {
+    bumpDataRevision();
+    return true;
+  }
+  return false;
+}
+
+// ===== Employee Cascade Delete / ID Rename Helpers =====
+
+export function deleteEmployeeCascade(id: number): {employeeId: string; name: string; department: string} | null {
+  const row = db
+    .prepare('SELECT id, employeeId, name, department FROM employees WHERE id = ?')
+    .get(id) as {id: number; employeeId: string; name: string; department: string} | undefined;
+  if (!row) return null;
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM attendance WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM monthly_adjustments WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM roster_entries WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM salary_disbursements WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM loan_repayments WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM employee_loans WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM leave_credits WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM leave_requests WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM employee_increments WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM employee_settlements WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM employee_recurring_items WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM salary_arrears WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM pf_ledger WHERE employeeId = ?').run(row.employeeId);
+    const docsToRemove = db
+      .prepare('SELECT storedFilename FROM employee_documents WHERE employeeId = ?')
+      .all(row.employeeId) as {storedFilename: string}[];
+    db.prepare('DELETE FROM employee_documents WHERE employeeId = ?').run(row.employeeId);
+    db.prepare("UPDATE employees SET reportingManagerId = '' WHERE reportingManagerId = ?").run(row.employeeId);
+    db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+    db.exec('COMMIT');
+    for (const d of docsToRemove) {
+      const resolved = resolveConfinedDocumentPath(d.storedFilename);
+      if (resolved && fs.existsSync(resolved)) {
+        try {
+          fs.unlinkSync(resolved);
+        } catch {
+          // ignore missing file cleanup error
+        }
+      }
+    }
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  return {employeeId: row.employeeId, name: row.name, department: row.department};
+}
+
+export function syncRenamedEmployeeIdTables(oldEmployeeId: string, newEmployeeId: string): void {
+  if (!oldEmployeeId || !newEmployeeId || oldEmployeeId === newEmployeeId) return;
+  db.prepare('UPDATE attendance SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE monthly_adjustments SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE roster_entries SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE salary_disbursements SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE employee_loans SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE loan_repayments SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE leave_credits SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE leave_requests SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE employee_increments SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE employee_settlements SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE employee_recurring_items SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE salary_arrears SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE pf_ledger SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE employee_documents SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE employees SET reportingManagerId = ? WHERE reportingManagerId = ?').run(newEmployeeId, oldEmployeeId);
+}
+
+// ===== Full & Final Settlement Helpers =====
+
+function mapSettlementRow(row: Record<string, unknown>): EmployeeSettlement {
+  const rawSep = String(row.separationType || 'resigned');
+  const separationType: SettlementSeparationType =
+    rawSep === 'terminated' || rawSep === 'retired' || rawSep === 'other' ? rawSep : 'resigned';
+  const leaveEncashmentDivisor: 30 | 26 = Number(row.leaveEncashmentDivisor) === 26 ? 26 : 30;
+  return {
+    id: Number(row.id),
+    employeeId: String(row.employeeId || ''),
+    employeeName: String(row.employeeName || ''),
+    department: String(row.department || ''),
+    designation: String(row.designation || ''),
+    joiningDate: String(row.joiningDate || ''),
+    separationType,
+    lastWorkingDay: String(row.lastWorkingDay || ''),
+    settlementMonthKey: String(row.settlementMonthKey || ''),
+    workedDaysInMonth: round2(Number(row.workedDaysInMonth) || 0),
+    payableDaysInMonth: round2(Number(row.payableDaysInMonth) || 30),
+    proRataBasic: round2(Number(row.proRataBasic) || 0),
+    proRataGross: round2(Number(row.proRataGross) || 0),
+    overtimeAmount: round2(Number(row.overtimeAmount) || 0),
+    bonusAmount: round2(Number(row.bonusAmount) || 0),
+    leaveEncashmentDays: round2(Number(row.leaveEncashmentDays) || 0),
+    leaveEncashmentDivisor,
+    leaveEncashmentAmount: round2(Number(row.leaveEncashmentAmount) || 0),
+    serviceBenefitAmount: round2(Number(row.serviceBenefitAmount) || 0),
+    otherAddition: round2(Number(row.otherAddition) || 0),
+    pfPayoutAmount: round2(Number(row.pfPayoutAmount) || 0),
+    attendanceDeduction: round2(Number(row.attendanceDeduction) || 0),
+    loanRecoveryAmount: round2(Number(row.loanRecoveryAmount) || 0),
+    otherDeduction: round2(Number(row.otherDeduction) || 0),
+    grossSettlement: round2(Number(row.grossSettlement) || 0),
+    totalDeduction: round2(Number(row.totalDeduction) || 0),
+    netPayable: round2(Number(row.netPayable) || 0),
+    note: String(row.note || ''),
+    status: row.status === 'finalized' ? 'finalized' : 'draft',
+    loansSettled: Boolean(Number(row.loansSettled)),
+    pfSettled: Boolean(Number(row.pfSettled)),
+    employeeDeactivated: Boolean(Number(row.employeeDeactivated)),
+    finalizedBy: String(row.finalizedBy || ''),
+    finalizedAt: String(row.finalizedAt || ''),
+    createdBy: String(row.createdBy || ''),
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+  };
+}
+
+export function listSettlements(): EmployeeSettlement[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM employee_settlements
+       ORDER BY CASE status WHEN 'draft' THEN 0 ELSE 1 END, lastWorkingDay DESC, id DESC`
+    )
+    .all() as Record<string, unknown>[];
+  return rows.map(mapSettlementRow);
+}
+
+export function getSettlementById(id: number): EmployeeSettlement | null {
+  const row = db
+    .prepare('SELECT * FROM employee_settlements WHERE id = ?')
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapSettlementRow(row) : null;
+}
+
+export function computeSettlementPreview(
+  employeeId: string,
+  lastWorkingDay: string,
+  leaveEncashmentDivisor: 30 | 26 = 30
+): SettlementPreview {
+  const emp = listEmployees().find((e) => e.employeeId === employeeId);
+  if (!emp) throw new Error('Employee not found.');
+
+  const parsedLwd = parseYmdDate(lastWorkingDay);
+  if (!parsedLwd) throw new Error('Last working day must be a valid YYYY-MM-DD date.');
+
+  const monthKey = getMonthKey(parsedLwd.year, parsedLwd.month);
+  const cfg = getOrCreateMonthConfig(parsedLwd.year, parsedLwd.month);
+  const stats = getMonthCalendarStats(
+    cfg.year,
+    cfg.month,
+    cfg.weeklyHolidays,
+    cfg.payableDaysMode,
+    cfg.customPayableDays
+  );
+
+  // Filter attendance up to lastWorkingDay only: post-LWD days stay non-absent ('W') so only pre-LWD absences/late penalties apply
+  const allAtt = getMonthAttendance(monthKey).filter((a) => a.employeeId === employeeId);
+  const attUpToLwd: AttendanceRecord[] = [];
+  const attMap = new Map<number, AttendanceRecord>();
+  for (const a of allAtt) attMap.set(a.day, a);
+  for (let d = 1; d <= stats.totalCalendarDays; d++) {
+    const existingRec = attMap.get(d);
+    if (d <= parsedLwd.day) {
+      if (existingRec) attUpToLwd.push(existingRec);
+    } else {
+      attUpToLwd.push({
+        monthKey,
+        employeeId,
+        day: d,
+        status: 'W',
+        regularOtHours: 0,
+        holidayOtHours: 0,
+      });
+    }
+  }
+
+  const settings = getSettings();
+  const adj = getMonthAdjustments(monthKey).find((a) => a.employeeId === employeeId);
+  const shifts = listShifts();
+  const roster = getMonthRosterEntries(monthKey).filter((r) => r.employeeId === employeeId);
+  const recurringItems = listRecurringItems(employeeId);
+  const {recurringAllowance, recurringDeduction} = computeRecurringTotalsForMonth(
+    recurringItems,
+    emp,
+    monthKey
+  );
+  const pendingArrears = listSalaryArrears({employeeId, status: 'pending'}).filter(
+    (a) => a.targetMonthKey <= monthKey
+  );
+  const arrearAmount = round2(pendingArrears.reduce((s, a) => s + (Number(a.amount) || 0), 0));
+
+  const calc = calculateEmployeeSalary(1, emp, cfg, attUpToLwd, adj, {
+    rosterEntries: roster,
+    shifts,
+    loanDeduction: 0,
+    recurringAllowance,
+    recurringDeduction,
+    arrearAmount,
+    taxConfig: settings.taxConfig,
+    pfConfig: settings.pfConfig,
+    latePolicyConfig: settings.latePolicyConfig,
+  });
+
+  const grossSalary = calculateGrossSalary(emp);
+  const payableDaysInMonth = Math.max(1, stats.payableDaysUsed);
+  const workedDaysInMonth = Math.min(parsedLwd.day, stats.totalCalendarDays);
+  const proRataRatio = Math.min(1, workedDaysInMonth / payableDaysInMonth);
+  const proRataBasic = round2(emp.basicSalary * proRataRatio);
+  const proRataSalary = round2(grossSalary * proRataRatio);
+  const scaledTaxDeduction = round2((calc.taxDeduction || 0) * proRataRatio);
+
+  // Leave encashment: remaining annual leave days for LWD year * (basic / 30 or 26)
+  const leaveBal = computeEmployeeLeaveBalances(parsedLwd.year, [emp])[0];
+  const remainingAnnualLeaveDays = leaveBal ? leaveBal.annualRemaining : 0;
+  const dailyLeaveEncashmentRate = round2(emp.basicSalary / 30);
+  const dailyLeaveEncashmentRate26 = round2(emp.basicSalary / 26);
+  const activeDivisorRate =
+    leaveEncashmentDivisor === 26 ? dailyLeaveEncashmentRate26 : dailyLeaveEncashmentRate;
+  const suggestedLeaveEncashment = round2(remainingAnnualLeaveDays * activeDivisorRate);
+
+  // Tenure calculation
+  const joinParsed = parseYmdDate(emp.joiningDate);
+  let totalMonths = 0;
+  if (joinParsed && parsedLwd.utcMs >= joinParsed.utcMs) {
+    totalMonths = Math.max(
+      0,
+      (parsedLwd.year - joinParsed.year) * 12 + (parsedLwd.month - joinParsed.month)
+    );
+  }
+  const tenureYears = Math.floor(totalMonths / 12);
+  const tenureMonths = totalMonths % 12;
+  // Standard BD service benefit suggestion: 1 month basic per completed year if >= 1 year
+  const suggestedServiceBenefit = tenureYears >= 1 ? round2(tenureYears * emp.basicSalary) : 0;
+
+  // Outstanding active/paused loans
+  const empLoans = listLoans({includeRepayments: false}).filter(
+    (l) => l.employeeId === employeeId && (l.status === 'active' || l.status === 'paused') && l.remainingBalance > 0
+  );
+  const outstandingLoanBalance = round2(empLoans.reduce((s, l) => s + l.remainingBalance, 0));
+
+  // Check if settlement month salary was already marked Paid in disbursement
+  const disbRow = db
+    .prepare('SELECT status, paidAmount FROM salary_disbursements WHERE monthKey = ? AND employeeId = ?')
+    .get(monthKey, employeeId) as {status?: string; paidAmount?: number} | undefined;
+  const alreadyPaidStatus: 'paid' | 'unpaid' = disbRow?.status === 'paid' ? 'paid' : 'unpaid';
+  const alreadyPaidAmount = alreadyPaidStatus === 'paid' ? round2(Number(disbRow?.paidAmount) || 0) : 0;
+
+  const finalizedRow = db
+    .prepare("SELECT id FROM employee_settlements WHERE employeeId = ? AND status = 'finalized' LIMIT 1")
+    .get(employeeId) as {id: number} | undefined;
+
+  const existingRow = db
+    .prepare('SELECT * FROM employee_settlements WHERE employeeId = ? ORDER BY id DESC LIMIT 1')
+    .get(employeeId) as Record<string, unknown> | undefined;
+
+  const pfBal = getEmployeePfBalance(employeeId);
+
+  return {
+    employee: emp,
+    lastWorkingDay,
+    settlementMonthKey: monthKey,
+    tenureYears,
+    tenureMonths,
+    workedDaysInMonth,
+    payableDaysInMonth,
+    proRataBasic,
+    proRataSalary,
+    overtimeAmount: calc.totalOtAmount,
+    bonusAmount: calc.totalBonus,
+    otherAddition: round2(calc.recurringAllowance + calc.arrearAmount),
+    attendanceDeduction: calc.attendanceDeduction,
+    otherPayrollDeduction: round2(
+      calc.otherDeduction + calc.recurringDeduction + calc.latePenaltyAmount + scaledTaxDeduction
+    ),
+    remainingAnnualLeaveDays,
+    dailyLeaveEncashmentRate,
+    dailyLeaveEncashmentRate26,
+    suggestedLeaveEncashment,
+    suggestedServiceBenefit,
+    outstandingLoanBalance,
+    activeLoanCount: empLoans.length,
+    pfEmployeeBalance: pfBal.employeeShare,
+    pfEmployerBalance: pfBal.employerShare,
+    pfTotalBalance: pfBal.totalBalance,
+    monthIsLocked: Boolean(cfg.isLocked),
+    alreadyPaidAmount,
+    alreadyPaidStatus,
+    hasFinalizedSettlement: Boolean(finalizedRow),
+    existingSettlement: existingRow ? mapSettlementRow(existingRow) : null,
+  };
+}
+
+export function saveSettlement(input: {
+  id?: number;
+  employeeId: string;
+  separationType: SettlementSeparationType;
+  lastWorkingDay: string;
+  workedDaysInMonth: number;
+  payableDaysInMonth: number;
+  proRataBasic: number;
+  proRataGross: number;
+  overtimeAmount: number;
+  bonusAmount: number;
+  leaveEncashmentDays: number;
+  leaveEncashmentDivisor?: 30 | 26;
+  leaveEncashmentAmount: number;
+  serviceBenefitAmount: number;
+  otherAddition: number;
+  pfPayoutAmount?: number;
+  attendanceDeduction: number;
+  loanRecoveryAmount: number;
+  otherDeduction: number;
+  note?: string;
+  finalize?: boolean;
+  settleLoans?: boolean;
+  settlePf?: boolean;
+  deactivateEmployee?: boolean;
+  actorUsername?: string;
+}): EmployeeSettlement {
+  const emp = listEmployees().find((e) => e.employeeId === input.employeeId);
+  if (!emp) throw new Error('Employee not found.');
+  const parsedLwd = parseYmdDate(input.lastWorkingDay);
+  if (!parsedLwd) throw new Error('Last working day must be YYYY-MM-DD.');
+
+  const monthKey = getMonthKey(parsedLwd.year, parsedLwd.month);
+  const now = new Date().toISOString();
+  const actor = String(input.actorUsername || '');
+
+  const leaveEncashmentDivisor: 30 | 26 = input.leaveEncashmentDivisor === 26 ? 26 : 30;
+  const proRataBasic = round2(Math.max(0, input.proRataBasic));
+  const proRataGross = round2(Math.max(0, input.proRataGross));
+  const overtimeAmount = round2(Math.max(0, input.overtimeAmount));
+  const bonusAmount = round2(Math.max(0, input.bonusAmount));
+  const leaveEncashmentDays = round2(Math.max(0, input.leaveEncashmentDays));
+  const leaveEncashmentAmount = round2(Math.max(0, input.leaveEncashmentAmount));
+  const serviceBenefitAmount = round2(Math.max(0, input.serviceBenefitAmount));
+  const otherAddition = round2(Math.max(0, input.otherAddition));
+  const pfPayoutAmount = round2(Math.max(0, input.pfPayoutAmount ?? 0));
+  const attendanceDeduction = round2(Math.max(0, input.attendanceDeduction));
+  const loanRecoveryAmount = round2(Math.max(0, input.loanRecoveryAmount));
+  const otherDeduction = round2(Math.max(0, input.otherDeduction));
+
+  const grossSettlement = round2(
+    proRataGross +
+      overtimeAmount +
+      bonusAmount +
+      leaveEncashmentAmount +
+      serviceBenefitAmount +
+      otherAddition +
+      pfPayoutAmount
+  );
+  const totalDeduction = round2(attendanceDeduction + loanRecoveryAmount + otherDeduction);
+  const netPayable = round2(grossSettlement - totalDeduction);
+
+  const finalize = Boolean(input.finalize);
+  const status: SettlementStatus = finalize ? 'finalized' : 'draft';
+  let loansSettled = false;
+  let pfSettled = false;
+  let employeeDeactivated = false;
+  let savedId = input.id || 0;
+
+  if (finalize) {
+    const otherFinalized = db
+      .prepare("SELECT id FROM employee_settlements WHERE employeeId = ? AND status = 'finalized' AND id != ? LIMIT 1")
+      .get(emp.employeeId, savedId) as {id: number} | undefined;
+    if (otherFinalized) {
+      throw new Error('A finalized Full & Final settlement already exists for this employee.');
+    }
+  }
+
+  db.exec('BEGIN');
+  try {
+    if (savedId > 0) {
+      const existing = getSettlementById(savedId);
+      if (!existing) throw new Error('Settlement record not found.');
+      if (existing.status === 'finalized') {
+        throw new Error('This settlement has already been finalized and cannot be edited.');
+      }
+
+      db.prepare(
+        `UPDATE employee_settlements SET
+          separationType = ?, lastWorkingDay = ?, settlementMonthKey = ?,
+          workedDaysInMonth = ?, payableDaysInMonth = ?, proRataBasic = ?, proRataGross = ?,
+          overtimeAmount = ?, bonusAmount = ?, leaveEncashmentDays = ?, leaveEncashmentDivisor = ?, leaveEncashmentAmount = ?,
+          serviceBenefitAmount = ?, otherAddition = ?, pfPayoutAmount = ?, attendanceDeduction = ?, loanRecoveryAmount = ?,
+          otherDeduction = ?, grossSettlement = ?, totalDeduction = ?, netPayable = ?,
+          note = ?, status = ?, finalizedBy = ?, finalizedAt = ?, updatedAt = ?
+         WHERE id = ?`
+      ).run(
+        input.separationType,
+        input.lastWorkingDay,
+        monthKey,
+        round2(Math.max(0, input.workedDaysInMonth)),
+        round2(Math.max(1, input.payableDaysInMonth)),
+        proRataBasic,
+        proRataGross,
+        overtimeAmount,
+        bonusAmount,
+        leaveEncashmentDays,
+        leaveEncashmentDivisor,
+        leaveEncashmentAmount,
+        serviceBenefitAmount,
+        otherAddition,
+        pfPayoutAmount,
+        attendanceDeduction,
+        loanRecoveryAmount,
+        otherDeduction,
+        grossSettlement,
+        totalDeduction,
+        netPayable,
+        String(input.note || '').trim().slice(0, 400),
+        status,
+        finalize ? actor : '',
+        finalize ? now : '',
+        now,
+        savedId
+      );
+    } else {
+      const info = db
+        .prepare(
+          `INSERT INTO employee_settlements (
+            employeeId, employeeName, department, designation, joiningDate,
+            separationType, lastWorkingDay, settlementMonthKey,
+            workedDaysInMonth, payableDaysInMonth, proRataBasic, proRataGross,
+            overtimeAmount, bonusAmount, leaveEncashmentDays, leaveEncashmentDivisor, leaveEncashmentAmount,
+            serviceBenefitAmount, otherAddition, pfPayoutAmount, attendanceDeduction, loanRecoveryAmount,
+            otherDeduction, grossSettlement, totalDeduction, netPayable,
+            note, status, loansSettled, pfSettled, employeeDeactivated, finalizedBy, finalizedAt,
+            createdBy, createdAt, updatedAt
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          emp.employeeId,
+          emp.name,
+          emp.department,
+          emp.designation,
+          emp.joiningDate,
+          input.separationType,
+          input.lastWorkingDay,
+          monthKey,
+          round2(Math.max(0, input.workedDaysInMonth)),
+          round2(Math.max(1, input.payableDaysInMonth)),
+          proRataBasic,
+          proRataGross,
+          overtimeAmount,
+          bonusAmount,
+          leaveEncashmentDays,
+          leaveEncashmentDivisor,
+          leaveEncashmentAmount,
+          serviceBenefitAmount,
+          otherAddition,
+          pfPayoutAmount,
+          attendanceDeduction,
+          loanRecoveryAmount,
+          otherDeduction,
+          grossSettlement,
+          totalDeduction,
+          netPayable,
+          String(input.note || '').trim().slice(0, 400),
+          status,
+          finalize ? actor : '',
+          finalize ? now : '',
+          actor,
+          now,
+          now
+        );
+      savedId = Number(info.lastInsertRowid);
+    }
+
+    if (finalize) {
+      if (input.settleLoans !== false && loanRecoveryAmount > 0) {
+        let remainingToApply = loanRecoveryAmount;
+        const loanRows = db
+          .prepare(
+            `SELECT id, employeeId, principalAmount, paidAmount, status
+             FROM employee_loans
+             WHERE employeeId = ? AND status IN ('active', 'paused')
+             ORDER BY id ASC`
+          )
+          .all(emp.employeeId) as Array<{
+            id: number;
+            employeeId: string;
+            principalAmount: number;
+            paidAmount: number;
+            status: string;
+          }>;
+
+        for (const lr of loanRows) {
+          if (remainingToApply <= 0.005) break;
+          const owed = round2(Math.max(0, Number(lr.principalAmount) - Number(lr.paidAmount)));
+          if (owed <= 0) continue;
+          const payAmt = round2(Math.min(owed, remainingToApply));
+          db.prepare(
+            `INSERT INTO loan_repayments (
+              loanId, employeeId, monthKey, amount, source, paymentMethod, note, recordedBy, createdAt
+            ) VALUES (?, ?, ?, ?, 'manual', 'Full & Final Settlement', ?, ?, ?)`
+          ).run(
+            lr.id,
+            emp.employeeId,
+            monthKey,
+            payAmt,
+            `Settled in Final Settlement #${savedId}`,
+            actor,
+            now
+          );
+          recalculateLoanPaidAmountTx(lr.id);
+          remainingToApply = round2(remainingToApply - payAmt);
+          loansSettled = true;
+        }
+      }
+
+      if (input.settlePf !== false && pfPayoutAmount > 0) {
+        const pfBal = getEmployeePfBalance(emp.employeeId);
+        if (pfBal.totalBalance > 0) {
+          db.prepare(
+            `INSERT INTO pf_ledger (
+              monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt
+            ) VALUES (?, ?, ?, ?, 'settlement', ?, ?, ?)`
+          ).run(
+            monthKey,
+            emp.employeeId,
+            -pfBal.employeeShare,
+            -pfBal.employerShare,
+            `PF Payout in Final Settlement #${savedId}`,
+            actor,
+            now
+          );
+          pfSettled = true;
+        }
+      }
+
+      if (input.deactivateEmployee !== false && emp.status !== 'Inactive') {
+        db.prepare("UPDATE employees SET status = 'Inactive', updatedAt = ? WHERE employeeId = ?").run(
+          now,
+          emp.employeeId
+        );
+        employeeDeactivated = true;
+      }
+
+      db.prepare(
+        'UPDATE employee_settlements SET loansSettled = ?, pfSettled = ?, employeeDeactivated = ? WHERE id = ?'
+      ).run(loansSettled ? 1 : 0, pfSettled ? 1 : 0, employeeDeactivated ? 1 : 0, savedId);
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  bumpDataRevision();
+  const saved = getSettlementById(savedId);
+  if (!saved) throw new Error('Failed to load settlement record.');
+  return saved;
+}
+
+export function deleteSettlement(id: number): boolean {
+  const existing = getSettlementById(id);
+  if (!existing) return false;
+  if (existing.status === 'finalized') {
+    throw new Error('Finalized settlements cannot be deleted.');
+  }
+  const info = db.prepare('DELETE FROM employee_settlements WHERE id = ?').run(id);
+  if (info.changes > 0) {
+    bumpDataRevision();
+    return true;
+  }
+  return false;
+}
+
+// =========================================================================
+// CUSTOM LEAVE TYPES & CREDITS (COMP-OFF / BONUS LEAVE)
+// =========================================================================
+
+function mapLeaveTypeRow(row: Record<string, unknown>): LeaveTypeDefinition {
+  const gRaw = String(row.genderRule || 'all');
+  const genderRule: LeaveGenderRule = gRaw === 'female' || gRaw === 'male' ? gRaw : 'all';
+  return {
+    id: Number(row.id),
+    code: String(row.code || ''),
+    nameEn: String(row.nameEn || ''),
+    nameBn: String(row.nameBn || ''),
+    defaultQuota: round2(Number(row.defaultQuota) || 0),
+    isPaid: Boolean(Number(row.isPaid)),
+    genderRule,
+    allowHalfDay: Boolean(Number(row.allowHalfDay)),
+    isSystem: Boolean(Number(row.isSystem)),
+    isActive: Boolean(Number(row.isActive)),
+    sortOrder: Number(row.sortOrder) || 10,
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+  };
+}
+
+export function listLeaveTypes(activeOnly = false): LeaveTypeDefinition[] {
+  const sql = activeOnly
+    ? 'SELECT * FROM leave_types WHERE isActive = 1 ORDER BY sortOrder ASC, id ASC'
+    : 'SELECT * FROM leave_types ORDER BY sortOrder ASC, id ASC';
+  const rows = db.prepare(sql).all() as Record<string, unknown>[];
+  return rows.map(mapLeaveTypeRow);
+}
+
+export function saveLeaveType(input: {
+  id?: number;
+  code: string;
+  nameEn: string;
+  nameBn: string;
+  defaultQuota: number;
+  isPaid: boolean;
+  genderRule: LeaveGenderRule;
+  allowHalfDay: boolean;
+  isActive?: boolean;
+  sortOrder?: number;
+}): LeaveTypeDefinition {
+  const now = new Date().toISOString();
+  const code = input.code.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').slice(0, 32);
+  if (!code) throw new Error('Valid leave type code is required.');
+  const nameEn = input.nameEn.trim().slice(0, 80);
+  const nameBn = (input.nameBn.trim() || nameEn).slice(0, 80);
+  if (!nameEn) throw new Error('Leave type name is required.');
+  const defaultQuota = round2(Math.max(0, Number(input.defaultQuota) || 0));
+  const genderRule: LeaveGenderRule = input.genderRule === 'female' || input.genderRule === 'male' ? input.genderRule : 'all';
+  const sortOrder = Math.max(0, Math.floor(Number(input.sortOrder) || 10));
+  const isActive = input.isActive === false ? 0 : 1;
+
+  if (input.id && input.id > 0) {
+    db.prepare(
+      `UPDATE leave_types SET
+        nameEn = ?, nameBn = ?, defaultQuota = ?, isPaid = ?, genderRule = ?, allowHalfDay = ?, isActive = ?, sortOrder = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(nameEn, nameBn, defaultQuota, input.isPaid ? 1 : 0, genderRule, input.allowHalfDay ? 1 : 0, isActive, sortOrder, now, input.id);
+    const updated = db.prepare('SELECT * FROM leave_types WHERE id = ?').get(input.id) as Record<string, unknown> | undefined;
+    if (!updated) throw new Error('Leave type not found.');
+    bumpDataRevision();
+    return mapLeaveTypeRow(updated);
+  }
+
+  const info = db
+    .prepare(
+      `INSERT INTO leave_types (
+        code, nameEn, nameBn, defaultQuota, isPaid, genderRule, allowHalfDay, isSystem, isActive, sortOrder, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+    )
+    .run(code, nameEn, nameBn, defaultQuota, input.isPaid ? 1 : 0, genderRule, input.allowHalfDay ? 1 : 0, isActive, sortOrder, now, now);
+  bumpDataRevision();
+  const created = db.prepare('SELECT * FROM leave_types WHERE id = ?').get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  return mapLeaveTypeRow(created);
+}
+
+export function deleteLeaveType(id: number): boolean {
+  const row = db.prepare('SELECT id, code, isSystem FROM leave_types WHERE id = ?').get(id) as
+    | {id: number; code: string; isSystem: number}
+    | undefined;
+  if (!row) return false;
+  if (row.isSystem) throw new Error('System leave types cannot be deleted.');
+  const used = db.prepare('SELECT 1 FROM leave_requests WHERE leaveType = ? LIMIT 1').get(row.code);
+  if (used) throw new Error('This leave type is used in existing leave requests and cannot be deleted. Disable it instead.');
+  const info = db.prepare('DELETE FROM leave_types WHERE id = ?').run(id);
+  if (info.changes > 0) bumpDataRevision();
+  return info.changes > 0;
+}
+
+export function listLeaveCredits(filter?: {year?: number; employeeId?: string}): LeaveCredit[] {
+  const conds: string[] = [];
+  const params: Array<string | number> = [];
+  if (filter?.year) {
+    conds.push('lc.year = ?');
+    params.push(filter.year);
+  }
+  if (filter?.employeeId) {
+    conds.push('lc.employeeId = ?');
+    params.push(filter.employeeId);
+  }
+  const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+  const rows = db
+    .prepare(
+      `SELECT lc.*, e.name AS employeeName, e.department AS department
+       FROM leave_credits lc
+       LEFT JOIN employees e ON e.employeeId = lc.employeeId
+       ${where}
+       ORDER BY lc.id DESC`
+    )
+    .all(...params) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: Number(r.id),
+    employeeId: String(r.employeeId || ''),
+    employeeName: r.employeeName ? String(r.employeeName) : undefined,
+    department: r.department ? String(r.department) : undefined,
+    year: Number(r.year),
+    leaveTypeCode: String(r.leaveTypeCode || 'comp_off'),
+    days: round2(Number(r.days) || 0),
+    reason: String(r.reason || ''),
+    grantedBy: String(r.grantedBy || ''),
+    createdAt: String(r.createdAt || ''),
+  }));
+}
+
+export function addLeaveCredit(input: {
+  employeeId: string;
+  year: number;
+  leaveTypeCode: string;
+  days: number;
+  reason?: string;
+  grantedBy?: string;
+}): LeaveCredit {
+  const now = new Date().toISOString();
+  const days = round2(Number(input.days) || 0);
+  if (days <= 0) throw new Error('Credit days must be greater than zero.');
+  const info = db
+    .prepare(
+      `INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, createdAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      input.employeeId,
+      Math.floor(input.year),
+      input.leaveTypeCode.trim().toLowerCase() || 'comp_off',
+      days,
+      String(input.reason || '').trim().slice(0, 200),
+      String(input.grantedBy || ''),
+      now
+    );
+  bumpDataRevision();
+  const row = db
+    .prepare(
+      `SELECT lc.*, e.name AS employeeName, e.department AS department
+       FROM leave_credits lc LEFT JOIN employees e ON e.employeeId = lc.employeeId WHERE lc.id = ?`
+    )
+    .get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  return {
+    id: Number(row.id),
+    employeeId: String(row.employeeId),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    year: Number(row.year),
+    leaveTypeCode: String(row.leaveTypeCode),
+    days: round2(Number(row.days)),
+    reason: String(row.reason || ''),
+    grantedBy: String(row.grantedBy || ''),
+    createdAt: String(row.createdAt || ''),
+  };
+}
+
+export function getLeaveCreditById(id: number): LeaveCredit | null {
+  const row = db
+    .prepare(
+      `SELECT lc.*, e.name AS employeeName, e.department AS department
+       FROM leave_credits lc LEFT JOIN employees e ON e.employeeId = lc.employeeId WHERE lc.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    employeeId: String(row.employeeId),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    year: Number(row.year),
+    leaveTypeCode: String(row.leaveTypeCode),
+    days: round2(Number(row.days)),
+    reason: String(row.reason || ''),
+    grantedBy: String(row.grantedBy || ''),
+    createdAt: String(row.createdAt || ''),
+  };
+}
+
+export function deleteLeaveCredit(id: number): boolean {
+  const info = db.prepare('DELETE FROM leave_credits WHERE id = ?').run(id);
+  if (info.changes > 0) bumpDataRevision();
+  return info.changes > 0;
+}
+
+// =========================================================================
+// RECURRING ALLOWANCES & DEDUCTIONS
+// =========================================================================
+
+function mapRecurringItemRow(row: Record<string, unknown>): EmployeeRecurringItem {
+  return {
+    id: Number(row.id),
+    employeeId: String(row.employeeId || ''),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    itemType: row.itemType === 'deduction' ? 'deduction' : 'allowance',
+    name: String(row.name || ''),
+    calcMode: row.calcMode === 'percent_basic' ? 'percent_basic' : 'fixed',
+    amount: round2(Number(row.amount) || 0),
+    startMonthKey: String(row.startMonthKey || ''),
+    endMonthKey: row.endMonthKey ? String(row.endMonthKey) : null,
+    isActive: Boolean(Number(row.isActive)),
+    note: String(row.note || ''),
+    createdBy: String(row.createdBy || ''),
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+  };
+}
+
+export function listRecurringItems(employeeId?: string): EmployeeRecurringItem[] {
+  const rows = employeeId
+    ? (db
+        .prepare(
+          `SELECT ri.*, e.name AS employeeName, e.department AS department
+           FROM employee_recurring_items ri
+           LEFT JOIN employees e ON e.employeeId = ri.employeeId
+           WHERE ri.employeeId = ?
+           ORDER BY ri.isActive DESC, ri.id DESC`
+        )
+        .all(employeeId) as Record<string, unknown>[])
+    : (db
+        .prepare(
+          `SELECT ri.*, e.name AS employeeName, e.department AS department
+           FROM employee_recurring_items ri
+           LEFT JOIN employees e ON e.employeeId = ri.employeeId
+           ORDER BY ri.isActive DESC, ri.employeeId ASC, ri.id DESC`
+        )
+        .all() as Record<string, unknown>[]);
+  return rows.map(mapRecurringItemRow);
+}
+
+export function saveRecurringItem(input: {
+  id?: number;
+  employeeId: string;
+  itemType: RecurringItemType;
+  name: string;
+  calcMode: RecurringCalcMode;
+  amount: number;
+  startMonthKey: string;
+  endMonthKey?: string | null;
+  isActive?: boolean;
+  note?: string;
+  actorUsername?: string;
+}): EmployeeRecurringItem {
+  const now = new Date().toISOString();
+  const name = input.name.trim().slice(0, 80);
+  if (!name) throw new Error('Item name is required.');
+  const amount = round2(Math.max(0, Number(input.amount) || 0));
+  if (amount <= 0) throw new Error('Amount must be greater than zero.');
+  const itemType: RecurringItemType = input.itemType === 'deduction' ? 'deduction' : 'allowance';
+  const calcMode: RecurringCalcMode = input.calcMode === 'percent_basic' ? 'percent_basic' : 'fixed';
+  const startMonthKey = input.startMonthKey.trim();
+  const endMonthKey = input.endMonthKey && input.endMonthKey.trim() ? input.endMonthKey.trim() : null;
+  const isActive = input.isActive === false ? 0 : 1;
+  const note = String(input.note || '').trim().slice(0, 240);
+
+  if (input.id && input.id > 0) {
+    db.prepare(
+      `UPDATE employee_recurring_items SET
+        itemType = ?, name = ?, calcMode = ?, amount = ?, startMonthKey = ?, endMonthKey = ?, isActive = ?, note = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(itemType, name, calcMode, amount, startMonthKey, endMonthKey, isActive, note, now, input.id);
+    bumpDataRevision();
+    const row = db
+      .prepare(
+        `SELECT ri.*, e.name AS employeeName, e.department AS department
+         FROM employee_recurring_items ri LEFT JOIN employees e ON e.employeeId = ri.employeeId WHERE ri.id = ?`
+      )
+      .get(input.id) as Record<string, unknown> | undefined;
+    if (!row) throw new Error('Recurring item not found.');
+    return mapRecurringItemRow(row);
+  }
+
+  const info = db
+    .prepare(
+      `INSERT INTO employee_recurring_items (
+        employeeId, itemType, name, calcMode, amount, startMonthKey, endMonthKey, isActive, note, createdBy, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(input.employeeId, itemType, name, calcMode, amount, startMonthKey, endMonthKey, isActive, note, String(input.actorUsername || ''), now, now);
+  bumpDataRevision();
+  const row = db
+    .prepare(
+      `SELECT ri.*, e.name AS employeeName, e.department AS department
+       FROM employee_recurring_items ri LEFT JOIN employees e ON e.employeeId = ri.employeeId WHERE ri.id = ?`
+    )
+    .get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  return mapRecurringItemRow(row);
+}
+
+export function getRecurringItemById(id: number): EmployeeRecurringItem | null {
+  const row = db
+    .prepare(
+      `SELECT ri.*, e.name AS employeeName, e.department AS department
+       FROM employee_recurring_items ri LEFT JOIN employees e ON e.employeeId = ri.employeeId WHERE ri.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapRecurringItemRow(row) : null;
+}
+
+export function deleteRecurringItem(id: number): boolean {
+  const info = db.prepare('DELETE FROM employee_recurring_items WHERE id = ?').run(id);
+  if (info.changes > 0) bumpDataRevision();
+  return info.changes > 0;
+}
+
+// =========================================================================
+// SALARY ARREARS (AUTO FROM BACKDATED INCREMENTS + MANUAL)
+// =========================================================================
+
+function mapArrearRow(row: Record<string, unknown>): SalaryArrear {
+  return {
+    id: Number(row.id),
+    employeeId: String(row.employeeId || ''),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    incrementId: row.incrementId != null ? Number(row.incrementId) : null,
+    fromDate: String(row.fromDate || ''),
+    toDate: String(row.toDate || ''),
+    monthsCount: round2(Number(row.monthsCount) || 0),
+    monthlyDiff: round2(Number(row.monthlyDiff) || 0),
+    amount: round2(Number(row.amount) || 0),
+    targetMonthKey: String(row.targetMonthKey || ''),
+    status: row.status === 'posted' ? 'posted' : 'pending',
+    note: String(row.note || ''),
+    createdBy: String(row.createdBy || ''),
+    createdAt: String(row.createdAt || ''),
+  };
+}
+
+function maybeCreateAutoArrearTx(input: {
+  employeeId: string;
+  incrementId: number;
+  effectiveDate: string;
+  monthlyDiff: number;
+  actorUsername: string;
+}): void {
+  if (input.monthlyDiff <= 0) return;
+  const parsed = parseYmdDate(input.effectiveDate);
+  if (!parsed) return;
+  const nowDate = new Date();
+  const curYear = nowDate.getFullYear();
+  const curMonth = nowDate.getMonth() + 1;
+  const curMonthKey = getMonthKey(curYear, curMonth);
+  const effMonthKey = getMonthKey(parsed.year, parsed.month);
+  if (effMonthKey >= curMonthKey) return; // Not backdated to a previous month
+
+  // Calculate prorated months from effectiveDate through end of previous month
+  let totalMonths = 0;
+  let y = parsed.year;
+  let m = parsed.month;
+  while (getMonthKey(y, m) < curMonthKey) {
+    const dim = getDaysInMonth(y, m);
+    if (y === parsed.year && m === parsed.month && parsed.day > 1) {
+      totalMonths += (dim - parsed.day + 1) / dim;
+    } else {
+      totalMonths += 1;
+    }
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  totalMonths = round2(totalMonths);
+  if (totalMonths <= 0) return;
+  const amount = round2(totalMonths * input.monthlyDiff);
+  if (amount <= 0) return;
+
+  const prevMonthEnd = new Date(Date.UTC(curYear, curMonth - 1, 0)).toISOString().slice(0, 10);
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO salary_arrears (
+      employeeId, incrementId, fromDate, toDate, monthsCount, monthlyDiff, amount, targetMonthKey, status, note, createdBy, createdAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+  ).run(
+    input.employeeId,
+    input.incrementId,
+    input.effectiveDate,
+    prevMonthEnd,
+    totalMonths,
+    input.monthlyDiff,
+    amount,
+    curMonthKey,
+    `Auto-arrear from increment #${input.incrementId} (${input.effectiveDate})`,
+    input.actorUsername || 'system',
+    now
+  );
+}
+
+export function listSalaryArrears(filter?: {employeeId?: string; status?: SalaryArrearStatus}): SalaryArrear[] {
+  const conds: string[] = [];
+  const params: Array<string> = [];
+  if (filter?.employeeId) {
+    conds.push('sa.employeeId = ?');
+    params.push(filter.employeeId);
+  }
+  if (filter?.status) {
+    conds.push('sa.status = ?');
+    params.push(filter.status);
+  }
+  const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+  const rows = db
+    .prepare(
+      `SELECT sa.*, e.name AS employeeName, e.department AS department
+       FROM salary_arrears sa
+       LEFT JOIN employees e ON e.employeeId = sa.employeeId
+       ${where}
+       ORDER BY CASE sa.status WHEN 'pending' THEN 0 ELSE 1 END, sa.id DESC`
+    )
+    .all(...params) as Record<string, unknown>[];
+  return rows.map(mapArrearRow);
+}
+
+export function createSalaryArrear(input: {
+  employeeId: string;
+  fromDate: string;
+  toDate: string;
+  monthsCount: number;
+  monthlyDiff: number;
+  amount: number;
+  targetMonthKey: string;
+  note?: string;
+  createdBy?: string;
+}): SalaryArrear {
+  const amount = round2(Math.max(0, Number(input.amount) || 0));
+  if (amount <= 0) throw new Error('Arrear amount must be greater than zero.');
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO salary_arrears (
+        employeeId, incrementId, fromDate, toDate, monthsCount, monthlyDiff, amount, targetMonthKey, status, note, createdBy, createdAt
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+    )
+    .run(
+      input.employeeId,
+      input.fromDate,
+      input.toDate,
+      round2(Math.max(0, Number(input.monthsCount) || 1)),
+      round2(Number(input.monthlyDiff) || 0),
+      amount,
+      input.targetMonthKey,
+      String(input.note || '').trim().slice(0, 240),
+      String(input.createdBy || ''),
+      now
+    );
+  bumpDataRevision();
+  const row = db
+    .prepare(
+      `SELECT sa.*, e.name AS employeeName, e.department AS department
+       FROM salary_arrears sa LEFT JOIN employees e ON e.employeeId = sa.employeeId WHERE sa.id = ?`
+    )
+    .get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  return mapArrearRow(row);
+}
+
+export function getSalaryArrearById(id: number): SalaryArrear | null {
+  const row = db
+    .prepare(
+      `SELECT sa.*, e.name AS employeeName, e.department AS department
+       FROM salary_arrears sa LEFT JOIN employees e ON e.employeeId = sa.employeeId WHERE sa.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapArrearRow(row) : null;
+}
+
+export function deleteSalaryArrear(id: number): boolean {
+  const existing = db.prepare('SELECT status FROM salary_arrears WHERE id = ?').get(id) as {status?: string} | undefined;
+  if (!existing) return false;
+  if (existing.status === 'posted') {
+    throw new Error('Posted arrears cannot be deleted.');
+  }
+  const info = db.prepare('DELETE FROM salary_arrears WHERE id = ?').run(id);
+  if (info.changes > 0) bumpDataRevision();
+  return info.changes > 0;
+}
+
+export function postPendingArrearsForMonth(monthKey: string): {postedCount: number; totalAmount: number} {
+  const rows = db
+    .prepare("SELECT id, amount FROM salary_arrears WHERE status = 'pending' AND targetMonthKey <= ?")
+    .all(monthKey) as Array<{id: number; amount: number}>;
+  if (rows.length === 0) return {postedCount: 0, totalAmount: 0};
+  const totalAmount = round2(rows.reduce((s, r) => s + (Number(r.amount) || 0), 0));
+  db.prepare(
+    "UPDATE salary_arrears SET status = 'posted', targetMonthKey = ? WHERE status = 'pending' AND targetMonthKey <= ?"
+  ).run(monthKey, monthKey);
+  bumpDataRevision();
+  return {postedCount: rows.length, totalAmount};
+}
+
+// =========================================================================
+// PROVIDENT FUND (PF) LEDGER
+// =========================================================================
+
+function mapPfLedgerRow(row: Record<string, unknown>): PfLedgerEntry {
+  const rawSrc = String(row.source || 'payroll');
+  const source: PfLedgerSource = rawSrc === 'manual' || rawSrc === 'settlement' ? rawSrc : 'payroll';
+  return {
+    id: Number(row.id),
+    monthKey: String(row.monthKey || ''),
+    employeeId: String(row.employeeId || ''),
+    employeeName: row.employeeName ? String(row.employeeName) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    employeeShare: round2(Number(row.employeeShare) || 0),
+    employerShare: round2(Number(row.employerShare) || 0),
+    source,
+    note: String(row.note || ''),
+    recordedBy: String(row.recordedBy || ''),
+    createdAt: String(row.createdAt || ''),
+  };
+}
+
+export function listPfLedger(filter?: {employeeId?: string; monthKey?: string}): PfLedgerEntry[] {
+  const conds: string[] = [];
+  const params: Array<string> = [];
+  if (filter?.employeeId) {
+    conds.push('pf.employeeId = ?');
+    params.push(filter.employeeId);
+  }
+  if (filter?.monthKey) {
+    conds.push('pf.monthKey = ?');
+    params.push(filter.monthKey);
+  }
+  const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+  const rows = db
+    .prepare(
+      `SELECT pf.*, e.name AS employeeName, e.department AS department
+       FROM pf_ledger pf
+       LEFT JOIN employees e ON e.employeeId = pf.employeeId
+       ${where}
+       ORDER BY pf.monthKey DESC, pf.id DESC`
+    )
+    .all(...params) as Record<string, unknown>[];
+  return rows.map(mapPfLedgerRow);
+}
+
+export function getEmployeePfBalance(employeeId: string): {
+  employeeShare: number;
+  employerShare: number;
+  totalBalance: number;
+} {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(employeeShare), 0) AS empSum, COALESCE(SUM(employerShare), 0) AS erSum
+       FROM pf_ledger WHERE employeeId = ?`
+    )
+    .get(employeeId) as {empSum?: number; erSum?: number};
+  const employeeShare = round2(Math.max(0, Number(row?.empSum) || 0));
+  const employerShare = round2(Math.max(0, Number(row?.erSum) || 0));
+  return {
+    employeeShare,
+    employerShare,
+    totalBalance: round2(employeeShare + employerShare),
+  };
+}
+
+export function addManualPfEntry(input: {
+  monthKey: string;
+  employeeId: string;
+  employeeShare: number;
+  employerShare: number;
+  note?: string;
+  recordedBy?: string;
+}): PfLedgerEntry {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
+       VALUES (?, ?, ?, ?, 'manual', ?, ?, ?)`
+    )
+    .run(
+      input.monthKey,
+      input.employeeId,
+      round2(Number(input.employeeShare) || 0),
+      round2(Number(input.employerShare) || 0),
+      String(input.note || '').trim().slice(0, 240),
+      String(input.recordedBy || ''),
+      now
+    );
+  bumpDataRevision();
+  const row = db
+    .prepare(
+      `SELECT pf.*, e.name AS employeeName, e.department AS department
+       FROM pf_ledger pf LEFT JOIN employees e ON e.employeeId = pf.employeeId WHERE pf.id = ?`
+    )
+    .get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  return mapPfLedgerRow(row);
+}
+
+export function getPfEntryById(id: number): PfLedgerEntry | null {
+  const row = db
+    .prepare(
+      `SELECT pf.*, e.name AS employeeName, e.department AS department
+       FROM pf_ledger pf LEFT JOIN employees e ON e.employeeId = pf.employeeId WHERE pf.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapPfLedgerRow(row) : null;
+}
+
+export function deletePfEntry(id: number): boolean {
+  const existing = db.prepare('SELECT source FROM pf_ledger WHERE id = ?').get(id) as {source?: string} | undefined;
+  if (!existing) return false;
+  if (existing.source === 'settlement') {
+    throw new Error('Settlement PF payout entries cannot be deleted.');
+  }
+  const info = db.prepare('DELETE FROM pf_ledger WHERE id = ?').run(id);
+  if (info.changes > 0) bumpDataRevision();
+  return info.changes > 0;
+}
+
+export function applyMonthPfContributions(
+  monthKey: string,
+  actorUsername: string,
+  allowedEmployeeIds?: Set<string> | null
+): {
+  postedCount: number;
+  totalEmployeeShare: number;
+  totalEmployerShare: number;
+} {
+  const settings = getSettings();
+  if (!settings.pfConfig?.enabled) {
+    return {postedCount: 0, totalEmployeeShare: 0, totalEmployerShare: 0};
+  }
+  const activeEmployees = listEmployees().filter(
+    (e) =>
+      e.status === 'Active' &&
+      e.isPfEnrolled !== false &&
+      (!allowedEmployeeIds || allowedEmployeeIds.has(e.employeeId))
+  );
+  const existingEmpIds = new Set(
+    (
+      db
+        .prepare("SELECT employeeId FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'")
+        .all(monthKey) as Array<{employeeId: string}>
+    ).map((r) => r.employeeId)
+  );
+  const now = new Date().toISOString();
+  const insertStmt = db.prepare(
+    `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
+     VALUES (?, ?, ?, ?, 'payroll', ?, ?, ?)`
+  );
+  let postedCount = 0;
+  let totalEmployeeShare = 0;
+  let totalEmployerShare = 0;
+  for (const emp of activeEmployees) {
+    if (existingEmpIds.has(emp.employeeId)) continue;
+    const gross = calculateGrossSalary(emp);
+    const {employeeShare, employerShare} = computeMonthlyPfContribution(emp, settings.pfConfig, gross);
+    if (employeeShare <= 0 && employerShare <= 0) continue;
+    insertStmt.run(
+      monthKey,
+      emp.employeeId,
+      employeeShare,
+      employerShare,
+      `Auto PF posting for ${monthKey}`,
+      actorUsername || 'system',
+      now
+    );
+    postedCount++;
+    totalEmployeeShare = round2(totalEmployeeShare + employeeShare);
+    totalEmployerShare = round2(totalEmployerShare + employerShare);
+  }
+  if (postedCount > 0) bumpDataRevision();
+  return {postedCount, totalEmployeeShare, totalEmployerShare};
+}
+
+export function rollbackMonthPayrollAdjustmentsTx(monthKey: string): void {
+  db.prepare('DELETE FROM monthly_adjustments WHERE monthKey = ?').run(monthKey);
+  db.prepare('DELETE FROM salary_disbursements WHERE monthKey = ?').run(monthKey);
+  db.prepare("DELETE FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'").run(monthKey);
+  db.prepare("UPDATE salary_arrears SET status = 'pending' WHERE targetMonthKey = ? AND status = 'posted'").run(monthKey);
+  const affectedLoans = db
+    .prepare("SELECT DISTINCT loanId FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'")
+    .all(monthKey) as Array<{loanId: number}>;
+  db.prepare("DELETE FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'").run(monthKey);
+  for (const row of affectedLoans) {
+    recalculateLoanPaidAmountTx(row.loanId);
+  }
+}
+
+// ===== Employee Documents (Confined Disk Store + SQLite Metadata) =====
+export const EMPLOYEE_DOCS_DIR = path.resolve(DATA_DIR, 'employee-documents');
+
+export function resolveConfinedDocumentPath(storedFilename: string): string | null {
+  const safeBase = path.basename(String(storedFilename || '').trim());
+  if (!safeBase || safeBase !== storedFilename || !/^[a-zA-Z0-9._-]+$/.test(safeBase)) {
+    return null;
+  }
+  const baseDir = path.resolve(EMPLOYEE_DOCS_DIR);
+  const resolved = path.resolve(baseDir, safeBase);
+  if (!resolved.startsWith(baseDir + path.sep)) return null;
+  return resolved;
+}
+
+export interface StoredEmployeeDocumentRow {
+  id: number;
+  employeeId: string;
+  docType: string;
+  title: string;
+  originalFilename: string;
+  storedFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+export function listEmployeeDocuments(employeeId: string): Array<Omit<StoredEmployeeDocumentRow, 'storedFilename'>> {
+  const rows = db
+    .prepare(
+      `SELECT id, employeeId, docType, title, originalFilename, mimeType, sizeBytes, uploadedBy, uploadedAt
+       FROM employee_documents
+       WHERE employeeId = ?
+       ORDER BY id DESC`
+    )
+    .all(employeeId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: Number(r.id),
+    employeeId: String(r.employeeId),
+    docType: String(r.docType || 'other'),
+    title: String(r.title || ''),
+    originalFilename: String(r.originalFilename || ''),
+    mimeType: String(r.mimeType || 'application/octet-stream'),
+    sizeBytes: Number(r.sizeBytes) || 0,
+    uploadedBy: String(r.uploadedBy || ''),
+    uploadedAt: String(r.uploadedAt || ''),
+  }));
+}
+
+export function listEmployeeDocumentSummary(): Array<{
+  employeeId: string;
+  totalCount: number;
+  docTypes: string[];
+}> {
+  const rows = db
+    .prepare(
+      `SELECT employeeId, COUNT(*) AS totalCount, GROUP_CONCAT(DISTINCT docType) AS docTypesCsv
+       FROM employee_documents
+       GROUP BY employeeId`
+    )
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    employeeId: String(r.employeeId),
+    totalCount: Number(r.totalCount) || 0,
+    docTypes: String(r.docTypesCsv || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  }));
+}
+
+export function getEmployeeDocumentById(id: number): StoredEmployeeDocumentRow | null {
+  const r = db
+    .prepare('SELECT * FROM employee_documents WHERE id = ?')
+    .get(id) as Record<string, unknown> | undefined;
+  if (!r) return null;
+  return {
+    id: Number(r.id),
+    employeeId: String(r.employeeId),
+    docType: String(r.docType || 'other'),
+    title: String(r.title || ''),
+    originalFilename: String(r.originalFilename || ''),
+    storedFilename: String(r.storedFilename || ''),
+    mimeType: String(r.mimeType || 'application/octet-stream'),
+    sizeBytes: Number(r.sizeBytes) || 0,
+    uploadedBy: String(r.uploadedBy || ''),
+    uploadedAt: String(r.uploadedAt || ''),
+  };
+}
+
+export function saveEmployeeDocument(input: {
+  employeeId: string;
+  docType: string;
+  title: string;
+  originalFilename: string;
+  storedFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedBy: string;
+}): Omit<StoredEmployeeDocumentRow, 'storedFilename'> {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO employee_documents (
+        employeeId, docType, title, originalFilename, storedFilename, mimeType, sizeBytes, uploadedBy, uploadedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      input.employeeId,
+      input.docType,
+      input.title,
+      input.originalFilename,
+      input.storedFilename,
+      input.mimeType,
+      input.sizeBytes,
+      input.uploadedBy,
+      now
+    );
+  bumpDataRevision();
+  return {
+    id: Number(info.lastInsertRowid),
+    employeeId: input.employeeId,
+    docType: input.docType,
+    title: input.title,
+    originalFilename: input.originalFilename,
+    mimeType: input.mimeType,
+    sizeBytes: input.sizeBytes,
+    uploadedBy: input.uploadedBy,
+    uploadedAt: now,
+  };
+}
+
+export function deleteEmployeeDocument(id: number): StoredEmployeeDocumentRow | null {
+  const existing = getEmployeeDocumentById(id);
+  if (!existing) return null;
+  db.prepare('DELETE FROM employee_documents WHERE id = ?').run(id);
+  const resolved = resolveConfinedDocumentPath(existing.storedFilename);
+  if (resolved && fs.existsSync(resolved)) {
+    try {
+      fs.unlinkSync(resolved);
+    } catch {
+      // ignore filesystem unlink errors
+    }
+  }
+  bumpDataRevision();
+  return existing;
+}
+
 
 
 

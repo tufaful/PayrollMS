@@ -497,10 +497,18 @@ export function canAccessNavTab(
       return hasModulePermission(perms, 'employees', 'view');
     case 'attendance':
       return hasModulePermission(perms, 'attendance', 'view');
+    case 'leaves':
+      return hasModulePermission(perms, 'leaves', 'view');
     case 'ot':
       return hasModulePermission(perms, 'overtime', 'view');
     case 'bonus':
       return hasModulePermission(perms, 'bonus', 'view');
+    case 'loans':
+      return hasModulePermission(perms, 'loans', 'view');
+    case 'increments':
+      return hasModulePermission(perms, 'increments', 'view');
+    case 'settlements':
+      return hasModulePermission(perms, 'settlements', 'view');
     case 'salary-sheet':
     case 'salary-slip':
       return hasModulePermission(perms, 'payroll', 'view');
@@ -509,11 +517,12 @@ export function canAccessNavTab(
     case 'settings':
       return (
         hasModulePermission(perms, 'system', 'manage') ||
+        hasModulePermission(perms, 'users_security', 'manage') ||
         hasModulePermission(perms, 'organization', 'manage') ||
         hasModulePermission(perms, 'payroll', 'manage')
       );
     case 'backup':
-      return hasModulePermission(perms, 'system', 'manage');
+      return hasModulePermission(perms, 'backup', 'manage');
     default:
       return false;
   }
@@ -531,8 +540,9 @@ export function canAccessSettingsTab(
   switch (subTab) {
     case 'general':
     case 'payroll-defaults':
-    case 'users':
       return hasModulePermission(perms, 'system', 'manage');
+    case 'users':
+      return hasModulePermission(perms, 'users_security', 'manage');
     case 'monthly':
     case 'grades':
     case 'banking':
@@ -564,10 +574,14 @@ export function getFirstAllowedNavTab(
   | 'dashboard'
   | 'employees'
   | 'attendance'
+  | 'leaves'
   | 'ot'
   | 'bonus'
+  | 'loans'
   | 'salary-sheet'
   | 'salary-slip'
+  | 'increments'
+  | 'settlements'
   | 'reports'
   | 'settings'
   | 'backup' {
@@ -575,10 +589,14 @@ export function getFirstAllowedNavTab(
     | 'dashboard'
     | 'employees'
     | 'attendance'
+    | 'leaves'
     | 'ot'
     | 'bonus'
+    | 'loans'
     | 'salary-sheet'
     | 'salary-slip'
+    | 'increments'
+    | 'settlements'
     | 'reports'
     | 'settings'
     | 'backup'
@@ -586,10 +604,14 @@ export function getFirstAllowedNavTab(
     'dashboard',
     'employees',
     'attendance',
+    'leaves',
     'ot',
     'bonus',
+    'loans',
     'salary-sheet',
     'salary-slip',
+    'increments',
+    'settlements',
     'reports',
     'settings',
     'backup',
@@ -748,13 +770,57 @@ export async function revokeSessionById(jti: string): Promise<UserSessionInfo[]>
   return data.sessions || [];
 }
 
-export async function fetchSecurityLogs(): Promise<{
+export async function fetchSecurityLogs(params?: {
+  limit?: number;
+  userId?: number;
+  username?: string;
+}): Promise<{
   loginHistory: LoginHistoryEntry[];
   securityAuditLogs: AuditLog[];
 }> {
-  const res = await apiFetch('/api/security/logs');
+  const query = new URLSearchParams();
+  if (params?.limit && params.limit > 0) query.set('limit', String(Math.floor(params.limit)));
+  if (params?.userId && params.userId > 0) query.set('userId', String(Math.floor(params.userId)));
+  if (params?.username?.trim()) query.set('username', params.username.trim());
+  const qs = query.toString();
+  const res = await apiFetch(qs ? `/api/security/logs?${qs}` : '/api/security/logs');
   return parseApiJson<{loginHistory: LoginHistoryEntry[]; securityAuditLogs: AuditLog[]}>(
     res,
     'Failed to load security logs.'
   );
+}
+
+export async function verifyForgotPassword2fa(payload: {
+  username: string;
+  code: string;
+  isRecoveryCode?: boolean;
+}): Promise<{
+  resetToken: string;
+  username: string;
+  usedRecoveryCode?: boolean;
+  backupCodesRemaining?: number;
+}> {
+  const res = await fetch('/api/auth/forgot-password/verify-2fa', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{
+    resetToken: string;
+    username: string;
+    usedRecoveryCode?: boolean;
+    backupCodesRemaining?: number;
+  }>(res, 'Failed to verify 2FA code.');
+}
+
+export async function completeForgotPasswordReset(payload: {
+  resetToken: string;
+  newPassword: string;
+}): Promise<{success: boolean}> {
+  const res = await fetch('/api/auth/forgot-password/reset', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson<{success: boolean}>(res, 'Failed to reset password.');
 }

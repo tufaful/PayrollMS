@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
@@ -81,6 +82,7 @@ export default function OtManagementView({
   const currSym = getCurrencySymbol(settings.currency);
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
   const [errorMsg, setErrorMsg] = useState('');
+  const [modalError, setModalError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [saving, setSaving] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -102,6 +104,9 @@ export default function OtManagementView({
     regularOtHours: string;
     holidayOtHours: string;
   }>({open: false, row: null, day: 1, regularOtHours: '0', holidayOtHours: '0'});
+
+  useEscapeKey(extraModal.open && !saving, () => setExtraModal((p) => ({...p, open: false})));
+  useEscapeKey(dailyModal.open && !saving, () => setDailyModal((p) => ({...p, open: false})));
 
   const totalDays = getDaysInMonth(monthConfig.year, monthConfig.month);
   const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
@@ -265,6 +270,7 @@ export default function OtManagementView({
 
   const openExtraModal = (row: CalculatedSalaryRow) => {
     setErrorMsg('');
+    setModalError('');
     setExtraModal({
       open: true,
       row,
@@ -273,18 +279,30 @@ export default function OtManagementView({
     });
   };
 
+  const openDailyModal = (row: CalculatedSalaryRow) => {
+    setErrorMsg('');
+    setModalError('');
+    setDailyModal({
+      open: true,
+      row,
+      day: 1,
+      regularOtHours: '0',
+      holidayOtHours: '0',
+    });
+  };
+
   const handleSaveExtraOt = async (e: FormEvent) => {
     e.preventDefault();
     if (!extraModal.row) return;
     if (monthConfig.isLocked) {
-      setErrorMsg(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
+      setModalError(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
       return;
     }
 
     const extraReg = Number(extraModal.extraRegularOtHours);
     const extraHol = Number(extraModal.extraHolidayOtHours);
     if (!Number.isFinite(extraReg) || extraReg < 0 || !Number.isFinite(extraHol) || extraHol < 0) {
-      setErrorMsg(
+      setModalError(
         isEn ? 'OT hours cannot be negative.' : 'OT ঘণ্টা ঋণাত্মক হতে পারবে না।'
       );
       return;
@@ -292,7 +310,7 @@ export default function OtManagementView({
 
     const existingAdj = adjustmentByEmp.get(extraModal.row.employee.employeeId);
     setSaving(true);
-    setErrorMsg('');
+    setModalError('');
     try {
       const res = await apiFetch('/api/adjustments', {
         method: 'PUT',
@@ -314,11 +332,13 @@ export default function OtManagementView({
       });
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
-        setErrorMsg(data.error || (isEn ? 'Save failed.' : 'সংরক্ষণ ব্যর্থ হয়েছে।'));
+        setModalError(data.error || (isEn ? 'Save failed.' : 'সংরক্ষণ ব্যর্থ হয়েছে।'));
         return;
       }
       setExtraModal((prev) => ({...prev, open: false}));
       await onRefresh();
+    } catch {
+      setModalError(isEn ? 'Network error while saving OT.' : 'নেটওয়ার্ক ত্রুটি: OT সংরক্ষণ করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -328,14 +348,14 @@ export default function OtManagementView({
     e.preventDefault();
     if (!dailyModal.row) return;
     if (monthConfig.isLocked) {
-      setErrorMsg(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
+      setModalError(isEn ? 'This month is locked.' : 'মাসটি লক করা আছে।');
       return;
     }
 
     const reg = Number(dailyModal.regularOtHours);
     const hol = Number(dailyModal.holidayOtHours);
     if (!Number.isFinite(reg) || reg < 0 || !Number.isFinite(hol) || hol < 0) {
-      setErrorMsg(
+      setModalError(
         isEn ? 'Daily OT hours cannot be negative.' : 'দৈনিক OT ঘণ্টা ঋণাত্মক হতে পারবে না।'
       );
       return;
@@ -345,7 +365,7 @@ export default function OtManagementView({
     const isHoliday = monthConfig.weeklyHolidays.includes(dow);
 
     setSaving(true);
-    setErrorMsg('');
+    setModalError('');
     try {
       const res = await apiFetch('/api/attendance/cell', {
         method: 'PUT',
@@ -361,13 +381,15 @@ export default function OtManagementView({
       });
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
-        setErrorMsg(
+        setModalError(
           data.error || (isEn ? 'Failed to save daily OT.' : 'দৈনিক OT সংরক্ষণ করা যায়নি।')
         );
         return;
       }
       setDailyModal((prev) => ({...prev, open: false}));
       await onRefresh();
+    } catch {
+      setModalError(isEn ? 'Network error while saving daily OT.' : 'নেটওয়ার্ক ত্রুটি: দৈনিক OT সংরক্ষণ করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -709,15 +731,7 @@ export default function OtManagementView({
                         <button
                           type="button"
                           disabled={monthConfig.isLocked}
-                          onClick={() =>
-                            setDailyModal({
-                              open: true,
-                              row,
-                              day: 1,
-                              regularOtHours: '0',
-                              holidayOtHours: '0',
-                            })
-                          }
+                          onClick={() => openDailyModal(row)}
                           className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-40 transition-colors shadow-2xs"
                         >
                           <Clock className="h-3.5 w-3.5 text-teal-700" />
@@ -847,15 +861,7 @@ export default function OtManagementView({
                             <button
                               type="button"
                               disabled={monthConfig.isLocked}
-                              onClick={() =>
-                                setDailyModal({
-                                  open: true,
-                                  row,
-                                  day: 1,
-                                  regularOtHours: '0',
-                                  holidayOtHours: '0',
-                                })
-                              }
+                              onClick={() => openDailyModal(row)}
                               title={isEn ? 'Daily OT Input' : 'দৈনিক OT ইনপুট'}
                               className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                             >
@@ -966,6 +972,11 @@ export default function OtManagementView({
 
             <form onSubmit={handleSaveExtraOt} className="flex min-h-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                {modalError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {modalError}
+                  </div>
+                )}
                 {(extraModal.row.dailyRegularOtHours > 0 ||
                   extraModal.row.dailyHolidayOtHours > 0) && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
@@ -1077,6 +1088,11 @@ export default function OtManagementView({
 
             <form onSubmit={handleSaveDailyOt} className="flex min-h-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                {modalError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {modalError}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">
                     {isEn ? 'Select Date' : 'তারিখ নির্বাচন করুন'}

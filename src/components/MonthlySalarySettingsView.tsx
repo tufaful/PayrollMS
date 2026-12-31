@@ -19,7 +19,10 @@ import {
   type OtFormulaMode,
   type PayableDaysMode,
 } from '../shared/payrollEngine';
+import {useEscapeKey} from '../hooks/useEscapeKey';
+import {usePagination} from '../hooks/usePagination';
 import HelpTooltip from './HelpTooltip';
+import TablePagination from './TablePagination';
 
 interface MonthlySalarySettingsViewProps {
   settings: AppSettings;
@@ -75,6 +78,9 @@ export default function MonthlySalarySettingsView({
   const [removeAttendance, setRemoveAttendance] = useState(false);
   const [removeAdjustments, setRemoveAdjustments] = useState(false);
   const [cleaningUp, setCleaningUp] = useState(false);
+  const [cleanupError, setCleanupError] = useState('');
+
+  useEscapeKey(cleanupModalOpen && !cleaningUp, () => setCleanupModalOpen(false));
 
   useEffect(() => {
     setWeeklyHolidays(monthConfig.weeklyHolidays);
@@ -92,6 +98,8 @@ export default function MonthlySalarySettingsView({
     );
     setMessage('');
     setErrorMsg('');
+    setCleanupModalOpen(false);
+    setCleanupError('');
   }, [monthConfig, settings.defaultAttendanceBonus]);
 
   const calStats = getMonthCalendarStats(
@@ -169,6 +177,12 @@ export default function MonthlySalarySettingsView({
           : 'মাসিক বেতন সেটিংস ও সাপ্তাহিক ছুটি সফলভাবে সংরক্ষিত হয়েছে!'
       );
       await onRefresh();
+    } catch {
+      setErrorMsg(
+        isEn
+          ? 'Network error while saving monthly settings.'
+          : 'নেটওয়ার্ক ত্রুটি: মাসিক সেটিংস সংরক্ষণ করা যায়নি।'
+      );
     } finally {
       setSaving(false);
     }
@@ -188,7 +202,10 @@ export default function MonthlySalarySettingsView({
           lock: !monthConfig.isLocked,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as {error?: string};
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        autoPostedEmis?: {postedCount: number; totalAmount: number; skippedCount: number};
+      };
       if (!res.ok) {
         setErrorMsg(
           data.error ||
@@ -198,22 +215,38 @@ export default function MonthlySalarySettingsView({
         );
         return;
       }
-      setMessage(
-        !monthConfig.isLocked
-          ? isEn
-            ? 'This month payroll has been finalized and locked.'
-            : 'এই মাসের বেতন হিসাব চূড়ান্ত ও লক করা হয়েছে।'
-          : isEn
-            ? 'This month payroll has been unlocked for editing.'
-            : 'এই মাসের বেতন হিসাব সম্পাদনার জন্য আনলক করা হয়েছে।'
-      );
+      let lockMsg = !monthConfig.isLocked
+        ? isEn
+          ? 'This month payroll has been finalized and locked.'
+          : 'এই মাসের বেতন হিসাব চূড়ান্ত ও লক করা হয়েছে।'
+        : isEn
+          ? 'This month payroll has been unlocked for editing.'
+          : 'এই মাসের বেতন হিসাব সম্পাদনার জন্য আনলক করা হয়েছে।';
+      if (!monthConfig.isLocked && data.autoPostedEmis && data.autoPostedEmis.postedCount > 0) {
+        lockMsg += isEn
+          ? ` Auto-adjusted ${data.autoPostedEmis.postedCount} pending loan EMI(s) (${data.autoPostedEmis.totalAmount}).`
+          : ` বকেয়া ${data.autoPostedEmis.postedCount}টি লোনের কিস্তি (${data.autoPostedEmis.totalAmount}) স্বয়ংক্রিয়ভাবে সমন্বয় করা হয়েছে।`;
+      }
+      setMessage(lockMsg);
       await onRefresh();
+    } catch {
+      setErrorMsg(
+        isEn
+          ? 'Network error while updating month lock status.'
+          : 'নেটওয়ার্ক ত্রুটি: মাসের লক অবস্থা পরিবর্তন করা যায়নি।'
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  const monthLogs = auditLogs.filter((l) => l.monthKey === monthConfig.monthKey);
+  const monthLogs = auditLogs
+    .filter((l) => l.monthKey === monthConfig.monthKey)
+    .slice(0, 50);
+  const monthLogPagination = usePagination(monthLogs, {
+    initialPageSize: 25,
+    resetKey: monthConfig.monthKey,
+  });
 
   return (
     <div className="space-y-6">
@@ -271,11 +304,18 @@ export default function MonthlySalarySettingsView({
               onChange={(e) => onChangeMonthYear(Number(e.target.value), selectedMonth)}
               className="font-mono-num rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800"
             >
-              {[2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030].map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
+              {Array.from(
+                new Set([
+                  ...Array.from({length: 11}, (_, i) => new Date().getFullYear() - 5 + i),
+                  selectedYear,
+                ])
+              )
+                .sort((a, b) => a - b)
+                .map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
             </select>
           </div>
         </div>
@@ -754,19 +794,29 @@ export default function MonthlySalarySettingsView({
               </label>
             </div>
 
+            {cleanupError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {cleanupError}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-3">
               <button
                 type="button"
-                onClick={() => setCleanupModalOpen(false)}
+                onClick={() => {
+                  setCleanupModalOpen(false);
+                  setCleanupError('');
+                }}
                 className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 {isEn ? 'Cancel' : 'বাতিল'}
               </button>
               <button
                 type="button"
-                disabled={cleaningUp || (!removeSummary && !removeAttendance && !removeAdjustments)}
+                disabled={cleaningUp || monthConfig.isLocked || (!removeSummary && !removeAttendance && !removeAdjustments)}
                 onClick={async () => {
                   setCleaningUp(true);
+                  setCleanupError('');
                   try {
                     const res = await apiFetch('/api/month-config/selective', {
                       method: 'DELETE',
@@ -779,15 +829,30 @@ export default function MonthlySalarySettingsView({
                         removeAdjustments,
                       }),
                     });
-                    if (res.ok) {
-                      setCleanupModalOpen(false);
-                      setMessage(
-                        isEn
-                          ? 'Selected monthly records deleted successfully.'
-                          : 'নির্বাচিত মাসিক রেকর্ড সফলভাবে মুছে ফেলা হয়েছে।'
+                    const data = (await res.json().catch(() => ({}))) as {error?: string};
+                    if (!res.ok) {
+                      setCleanupError(
+                        data.error ||
+                          (isEn
+                            ? 'Failed to delete selected monthly records.'
+                            : 'নির্বাচিত মাসিক রেকর্ড মুছে ফেলা যায়নি।')
                       );
-                      await onRefresh();
+                      return;
                     }
+                    setCleanupModalOpen(false);
+                    setCleanupError('');
+                    setMessage(
+                      isEn
+                        ? 'Selected monthly records deleted successfully.'
+                        : 'নির্বাচিত মাসিক রেকর্ড সফলভাবে মুছে ফেলা হয়েছে।'
+                    );
+                    await onRefresh();
+                  } catch {
+                    setCleanupError(
+                      isEn
+                        ? 'Network error while deleting monthly records.'
+                        : 'নেটওয়ার্ক ত্রুটি: মাসিক রেকর্ড মুছে ফেলা যায়নি।'
+                    );
                   } finally {
                     setCleaningUp(false);
                   }
@@ -839,8 +904,16 @@ export default function MonthlySalarySettingsView({
 
           <button
             type="button"
+            disabled={monthConfig.isLocked}
+            title={
+              monthConfig.isLocked
+                ? isEn
+                  ? 'Unlock this month first before clearing records'
+                  : 'রেকর্ড মুছতে হলে আগে মাসটি আনলক করুন'
+                : undefined
+            }
             onClick={() => setCleanupModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700 hover:bg-rose-100 whitespace-nowrap self-start sm:self-auto"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap self-start sm:self-auto"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>
@@ -856,16 +929,34 @@ export default function MonthlySalarySettingsView({
               : 'এই মাসের জন্য এখনো কোনো পরিবর্তন লগ রেকর্ড হয়নি।'}
           </p>
         ) : (
-          <div className="divide-y divide-slate-100 text-xs">
-            {monthLogs.slice(0, 8).map((log) => (
-              <div key={log.id} className="flex items-center justify-between py-2 gap-4">
-                <span className="text-slate-800">{log.details}</span>
-                <span className="font-mono-num shrink-0 text-slate-400">
-                  {new Date(log.createdAt).toLocaleString(isEn ? 'en-US' : 'bn-BD')}
-                </span>
-              </div>
-            ))}
-          </div>
+          <>
+            <p className="mb-2 text-[11px] text-slate-500">
+              {isEn
+                ? 'Showing up to latest 50 changes for this month.'
+                : 'এই মাসের সর্বশেষ ৫০টি পরিবর্তন প্রদর্শিত হচ্ছে।'}
+            </p>
+            <div className="divide-y divide-slate-100 text-xs">
+              {monthLogPagination.pagedItems.map((log) => (
+                <div key={log.id} className="flex items-center justify-between py-2 gap-4">
+                  <span className="text-slate-800">{log.details}</span>
+                  <span className="font-mono-num shrink-0 text-slate-400">
+                    {new Date(log.createdAt).toLocaleString(isEn ? 'en-US' : 'bn-BD')}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <TablePagination
+              page={monthLogPagination.page}
+              pageSize={monthLogPagination.pageSize}
+              totalItems={monthLogPagination.totalItems}
+              totalPages={monthLogPagination.totalPages}
+              startIndex={monthLogPagination.startIndex}
+              endIndex={monthLogPagination.endIndex}
+              onPageChange={monthLogPagination.setPage}
+              onPageSizeChange={monthLogPagination.setPageSize}
+              isEn={isEn}
+            />
+          </>
         )}
       </div>
     </div>

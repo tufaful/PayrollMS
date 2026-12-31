@@ -18,6 +18,9 @@ interface SearchableWorkerSelectProps {
   placeholder?: string;
   emptyLabel?: string;
   searchPlaceholder?: string;
+  allowEmpty?: boolean;
+  emptyOptionLabel?: string;
+  compact?: boolean;
   className?: string;
   menuAlign?: 'left' | 'right';
   ariaLabel?: string;
@@ -32,6 +35,9 @@ export default function SearchableWorkerSelect({
   placeholder,
   emptyLabel,
   searchPlaceholder,
+  allowEmpty = false,
+  emptyOptionLabel,
+  compact = false,
   className = '',
   menuAlign = 'left',
   ariaLabel,
@@ -39,6 +45,8 @@ export default function SearchableWorkerSelect({
   const isEn = language === 'en';
   const resolvedPlaceholder = placeholder ?? (isEn ? 'Select Employee' : 'শ্রমিক নির্বাচন করুন');
   const resolvedEmptyLabel = emptyLabel ?? (isEn ? 'No employees found' : 'কোনো কর্মী পাওয়া যায়নি');
+  const resolvedEmptyOptionLabel =
+    emptyOptionLabel ?? (isEn ? 'None / Unassigned' : 'নির্ধারিত নয়');
   const resolvedSearchPlaceholder =
     searchPlaceholder ??
     (isEn
@@ -55,7 +63,7 @@ export default function SearchableWorkerSelect({
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
 
-  const isDisabled = disabled || employees.length === 0;
+  const isDisabled = disabled || (!allowEmpty && employees.length === 0);
 
   const selectedEmployee = useMemo(
     () => employees.find((emp) => emp.employeeId === value) || null,
@@ -81,6 +89,13 @@ export default function SearchableWorkerSelect({
     });
   }, [employees, search]);
 
+  const showEmptyOption =
+    allowEmpty &&
+    (!search.trim() ||
+      resolvedEmptyOptionLabel.toLowerCase().includes(search.trim().toLowerCase()));
+  const emptyOffset = showEmptyOption ? 1 : 0;
+  const totalNavOptions = emptyOffset + filteredEmployees.length;
+
   useEffect(() => {
     if (!isOpen) return;
     if (search.trim()) {
@@ -88,8 +103,12 @@ export default function SearchableWorkerSelect({
       return;
     }
     const selectedIdx = filteredEmployees.findIndex((emp) => emp.employeeId === value);
-    setHighlightedIndex(selectedIdx >= 0 ? selectedIdx : 0);
-  }, [isOpen, search, filteredEmployees, value]);
+    if (selectedIdx >= 0) {
+      setHighlightedIndex(emptyOffset + selectedIdx);
+    } else {
+      setHighlightedIndex(0);
+    }
+  }, [isOpen, search, filteredEmployees, value, emptyOffset]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -161,21 +180,23 @@ export default function SearchableWorkerSelect({
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      if (filteredEmployees.length === 0) return;
-      setHighlightedIndex((prev) => (prev + 1) % filteredEmployees.length);
+      if (totalNavOptions === 0) return;
+      setHighlightedIndex((prev) => (prev + 1) % totalNavOptions);
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
-      if (filteredEmployees.length === 0) return;
-      setHighlightedIndex((prev) =>
-        prev - 1 < 0 ? filteredEmployees.length - 1 : prev - 1
-      );
+      if (totalNavOptions === 0) return;
+      setHighlightedIndex((prev) => (prev - 1 < 0 ? totalNavOptions - 1 : prev - 1));
       return;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      const chosen = filteredEmployees[highlightedIndex];
+      if (showEmptyOption && highlightedIndex === 0) {
+        handleSelect('');
+        return;
+      }
+      const chosen = filteredEmployees[highlightedIndex - emptyOffset];
       if (chosen) {
         handleSelect(chosen.employeeId);
       }
@@ -183,13 +204,15 @@ export default function SearchableWorkerSelect({
   };
 
   const triggerText =
-    employees.length === 0
+    employees.length === 0 && !allowEmpty
       ? resolvedEmptyLabel
       : selectedEmployee
         ? `${selectedEmployee.employeeId} — ${selectedEmployee.name}${
             selectedEmployee.status === 'Inactive' ? (isEn ? ' (Inactive)' : ' (নিষ্ক্রিয়)') : ''
           }`
-        : resolvedPlaceholder;
+        : allowEmpty && !value
+          ? resolvedEmptyOptionLabel
+          : resolvedPlaceholder;
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
@@ -210,13 +233,19 @@ export default function SearchableWorkerSelect({
           }
         }}
         onKeyDown={handleTriggerKeyDown}
-        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left text-xs sm:text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/20 ${
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-white text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/20 ${
+          compact
+            ? 'min-h-[34px] px-2.5 py-1.5 text-xs'
+            : 'min-h-[40px] px-3 py-2 text-xs sm:text-sm'
+        } ${
           isOpen
             ? 'border-teal-600 text-slate-900'
             : 'border-slate-200 text-slate-800 hover:border-slate-300'
         } disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 disabled:opacity-75`}
       >
-        <span className="truncate font-medium">{triggerText}</span>
+        <span className={`truncate ${selectedEmployee ? 'font-medium' : allowEmpty ? 'text-slate-600' : 'text-slate-500'}`}>
+          {triggerText}
+        </span>
         <ChevronDown
           className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
             isOpen ? 'rotate-180 text-teal-700' : ''
@@ -277,6 +306,30 @@ export default function SearchableWorkerSelect({
             aria-label={resolvedAriaLabel}
             className="max-h-64 overflow-y-auto py-1"
           >
+            {showEmptyOption && (
+              <button
+                ref={(el) => {
+                  optionRefs.current[0] = el;
+                }}
+                type="button"
+                role="option"
+                aria-selected={!value}
+                onMouseEnter={() => setHighlightedIndex(0)}
+                onClick={() => handleSelect('')}
+                className={`flex min-h-[40px] w-full items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-left text-xs sm:text-[13px] transition-colors ${
+                  highlightedIndex === 0
+                    ? 'bg-teal-50 text-teal-950'
+                    : !value
+                      ? 'bg-slate-50 text-slate-900'
+                      : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <span className="truncate italic font-medium">{resolvedEmptyOptionLabel}</span>
+                {!value && (
+                  <Check className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                )}
+              </button>
+            )}
             {filteredEmployees.length === 0 ? (
               <div className="px-3 py-6 text-center">
                 <p className="text-xs font-medium text-slate-600">{resolvedEmptyLabel}</p>
@@ -295,8 +348,9 @@ export default function SearchableWorkerSelect({
               </div>
             ) : (
               filteredEmployees.map((emp, idx) => {
+                const navIdx = emptyOffset + idx;
                 const isSelected = emp.employeeId === value;
-                const isHighlighted = idx === highlightedIndex;
+                const isHighlighted = navIdx === highlightedIndex;
                 const metaParts = [emp.department, emp.designation].filter(
                   (part): part is string => Boolean(part && part.trim())
                 );
@@ -304,12 +358,12 @@ export default function SearchableWorkerSelect({
                   <button
                     key={emp.employeeId}
                     ref={(el) => {
-                      optionRefs.current[idx] = el;
+                      optionRefs.current[navIdx] = el;
                     }}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
+                    onMouseEnter={() => setHighlightedIndex(navIdx)}
                     onClick={() => handleSelect(emp.employeeId)}
                     className={`flex min-h-[44px] w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors ${
                       isHighlighted

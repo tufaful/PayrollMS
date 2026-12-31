@@ -34,6 +34,7 @@ import {
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
 import HelpTooltip from './HelpTooltip';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 
 interface SettingsShiftsTabProps {
   shifts: ShiftDefinition[];
@@ -110,6 +111,10 @@ export default function SettingsShiftsTab({
   const [bulkApplyToCurrentMonth, setBulkApplyToCurrentMonth] = useState(true);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [bulkError, setBulkError] = useState('');
+
+  useEscapeKey(shiftModalOpen && !shiftSaving, () => setShiftModalOpen(false));
+  useEscapeKey(Boolean(viewMembersShift), () => setViewMembersShift(null));
+  useEscapeKey(bulkModalOpen && !bulkSaving, () => setBulkModalOpen(false));
 
   const activeEmployees = useMemo(
     () => employees.filter((e) => e.status === 'Active'),

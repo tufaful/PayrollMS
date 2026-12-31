@@ -491,11 +491,18 @@ export default function WorkerAttendanceListView({
                     onChange={(e) => setYear(Number(e.target.value))}
                     className="font-mono-num rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
                   >
-                    {[2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030].map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
+                    {Array.from(
+                      new Set([
+                        ...Array.from({length: 11}, (_, i) => new Date().getFullYear() - 5 + i),
+                        year,
+                      ])
+                    )
+                      .sort((a, b) => a - b)
+                      .map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
                   </select>
                 </div>
               </div>

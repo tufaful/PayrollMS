@@ -40,7 +40,6 @@ import {
 } from '../shared/formatters';
 import {
   calculateGrossSalary,
-  IDLE_TIMEOUT_OPTIONS,
   type AppLanguage,
   type AppSettings,
   type AuditLog,
@@ -63,6 +62,7 @@ import {
 import ConfirmDialog from './ConfirmDialog';
 import MonthlySalarySettingsView from './MonthlySalarySettingsView';
 import SettingsBankingTab from './SettingsBankingTab';
+import SettingsComplianceTab from './SettingsComplianceTab';
 import SettingsShiftsTab from './SettingsShiftsTab';
 import UserManagementTab from './UserManagementTab';
 
@@ -98,6 +98,7 @@ interface SettingsViewProps {
   onGoToBackup: () => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
   onTabChange?: (tab: SettingsTab) => void;
+  onCurrentUserUpdated?: (updatedUser: AuthUser) => void;
 }
 
 interface GradeFormState {
@@ -145,6 +146,7 @@ export default function SettingsView({
   onGoToBackup,
   onOpenEmployeeProfile,
   onTabChange,
+  onCurrentUserUpdated,
 }: SettingsViewProps) {
   const isEn = settings.language === 'en';
   const currSym = getCurrencySymbol(settings.currency, settings.currencySymbol);
@@ -320,7 +322,6 @@ export default function SettingsView({
         currency: cleanCurrency,
         currencySymbol: (form.currencySymbol || '').trim(),
         language: form.language,
-        idleTimeoutMinutes: form.idleTimeoutMinutes ?? 15,
       };
       const res = await apiFetch('/api/settings', {
         method: 'PUT',
@@ -339,6 +340,12 @@ export default function SettingsView({
           : 'প্রতিষ্ঠানের তথ্য, ভাষা ও মুদ্রা সেটিংস সফলভাবে সংরক্ষণ করা হয়েছে!'
       );
       await onRefresh();
+    } catch {
+      setErrorMsg(
+        isEn
+          ? 'Could not connect to the server while saving company preferences.'
+          : 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হওয়ায় তথ্য সংরক্ষণ করা যায়নি।'
+      );
     } finally {
       setSaving(false);
     }
@@ -437,6 +444,12 @@ export default function SettingsView({
         );
       }
       await onRefresh();
+    } catch {
+      setDefaultsError(
+        isEn
+          ? 'Could not connect to the server while saving payroll defaults.'
+          : 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হওয়ায় পেরোল নিয়ম সংরক্ষণ করা যায়নি।'
+      );
     } finally {
       setDefaultsSaving(false);
     }
@@ -925,8 +938,8 @@ export default function SettingsView({
     },
     {
       id: 'users',
-      label: isEn ? 'Users & Roles' : 'ইউজার ও রোল',
-      shortLabel: isEn ? 'Users & Roles' : 'ইউজার ও রোল',
+      label: isEn ? 'Users, Roles & Security' : 'ইউজার, রোল ও সিকিউরিটি',
+      shortLabel: isEn ? 'Security' : 'সিকিউরিটি',
       icon: Users,
     },
   ];
@@ -2130,38 +2143,6 @@ export default function SettingsView({
                 className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
               />
             </div>
-
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700">
-                {isEn
-                  ? 'Auto-Logout on Inactivity (Security Timeout)'
-                  : 'নিষ্ক্রিয়তায় স্বয়ংক্রিয় লগআউট সময় (সিকিউরিটি টাইমআউট)'}
-              </label>
-              <select
-                value={form.idleTimeoutMinutes ?? 15}
-                onChange={(e) =>
-                  setForm({...form, idleTimeoutMinutes: Number(e.target.value)})
-                }
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-              >
-                {IDLE_TIMEOUT_OPTIONS.map((mins) => (
-                  <option key={mins} value={mins}>
-                    {mins === 0
-                      ? isEn
-                        ? 'Disabled (Never auto-logout)'
-                        : 'বন্ধ (স্বয়ংক্রিয় লগআউট হবে না)'
-                      : isEn
-                        ? `${mins} minutes of inactivity`
-                        : `${mins} মিনিট নিষ্ক্রিয় থাকলে`}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1 text-[11px] text-slate-500">
-                {isEn
-                  ? 'Shows a 60-second countdown warning before automatically signing out inactive users.'
-                  : 'স্বয়ংক্রিয় লগআউটের আগে ৬০ সেকেন্ডের সতর্কতা পপ-আপ দেখানো হবে।'}
-              </p>
-            </div>
           </div>
 
           <div className="flex justify-end border-t border-slate-100 pt-4">
@@ -2454,6 +2435,12 @@ export default function SettingsView({
         </form>
       )}
 
+      {activeTab === 'payroll-defaults' && (
+        <div className="mt-6">
+          <SettingsComplianceTab settings={settings} onRefresh={onRefresh} />
+        </div>
+      )}
+
       {activeTab === 'banking' && canAccessSettingsTab(effectiveUser, 'banking') && (
         <SettingsBankingTab
           settings={settings}
@@ -2468,6 +2455,9 @@ export default function SettingsView({
           language={settings.language}
           currentUser={currentUser}
           departments={departments}
+          settings={settings}
+          onRefresh={onRefresh}
+          onCurrentUserUpdated={onCurrentUserUpdated}
         />
       )}
     </div>

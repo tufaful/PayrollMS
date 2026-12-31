@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Calendar,
   CalendarCheck,
+  CalendarDays,
   CalendarRange,
   CheckCircle2,
   CheckSquare,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
@@ -86,6 +88,7 @@ interface AttendanceViewProps {
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (tab: 'shifts') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
+  onOpenLeaves?: () => void;
 }
 
 type ClickMode = 'MODAL' | AttendanceStatus;
@@ -110,6 +113,7 @@ export default function AttendanceView({
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
+  onOpenLeaves,
 }: AttendanceViewProps) {
   const isEn = settings.language === 'en';
   const [activeSubTab, setActiveSubTab] = useState<AttendanceSubTab>('attendance');
@@ -125,6 +129,7 @@ export default function AttendanceView({
   const [bulkStatus, setBulkStatus] = useState<AttendanceStatus>('P');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [cellModalError, setCellModalError] = useState('');
   const [syncMsg, setSyncMsg] = useState('');
   const [punchImportOpen, setPunchImportOpen] = useState(false);
   const [attendanceImportOpen, setAttendanceImportOpen] = useState(false);
@@ -268,6 +273,8 @@ export default function AttendanceView({
     holidayOtHours: '0',
     manualOt: false,
   });
+
+  useEscapeKey(cellModal.open && !saving, () => setCellModal((prev) => ({...prev, open: false})));
 
   const days = useMemo(
     () => Array.from({length: calStats.totalCalendarDays}, (_, i) => i + 1),
@@ -961,6 +968,7 @@ export default function AttendanceView({
     }
 
     if (clickMode === 'MODAL') {
+      setCellModalError('');
       setCellModal({
         open: true,
         employee: emp,
@@ -1010,6 +1018,8 @@ export default function AttendanceView({
       if (appliedRange) {
         await fetchRangeReport(appliedRange.startDate, appliedRange.endDate);
       }
+    } catch {
+      setErrorMsg(isEn ? 'Network error while updating attendance.' : 'নেটওয়ার্ক ত্রুটি: হাজিরা আপডেট করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -1028,14 +1038,14 @@ export default function AttendanceView({
       holOt < 0 ||
       holOt > 24
     ) {
-      setErrorMsg(
+      setCellModalError(
         isEn ? 'OT hours must be between 0 and 24.' : 'OT ঘণ্টা ০ থেকে ২৪-এর মধ্যে হতে হবে।'
       );
       return;
     }
 
     setSaving(true);
-    setErrorMsg('');
+    setCellModalError('');
     try {
       const res = await apiFetch('/api/attendance/cell', {
         method: 'PUT',
@@ -1053,7 +1063,7 @@ export default function AttendanceView({
       });
       const data = (await res.json()) as {error?: string};
       if (!res.ok) {
-        setErrorMsg(data.error || (isEn ? 'Failed to save changes.' : 'সংরক্ষণ ব্যর্থ হয়েছে।'));
+        setCellModalError(data.error || (isEn ? 'Failed to save changes.' : 'সংরক্ষণ ব্যর্থ হয়েছে।'));
         return;
       }
       setCellModal((prev) => ({...prev, open: false}));
@@ -1061,6 +1071,8 @@ export default function AttendanceView({
       if (appliedRange) {
         await fetchRangeReport(appliedRange.startDate, appliedRange.endDate);
       }
+    } catch {
+      setCellModalError(isEn ? 'Network error while saving changes.' : 'নেটওয়ার্ক ত্রুটি: পরিবর্তন সংরক্ষণ করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -1090,6 +1102,8 @@ export default function AttendanceView({
         return;
       }
       await onRefresh();
+    } catch {
+      setErrorMsg(isEn ? 'Network error during bulk update.' : 'নেটওয়ার্ক ত্রুটি: বাল্ক আপডেট ব্যর্থ হয়েছে।');
     } finally {
       setSaving(false);
     }
@@ -1120,6 +1134,8 @@ export default function AttendanceView({
         return;
       }
       await onRefresh();
+    } catch {
+      setErrorMsg(isEn ? 'Network error while updating employee attendance.' : 'নেটওয়ার্ক ত্রুটি: হাজিরা আপডেট ব্যর্থ হয়েছে।');
     } finally {
       setSaving(false);
     }
@@ -1160,6 +1176,8 @@ export default function AttendanceView({
           : `রোস্টার সিঙ্ক সম্পন্ন: ${data.updatedAttendanceCells || 0}টি হাজিরা ছুটি/উপস্থিতি এবং ${data.updatedNightEmployees || 0} জন কর্মীর নাইট ভাতা আপডেট হয়েছে।`
       );
       await onRefresh();
+    } catch {
+      setErrorMsg(isEn ? 'Network error while syncing from roster.' : 'নেটওয়ার্ক ত্রুটি: রোস্টার সিঙ্ক ব্যর্থ হয়েছে।');
     } finally {
       setSaving(false);
     }
@@ -1407,7 +1425,18 @@ export default function AttendanceView({
           </button>
         </div>
 
-        <div className="w-full lg:w-auto">
+        <div className="w-full lg:w-auto flex flex-wrap items-center justify-between lg:justify-end gap-2">
+          {onOpenLeaves && (
+            <button
+              type="button"
+              onClick={onOpenLeaves}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 transition-colors"
+              title={isEn ? 'Open Leave Management & Approvals' : 'ছুটির আবেদন ও ব্যালেন্স মডিউলে যান'}
+            >
+              <CalendarDays className="h-3.5 w-3.5 text-teal-700" />
+              <span>{isEn ? 'Leave Requests' : 'ছুটির আবেদন'}</span>
+            </button>
+          )}
           {activeSubTab === 'attendance' ? (
             <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <button
@@ -2377,7 +2406,8 @@ export default function AttendanceView({
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-3 w-3 rounded-sm border border-orange-300 bg-orange-100" />
-              <strong>L</strong> = {isEn ? 'Late' : 'বিলম্ব (Late)'}
+              <strong>{isEn ? 'L<m> (e.g. L15)' : 'L<মি.> (যেমন L15)'}</strong> ={' '}
+              {isEn ? 'Late (Orange)' : 'বিলম্ব (কমলা)'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-3 w-3 rounded-sm border border-rose-300 bg-rose-100" />
@@ -2393,7 +2423,7 @@ export default function AttendanceView({
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-3 w-3 rounded-sm border border-indigo-300 bg-indigo-100" />
-              <strong>L</strong> = {isEn ? 'Paid Leave' : 'সবেতন ছুটি'}
+              <strong>L</strong> = {isEn ? 'Paid Leave (Indigo)' : 'সবেতন ছুটি (নীল)'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-3 w-3 rounded-sm border border-violet-300 bg-violet-100" />
@@ -2433,6 +2463,11 @@ export default function AttendanceView({
 
             <form onSubmit={handleSaveCellModal} className="flex min-h-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                {cellModalError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {cellModalError}
+                  </div>
+                )}
                 {cellModalRoster && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
                     <span className="font-semibold text-slate-600">

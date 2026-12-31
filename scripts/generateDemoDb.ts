@@ -371,12 +371,18 @@ async function generateDemoDatabase() {
     dashboard: 'view',
     employees: 'view',
     attendance: 'manage',
+    leaves: 'view',
     overtime: 'manage',
     bonus: 'none',
+    loans: 'none',
+    increments: 'none',
+    settlements: 'none',
     payroll: 'none',
     reports: 'view',
     organization: 'none',
     system: 'none',
+    users_security: 'none',
+    backup: 'none',
   };
 
   db.prepare(

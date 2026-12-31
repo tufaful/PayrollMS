@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import {useMemo, useRef, useState, type ChangeEvent} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {
   readSpreadsheetWorkbook,
   type ParsedSpreadsheetWorkbook,
@@ -68,6 +69,8 @@ export default function OtImportModal({
   const [conflictMode, setConflictMode] = useState<PayrollConflictMode>('overwrite');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEscapeKey(open && !submitting, onClose);
 
   const monthLabel = useMemo(
     () => formatMonthLabel(monthConfig.year, monthConfig.month, settings.language),

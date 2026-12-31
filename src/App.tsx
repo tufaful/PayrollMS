@@ -1,12 +1,14 @@
 import {
+  Banknote,
   BarChart3,
   Calendar,
   CalendarCheck,
+  CalendarDays,
   Clock,
   Database,
+  FileCheck2,
   FileSpreadsheet,
   Gift,
-  KeyRound,
   LayoutDashboard,
   Lock,
   LockOpen,
@@ -15,6 +17,8 @@ import {
   Receipt,
   RefreshCw,
   Settings,
+  TrendingUp,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -28,12 +32,17 @@ import GlobalEmployeeProfileOverlay, {
 } from './components/GlobalEmployeeProfileOverlay';
 import ReauthModal from './components/ReauthModal';
 import {type SettingsTab} from './components/SettingsView';
+import UnifiedUserAccountModal from './components/UnifiedUserAccountModal';
 
 const DashboardView = lazy(() => import('./components/DashboardView'));
 const EmployeeManagementView = lazy(() => import('./components/EmployeeManagementView'));
 const AttendanceView = lazy(() => import('./components/AttendanceView'));
+const LeaveManagementView = lazy(() => import('./components/LeaveManagementView'));
 const OtManagementView = lazy(() => import('./components/OtManagementView'));
 const BonusManagementView = lazy(() => import('./components/BonusManagementView'));
+const LoanManagementView = lazy(() => import('./components/LoanManagementView'));
+const IncrementManagementView = lazy(() => import('./components/IncrementManagementView'));
+const SettlementManagementView = lazy(() => import('./components/SettlementManagementView'));
 const SalarySheetView = lazy(() => import('./components/SalarySheetView'));
 const SalarySlipView = lazy(() => import('./components/SalarySlipView'));
 const ReportsView = lazy(() => import('./components/ReportsView'));
@@ -42,7 +51,11 @@ const BackupRestoreView = lazy(() => import('./components/BackupRestoreView'));
 import {BENGALI_MONTHS, ENGLISH_MONTHS, setActiveCustomCurrencySymbol} from './shared/formatters';
 import {
   calculateEmployeeSalary,
+  computeLoanDeductionForMonth,
+  computeRecurringTotalsForMonth,
+  getMonthKey,
   hasModulePermission,
+  round2,
   type AppSettings,
   type AttendanceRecord,
   type AuditLog,
@@ -51,10 +64,22 @@ import {
   type Department,
   type Designation,
   type Employee,
+  type EmployeeDocumentSummary,
+  type EmployeeIncrementRecord,
+  type EmployeeLeaveBalance,
+  type EmployeeLoan,
+  type EmployeeRecurringItem,
+  type EmployeeSettlement,
+  type LeaveCredit,
+  type LeaveQuotaConfig,
+  type LeaveRequest,
+  type LeaveTypeDefinition,
   type MonthConfig,
   type MonthlyAdjustment,
   type PaymentMethodDefinition,
+  type PfLedgerEntry,
   type RosterEntry,
+  type SalaryArrear,
   type SalaryDisbursement,
   type SalaryGrade,
   type ShiftDefinition,
@@ -95,6 +120,18 @@ interface BootstrapResponse {
   rosterEntries: RosterEntry[];
   adjustments: MonthlyAdjustment[];
   disbursements?: SalaryDisbursement[];
+  loans?: EmployeeLoan[];
+  leaveQuota?: LeaveQuotaConfig;
+  leaveRequests?: LeaveRequest[];
+  leaveBalances?: EmployeeLeaveBalance[];
+  leaveTypes?: LeaveTypeDefinition[];
+  leaveCredits?: LeaveCredit[];
+  recurringItems?: EmployeeRecurringItem[];
+  salaryArrears?: SalaryArrear[];
+  pfLedger?: PfLedgerEntry[];
+  employeeDocumentSummary?: EmployeeDocumentSummary[];
+  increments?: EmployeeIncrementRecord[];
+  settlements?: EmployeeSettlement[];
   auditLogs: AuditLog[];
 }
 
@@ -118,7 +155,7 @@ export default function App() {
   });
   const [authError, setAuthError] = useState('');
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [selfAccountModalOpen, setSelfAccountModalOpen] = useState(false);
   const [logoutNotice, setLogoutNotice] = useState('');
   const [reauthRequest, setReauthRequest] = useState<{
     actionLabel?: string;
@@ -156,7 +193,7 @@ export default function App() {
       setCurrentUser(null);
       setData(null);
       setProfileEmployeeId(null);
-      setChangePasswordOpen(false);
+      setSelfAccountModalOpen(false);
       setIdleCountdownSeconds(null);
       inIdleWarningRef.current = false;
       setReauthRequest((prev) => {
@@ -340,8 +377,36 @@ export default function App() {
       adjByEmp.set(adj.employeeId, adj);
     }
 
-    return activeEmployees.map((emp, idx) =>
-      calculateEmployeeSalary(
+    const monthKey = getMonthKey(data.monthConfig.year, data.monthConfig.month);
+    const loanDedByEmp = new Map<string, number>();
+    for (const loan of data.loans || []) {
+      const calc = computeLoanDeductionForMonth(loan, monthKey, loan.repayments || []);
+      if (calc.amount > 0) {
+        loanDedByEmp.set(
+          loan.employeeId,
+          round2((loanDedByEmp.get(loan.employeeId) || 0) + calc.amount)
+        );
+      }
+    }
+
+    const arrearByEmp = new Map<string, number>();
+    for (const arr of data.salaryArrears || []) {
+      const applies =
+        (arr.status === 'pending' && arr.targetMonthKey <= monthKey) ||
+        (arr.status === 'posted' && arr.targetMonthKey === monthKey);
+      if (applies && arr.amount > 0) {
+        arrearByEmp.set(
+          arr.employeeId,
+          round2((arrearByEmp.get(arr.employeeId) || 0) + arr.amount)
+        );
+      }
+    }
+
+    const allRecurring = data.recurringItems || [];
+
+    return activeEmployees.map((emp, idx) => {
+      const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
+      return calculateEmployeeSalary(
         idx + 1,
         emp,
         data.monthConfig,
@@ -350,17 +415,28 @@ export default function App() {
         {
           rosterEntries: data.rosterEntries || [],
           shifts: data.shifts || [],
+          loanDeduction: loanDedByEmp.get(emp.employeeId) || 0,
+          recurringAllowance: recTotals.recurringAllowance,
+          recurringDeduction: recTotals.recurringDeduction,
+          arrearAmount: arrearByEmp.get(emp.employeeId) || 0,
+          taxConfig: data.settings.taxConfig,
+          pfConfig: data.settings.pfConfig,
+          latePolicyConfig: data.settings.latePolicyConfig,
         }
-      )
-    );
+      );
+    });
   }, [data]);
 
   const allNavItems: {id: NavTab; labelBn: string; labelEn: string; icon: typeof LayoutDashboard}[] = [
     {id: 'dashboard', labelBn: 'ড্যাশবোর্ড', labelEn: 'Dashboard', icon: LayoutDashboard},
     {id: 'employees', labelBn: 'কর্মী ব্যবস্থাপনা', labelEn: 'Employee Management', icon: Users},
     {id: 'attendance', labelBn: 'দৈনিক হাজিরা', labelEn: 'Attendance', icon: CalendarCheck},
+    {id: 'leaves', labelBn: 'ছুটি ব্যবস্থাপনা', labelEn: 'Leave Management', icon: CalendarDays},
     {id: 'ot', labelBn: 'ওভারটাইম হিসাব', labelEn: 'OT Management', icon: Clock},
     {id: 'bonus', labelBn: 'বোনাস ও ভাতা', labelEn: 'Bonus Management', icon: Gift},
+    {id: 'loans', labelBn: 'অগ্রিম ও লোন', labelEn: 'Advance & Loans', icon: Banknote},
+    {id: 'increments', labelBn: 'বেতন বৃদ্ধি ও পদোন্নতি', labelEn: 'Increments & Promotions', icon: TrendingUp},
+    {id: 'settlements', labelBn: 'চূড়ান্ত হিসাব (F&F)', labelEn: 'Full & Final Settlement', icon: FileCheck2},
     {id: 'salary-sheet', labelBn: 'বেতন শিট', labelEn: 'Salary Sheet', icon: FileSpreadsheet},
     {id: 'salary-slip', labelBn: 'বেতন স্লিপ', labelEn: 'Salary Slip', icon: Receipt},
     {id: 'reports', labelBn: 'রিপোর্ট ও এক্সপোর্ট', labelEn: 'Reports', icon: BarChart3},
@@ -386,8 +462,16 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
-  const handleOpenPayslip = (empId: string) => {
+  const handleOpenPayslip = (empId: string, year?: number, month?: number) => {
     if (!currentUser || !canAccessNavTab(currentUser, 'salary-slip')) return;
+    if (
+      typeof year === 'number' &&
+      typeof month === 'number' &&
+      (year !== selectedYear || month !== selectedMonth)
+    ) {
+      setSelectedYear(year);
+      setSelectedMonth(month);
+    }
     setPayslipEmpId(empId);
     setActiveTab('salary-slip');
   };
@@ -414,7 +498,7 @@ export default function App() {
       setCurrentUser(null);
       setData(null);
       setProfileEmployeeId(null);
-      setChangePasswordOpen(false);
+      setSelfAccountModalOpen(false);
       lastRevisionRef.current = null;
       refreshAuthStatus();
     },
@@ -680,11 +764,18 @@ export default function App() {
                     onChange={(e) => setSelectedYear(Number(e.target.value))}
                     className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:text-sm"
                   >
-                    {[2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030].map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
+                    {Array.from(
+                      new Set([
+                        ...Array.from({length: 11}, (_, i) => new Date().getFullYear() - 5 + i),
+                        selectedYear,
+                      ])
+                    )
+                      .sort((a, b) => a - b)
+                      .map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
                   </select>
 
                   {data?.monthConfig && (() => {
@@ -770,38 +861,71 @@ export default function App() {
               </button>
             </div>
 
-            <div className="hidden md:flex items-center gap-2 border-l border-slate-200 pl-3 text-xs text-slate-600 whitespace-nowrap">
-              <span className="font-semibold text-slate-800 max-w-[140px] truncate">
-                {currentUser.displayName}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{roleLabel}</span>
-              {deptScopeText && (
-                <>
+            {currentUser.id > 0 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSelfAccountModalOpen(true)}
+                  title={
+                    isEn
+                      ? 'Open your account, password, 2FA, and sessions'
+                      : 'আপনার অ্যাকাউন্ট, পাসওয়ার্ড, ২এফএ ও সেশন খুলুন'
+                  }
+                  aria-label={
+                    isEn
+                      ? 'Open your account and security settings'
+                      : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
+                  }
+                  className="hidden md:inline-flex items-center gap-2 border-l border-slate-200 pl-3 pr-2 py-1 rounded-r-lg text-xs text-slate-600 whitespace-nowrap hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+                >
+                  <User className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                  <span className="font-semibold text-slate-800 max-w-[140px] truncate">
+                    {currentUser.displayName}
+                  </span>
                   <span aria-hidden="true">·</span>
-                  <span className="text-slate-500">{deptScopeText}</span>
-                </>
-              )}
-            </div>
-
-            {currentUser.id > 0 && (
-              <button
-                type="button"
-                onClick={() => setChangePasswordOpen(true)}
-                title={
-                  isEn
-                    ? 'Account Security (Password & 2FA)'
-                    : 'অ্যাকাউন্ট নিরাপত্তা (পাসওয়ার্ড ও ২এফএ)'
-                }
-                aria-label={
-                  isEn
-                    ? 'Account Security (Password & 2FA)'
-                    : 'অ্যাকাউন্ট নিরাপত্তা (পাসওয়ার্ড ও ২এফএ)'
-                }
-                className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
-              >
-                <KeyRound className="h-4 w-4" />
-              </button>
+                  <span>{roleLabel}</span>
+                  {deptScopeText && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-slate-500">{deptScopeText}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelfAccountModalOpen(true)}
+                  title={
+                    isEn
+                      ? `${currentUser.displayName} — Account & Security`
+                      : `${currentUser.displayName} — অ্যাকাউন্ট ও নিরাপত্তা`
+                  }
+                  aria-label={
+                    isEn
+                      ? 'Open your account and security settings'
+                      : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
+                  }
+                  className="inline-flex md:hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+                >
+                  <User className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                  <span className="hidden sm:inline max-w-[100px] truncate">
+                    {currentUser.displayName}
+                  </span>
+                </button>
+              </>
+            ) : (
+              <div className="hidden md:flex items-center gap-2 border-l border-slate-200 pl-3 text-xs text-slate-600 whitespace-nowrap">
+                <span className="font-semibold text-slate-800 max-w-[140px] truncate">
+                  {currentUser.displayName}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{roleLabel}</span>
+                {deptScopeText && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-slate-500">{deptScopeText}</span>
+                  </>
+                )}
+              </div>
             )}
 
             <button
@@ -900,6 +1024,27 @@ export default function App() {
                   }
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
+                  onOpenPayslip={canAccessNavTab(currentUser, 'salary-slip') ? handleOpenPayslip : undefined}
+                  onOpenLeaves={
+                    canAccessNavTab(currentUser, 'leaves')
+                      ? () => handleSelectNav('leaves')
+                      : undefined
+                  }
+                  onOpenLoans={
+                    canAccessNavTab(currentUser, 'loans')
+                      ? () => handleSelectNav('loans')
+                      : undefined
+                  }
+                  onOpenIncrements={
+                    canAccessNavTab(currentUser, 'increments')
+                      ? () => handleSelectNav('increments')
+                      : undefined
+                  }
+                  onOpenSettlements={
+                    canAccessNavTab(currentUser, 'settlements')
+                      ? () => handleSelectNav('settlements')
+                      : undefined
+                  }
                 />
               )}
               {activeTab === 'attendance' && canAccessNavTab(currentUser, 'attendance') && (
@@ -922,6 +1067,36 @@ export default function App() {
                       setActiveTab('settings');
                     }
                   }}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                  onOpenLeaves={
+                    canAccessNavTab(currentUser, 'leaves')
+                      ? () => handleSelectNav('leaves')
+                      : undefined
+                  }
+                />
+              )}
+              {activeTab === 'leaves' && canAccessNavTab(currentUser, 'leaves') && (
+                <LeaveManagementView
+                  settings={data.settings}
+                  employees={data.employees}
+                  selectedYear={selectedYear}
+                  quota={
+                    data.leaveQuota || {
+                      year: selectedYear,
+                      annualQuota: 18,
+                      casualQuota: 10,
+                      sickQuota: 14,
+                    }
+                  }
+                  requests={data.leaveRequests || []}
+                  balances={data.leaveBalances || []}
+                  leaveTypes={data.leaveTypes || []}
+                  leaveCredits={data.leaveCredits || []}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'leaves', 'manage')
+                  }
+                  onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
               )}
@@ -957,13 +1132,66 @@ export default function App() {
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
               )}
+              {activeTab === 'loans' && canAccessNavTab(currentUser, 'loans') && (
+                <LoanManagementView
+                  settings={data.settings}
+                  employees={data.employees}
+                  monthConfig={data.monthConfig}
+                  loans={data.loans || []}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'loans', 'manage')
+                  }
+                  onRefresh={fetchData}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'increments' && canAccessNavTab(currentUser, 'increments') && (
+                <IncrementManagementView
+                  settings={data.settings}
+                  employees={data.employees}
+                  departments={data.departments}
+                  designations={data.designations}
+                  salaryGrades={data.salaryGrades || []}
+                  increments={data.increments || []}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'increments', 'manage')
+                  }
+                  onRefresh={fetchData}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'settlements' && canAccessNavTab(currentUser, 'settlements') && (
+                <SettlementManagementView
+                  settings={data.settings}
+                  employees={data.employees}
+                  settlements={data.settlements || []}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'settlements', 'manage')
+                  }
+                  onRefresh={fetchData}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
               {activeTab === 'salary-sheet' && canAccessNavTab(currentUser, 'salary-sheet') && (
                 <SalarySheetView
                   settings={data.settings}
                   monthConfig={data.monthConfig}
                   salaryRows={salaryRows}
+                  employees={data.employees}
                   shifts={data.shifts || []}
                   rosterEntries={data.rosterEntries || []}
+                  paymentMethods={data.paymentMethods || []}
+                  recurringItems={data.recurringItems || []}
+                  salaryArrears={data.salaryArrears || []}
+                  pfLedger={data.pfLedger || []}
+                  canManagePayroll={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'payroll', 'manage')
+                  }
+                  onRefresh={fetchData}
                   onOpenPayslip={handleOpenPayslip}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -993,6 +1221,15 @@ export default function App() {
                   paymentMethods={data.paymentMethods || []}
                   companyPaymentAccounts={data.companyPaymentAccounts || []}
                   disbursements={data.disbursements || []}
+                  loans={data.loans || []}
+                  leaveBalances={data.leaveBalances || []}
+                  leaveRequests={data.leaveRequests || []}
+                  increments={data.increments || []}
+                  settlements={data.settlements || []}
+                  recurringItems={data.recurringItems || []}
+                  salaryArrears={data.salaryArrears || []}
+                  pfLedger={data.pfLedger || []}
+                  employeeDocumentSummary={data.employeeDocumentSummary || []}
                   userRole={currentUser.role}
                   currentUser={currentUser}
                   onRefresh={fetchData}
@@ -1030,6 +1267,7 @@ export default function App() {
                   onGoToBackup={() => handleSelectNav('backup')}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                   onTabChange={setSettingsSubTab}
+                  onCurrentUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
                 />
               )}
               {activeTab === 'backup' && canAccessNavTab(currentUser, 'backup') && (
@@ -1055,6 +1293,11 @@ export default function App() {
           salaryGrades={data.salaryGrades || []}
           shifts={data.shifts || []}
           paymentMethods={data.paymentMethods || []}
+          loans={data.loans || []}
+          leaveBalances={data.leaveBalances || []}
+          leaveRequests={data.leaveRequests || []}
+          increments={data.increments || []}
+          settlements={data.settlements || []}
           defaultYear={selectedYear}
           defaultMonth={selectedMonth}
           userRole={currentUser.role}
@@ -1064,21 +1307,23 @@ export default function App() {
           onRefresh={fetchData}
           onOpenPayslip={canAccessNavTab(currentUser, 'salary-slip') ? handleOpenPayslip : undefined}
           onSubViewChange={setProfileOverlaySubView}
+          onNavigateTab={(tab) => {
+            if (canAccessNavTab(currentUser, tab)) {
+              handleSelectNav(tab);
+            }
+          }}
         />
       )}
 
-      <ChangePasswordModal
-        open={changePasswordOpen}
+      <UnifiedUserAccountModal
+        open={selfAccountModalOpen && currentUser.id > 0}
         language={lang}
-        username={currentUser.username}
         currentUser={currentUser}
-        onClose={() => setChangePasswordOpen(false)}
-        onPasswordChanged={(_newToken, updatedUser) => {
-          setCurrentUser(updatedUser);
-        }}
-        onUserUpdated={(updatedUser) => {
-          setCurrentUser(updatedUser);
-        }}
+        targetUser={currentUser}
+        initialTab="security"
+        onClose={() => setSelfAccountModalOpen(false)}
+        onCurrentUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
+        onSignOut={() => handleSignOut('user')}
       />
 
       <ReauthModal

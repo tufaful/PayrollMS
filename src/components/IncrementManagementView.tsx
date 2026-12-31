@@ -12,7 +12,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import {useMemo, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import {formatBDT} from '../shared/formatters';
@@ -24,6 +24,7 @@ import {
   type Designation,
   type Employee,
   type EmployeeIncrementRecord,
+  type EmployeeModuleDeepLink,
   type IncrementChangeType,
   type IncrementStatus,
   type SalaryGrade,
@@ -42,6 +43,7 @@ interface IncrementManagementViewProps {
   salaryGrades: SalaryGrade[];
   increments: EmployeeIncrementRecord[];
   canManage: boolean;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh: () => Promise<void> | void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -61,6 +63,7 @@ export default function IncrementManagementView({
   salaryGrades,
   increments,
   canManage,
+  deepLink = null,
   onRefresh,
   onOpenEmployeeProfile,
 }: IncrementManagementViewProps) {
@@ -69,6 +72,11 @@ export default function IncrementManagementView({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | IncrementChangeType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | IncrementStatus>('all');
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'increments' || !deepLink.employeeId) return;
+    setSearch(deepLink.employeeId);
+  }, [deepLink]);
   const [feedback, setFeedback] = useState<{type: 'success' | 'error'; text: string} | null>(null);
   const [busy, setBusy] = useState(false);
 

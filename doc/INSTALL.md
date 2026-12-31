@@ -1,50 +1,47 @@
-# Installation & Deployment Guide
+# Setup & Installation Guide
 
-This guide walks administrators and office IT operators through installing, configuring, and launching the **Corporate HR, Attendance & Payroll Management System** on a local computer, office network (LAN), Docker container, Linux server, or cloud host.
+This guide explains how to install and start the **Corporate HR, Attendance & Payroll Management System** on an office computer, local network, Docker, Linux server, or cloud host. We kept every step clear so you can follow along even if you are not a software developer.
 
-Once installed, share the step-by-step A-to-Z User Handbooks with your HR, Accounts, and Payroll operators:
-- **English Edition:** [USER_GUIDE_EN.md](USER_GUIDE_EN.md)
-- **বাংলা সংস্করণ (Bengali Edition):** [USER_GUIDE_BN.md](USER_GUIDE_BN.md)
+After setup, share the everyday handbooks with your team:
+- **English User Guide:** [USER_GUIDE_EN.md](USER_GUIDE_EN.md)
+- **বাংলা ব্যবহারকারীর গাইড (Bengali):** [USER_GUIDE_BN.md](USER_GUIDE_BN.md)
 
-> **Storage Requirement:** All company, attendance, and payroll records are saved on disk (`data/payroll.db` by default). Always install on a computer, server, or cloud host with persistent file storage (stateless serverless platforms such as Vercel or Netlify are not supported).
+> **Where Your Data Lives:** All records are saved safely in a file called `data/payroll.db`, and uploaded employee documents are kept in `data/employee-documents/`. Always run the software on a computer or server that keeps files permanently. *(When you download a backup from inside the app, your uploaded employee documents are packed inside it automatically.)*
 
 ---
 
-## Table of Contents
+## Contents
 
-- [1. Before You Begin (Prerequisites)](#1-before-you-begin-prerequisites)
-- [2. Environment Settings (.env)](#2-environment-settings-env)
-- [3. Quick Local Setup & First-Time Onboarding](#3-quick-local-setup--first-time-onboarding)
-- [4. Production Deployment Options](#4-production-deployment-options)
-  - [4.1 Docker & Docker Compose (Recommended)](#41-docker--docker-compose-recommended)
-  - [4.2 Linux Server with PM2 & Nginx (Custom Domain + HTTPS)](#42-linux-server-with-pm2--nginx-custom-domain--https)
-  - [4.3 Office Server / Shared LAN PC](#43-office-server--shared-lan-pc)
+- [1. What You Need First](#1-what-you-need-first)
+- [2. Basic Settings File (`.env`)](#2-basic-settings-file-env)
+- [3. Quick Start on Your Computer & First Login](#3-quick-start-on-your-computer--first-login)
+- [4. Running It for Your Whole Office or Online](#4-running-it-for-your-whole-office-or-online)
+  - [4.1 Docker (Easiest for Servers)](#41-docker-easiest-for-servers)
+  - [4.2 Linux Server With Your Own Domain & HTTPS](#42-linux-server-with-your-own-domain--https)
+  - [4.3 Shared Office Computer (Same Wi-Fi / LAN)](#43-shared-office-computer-same-wi-fi--lan)
   - [4.4 Cloud Hosting (Railway, Render, Fly.io)](#44-cloud-hosting-railway-render-flyio)
-- [5. Automated Daily Server Backups](#5-automated-daily-server-backups)
-- [6. Troubleshooting & Health Checks](#6-troubleshooting--health-checks)
+- [5. Automatic Daily Backups (Optional)](#5-automatic-daily-backups-optional)
+- [6. Common Problems & Simple Fixes](#6-common-problems--simple-fixes)
 
 ---
 
-## 1. Before You Begin (Prerequisites)
+## 1. What You Need First
 
-- **Node.js `22.5.0` or newer** *(required for built-in SQLite storage)* — download from [nodejs.org](https://nodejs.org/)
-- **npm `9.0.0` or newer** *(included with Node.js)*
-- **Git** *(optional, for cloning updates cleanly)*
+- **Node.js `22.5.0` or newer** — download the installer from [nodejs.org](https://nodejs.org/). *(Not needed if you use Docker only.)*
+- **Git** *(optional)* — makes it easy to download updates later.
 
-Check your installed versions in a terminal/command prompt:
+To check your Node.js version, open your terminal or Command Prompt and type:
 
 ```bash
-node -v   # Must show v22.5.0 or higher
+node -v   # Should show v22.5.0 or higher
 npm -v
 ```
 
-*(If you plan to run via Docker Compose only, Docker includes the required Node.js version automatically.)*
-
 ---
 
-## 2. Environment Settings (.env)
+## 2. Basic Settings File (`.env`)
 
-Copy `.env.example` to `.env` in the project folder:
+Make a copy of `.env.example` and name it `.env`:
 
 ```bash
 # Linux / macOS / Git Bash
@@ -54,22 +51,22 @@ cp .env.example .env
 copy .env.example .env
 ```
 
-Open `.env` in a text editor and review the available settings:
+Open `.env` in Notepad (or any text editor). Here is what each line means in plain language:
 
-| Setting | What It Controls | Recommended Value |
+| Setting | What It Does | Recommended |
 | :--- | :--- | :--- |
-| `PORT` | Web port the software runs on | `3000` |
-| `NODE_ENV` | Mode (`development` or `production`) | `production` for live office use |
-| `SESSION_SECRET` | Signs auth/re-auth tokens and encrypts stored 2FA secrets (falls back to persistent DB keys if unset) | Generate a 64-character random key *(recommended in production)* |
-| `PAYROLL_DB_PATH` | Where your company database is saved | `data/payroll.db` (`/app/data/payroll.db` in Docker) |
-| `DEMO_DB_PATH` | Optional custom path to the standalone demo snapshot | Leave unset to use the included `samples/demo.db` |
-| `ADMIN_PASSCODE` | Optional fixed passcode login for `admin` (skips the initial Admin setup form while set) | Leave empty to create your own Admin username & password on screen |
-| `APP_URL` | Your live web address (optional) | e.g., `https://payroll.yourcompany.com` |
+| `PORT` | The port number used to open the software | `3000` |
+| `NODE_ENV` | `development` for testing, `production` for real daily use | `production` for live use |
+| `SESSION_SECRET` | A private secret key that keeps logins and 2FA safe | Generate a random key below |
+| `PAYROLL_DB_PATH` | Where your database file is saved | `data/payroll.db` |
+| `DEMO_DB_PATH` | Custom location for the demo data file (optional) | Leave blank to use `samples/demo.db` |
+| `ADMIN_PASSCODE` | Optional single passcode login instead of creating an Admin username/password | Leave blank (recommended) |
+| `APP_URL` | Your company web address (optional) | e.g., `https://payroll.yourcompany.com` |
 
 <a id="generate-session-secret"></a>
-### How to Generate `SESSION_SECRET` (Required for Live Use)
+### Creating a Private Secret Key (`SESSION_SECRET`)
 
-Run either command below once and paste the resulting string into `.env`:
+Run either command once, copy the random text it prints, and paste it after `SESSION_SECRET=` inside `.env`:
 
 ```bash
 # Works on Windows, macOS, and Linux
@@ -79,112 +76,111 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 openssl rand -hex 32
 ```
 
-Example `.env` for production:
+Example `.env` file for daily company use:
 
 ```env
 NODE_ENV=production
 PORT=3000
-SESSION_SECRET=paste_your_generated_64_character_hex_key_here
+SESSION_SECRET=paste_your_generated_random_key_here
 ```
 
 ---
 
-## 3. Quick Local Setup & First-Time Onboarding
+## 3. Quick Start on Your Computer & First Login
 
-1. **Download & Install Dependencies:**
+1. **Download the software and install its parts:**
    ```bash
    git clone https://github.com/tufaful/PayrollMS.git
    cd PayrollMS
-   npm install
+   npm install --legacy-peer-deps
    ```
+   *(Use `--legacy-peer-deps` so installation finishes cleanly without version warnings.)*
 
-2. **Start the Application:**
+2. **Start the software:**
    ```bash
    npm run dev
    ```
-   Once started, open **`http://localhost:3000`** in Chrome, Edge, or any modern browser.
+   Open **`http://localhost:3000`** in Chrome, Edge, or any modern browser.
 
-3. **Create Your Administrator Account:**
-   - On a brand-new installation (with `ADMIN_PASSCODE` empty), the **Create Initial Admin Account** form opens automatically.
-   - Choose your admin username, display name, and a strong password (at least 8 characters with letters and numbers).
+3. **Create Your First Admin Account:**
+   - The **Create Initial Admin Account** screen opens automatically.
+   - Type a username (for example, `admin`), a display name, and a strong password (at least 8 characters with letters and numbers).
 
-4. **Choose Demo Showcase or Fresh Clean Start (Onboarding Pop-Up):**
-   Because the software ships with **zero pre-seeded sample employees**, an onboarding pop-up appears the first time an Administrator signs in:
-   - **Load Demo Showcase (`demo.db`):** Loads `samples/demo.db` with 100 sample employees, company logo, Bank Advice signatories, 3 company Bank/MFS accounts, custom payment method & role, November 2026 (Locked & Paid), and December 2026 (Active & partially Paid) so you can explore every report and export immediately.
-   - **Skip & Start Fresh Clean:** Leaves employee, attendance, and payroll lists completely empty (`0` records) while keeping ready-to-use default departments, salary grades, shifts, and roles so you can set up your own organization right away.
+4. **Pick Demo Data or Start Fresh:**
+   The first time you sign in as Admin, a welcome window asks how you want to begin:
+   - **Load Demo Data (`demo.db`):** Loads `samples/demo.db` with 100 sample employees, company logo, Bank/MFS accounts, signatories, custom payment method & role, November 2026 (locked & paid), December 2026 (open & partially paid), plus sample leaves, loans, arrears, increments, PF entries, F&F settlements, and 6 sample PDF documents—perfect for exploring and staff training.
+   - **Skip & Start Fresh:** Starts with **zero employees** while keeping default departments, shifts, and salary grades ready for your own company.
 
-   > **Note:** You can switch anytime later! Under **Backup & Restore**, click **Load Demo Showcase (`demo.db`)** to explore the demo, or click **Reset to Clean Defaults** when ready to start entering real company records.
+   > **Tip:** You can switch between demo data and a clean start anytime under **Backup & Restore**. Your login accounts stay untouched.
 
-5. **Recommended First-Time Company Setup Order:**
-   - **Settings → Company & Preferences:** Enter your company name, address, logo (`PNG`/`JPG`/`WebP`), currency, preferred language (`English` or `বাংলা`), and **Auto-Logout on Inactivity** timeout (`15 minutes` default).
-   - **Settings → Payroll Defaults & Shifts & Schedules:** Verify weekly holidays, overtime formulas, payable-day rules, and shift timings (enable **Night Shift** where applicable).
-   - **Settings → Banking & Payment:** Add your company payroll Bank/MFS accounts, custom payment methods, and Bank Advice signatories.
-   - **Settings → Users & Roles & Account Security:** Create accounts for HR, Accounts, or Department Supervisors with tailored module and department permissions, and optionally enable **Two-Factor Authentication (2FA)** from the top-bar key icon.
-   - **Employees → Attendance → Payroll → Reports:** Add or import staff, upload ZKTeco/AttendGate/Excel attendance logs, calculate OT/bonuses, issue Salary Slips & Bank Advice letters, and track Paid/Unpaid disbursements.
+5. **Recommended First-Day Setup Order:**
+   - **Settings → Company & Preferences:** Add your company name, address, logo (`PNG`, `JPG`, or `WebP`), currency, language (`English` or `বাংলা`), and idle auto-logout time (default `15 minutes`).
+   - **Settings → Payroll Defaults & Shifts & Schedules:** Set weekly holidays, overtime rules, tax/PF/late policies, and shift timings.
+   - **Settings → Banking & Payment:** Add your company Bank/MFS accounts, custom payment methods, and Bank Advice signatories.
+   - **Settings → Users, Roles & Security:** Create accounts for HR, Accounts, or Supervisors with only the access they need, and turn on **Two-Step Login (2FA)** from the key icon at the top if desired.
+   - **Daily Work:** Add or import employees, upload biometric punch logs, review overtime/bonuses, check the salary sheet, print payslips and Bank Advice letters, and record payments.
 
-6. **Test Production Build Locally (Optional):**
+6. **Running in Live Mode on This Computer (Optional):**
    ```bash
-   npm run lint
-   npm run build
+   npm test          # Check core salary calculations
+   npm run build     # Prepare the live version
    NODE_ENV=production npm start
    ```
 
 ---
 
-## 4. Production Deployment Options
+## 4. Running It for Your Whole Office or Online
 
-For daily company use, run the application in production mode (`NODE_ENV=production`), where a single process serves the web interface and manages the database on port `3000`.
-
-| Deployment Option | Best For | Where Data Is Saved | Web Address & HTTPS |
+| Option | Best For | Where Data Is Saved | How Users Open It |
 | :--- | :--- | :--- | :--- |
-| **4.1 Docker & Docker Compose** *(Recommended)* | Fast, clean server deployment | Docker volume (`/app/data`) | Direct port or proxy |
-| **4.2 Linux VPS (PM2 + Nginx)** | Company cloud server with custom domain | `data/payroll.db` on server disk | Custom domain + free Let's Encrypt HTTPS |
-| **4.3 Office Server / LAN PC** | In-house office use without internet | Local folder (`data/payroll.db`) | `http://<office-pc-ip>:3000` |
-| **4.4 Cloud PaaS** | Railway, Render, Fly.io | Mounted persistent disk (`/app/data`) | Platform-managed HTTPS |
+| **4.1 Docker** *(Recommended)* | Fast, clean server setup | Docker volume (`/app/data`) | `http://<server-ip>:3000` or domain |
+| **4.2 Linux Server (PM2 + Nginx)** | Online server with custom domain | `data/payroll.db` on disk | `https://payroll.yourcompany.com` |
+| **4.3 Shared Office PC** | Office Wi-Fi / LAN without internet | Local `data/` folder | `http://<office-pc-ip>:3000` |
+| **4.4 Cloud Hosting** | Railway, Render, Fly.io | Attached persistent disk (`/app/data`) | Platform web link (HTTPS) |
 
 ---
 
-### 4.1 Docker & Docker Compose (Recommended)
+### 4.1 Docker (Easiest for Servers)
 
-The project includes a ready-to-use `Dockerfile` and `docker-compose.yml` with persistent data storage (`/app/data`) and automatic health checks.
+The project already includes `Dockerfile` and `docker-compose.yml` so your data stays safe inside `/app/data`.
 
-1. **Install Docker & Compose (Ubuntu / Debian):**
+1. **Install Docker (Ubuntu / Debian):**
    ```bash
    sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
    sudo systemctl enable --now docker
    sudo usermod -aG docker $USER
    ```
-   *(Sign out and back in so Docker permissions apply.)*
+   *(Sign out and sign back in once so Docker permissions take effect.)*
 
-2. **Prepare `.env`:**
+2. **Create `.env`:**
    ```bash
    git clone https://github.com/tufaful/PayrollMS.git
    cd PayrollMS
    cp .env.example .env
    ```
-   Set `NODE_ENV=production` and a generated `SESSION_SECRET` ([Section 2](#generate-session-secret)) inside `.env`.
+   Set `NODE_ENV=production` and paste your generated `SESSION_SECRET` ([Section 2](#generate-session-secret)).
 
-3. **Launch the Container:**
+3. **Start the Software:**
    ```bash
    docker compose up -d --build
    ```
-   Confirm the service is healthy and open `http://<server-ip>:3000`:
+   Check that it is running and open `http://<server-ip>:3000`:
    ```bash
    docker compose ps
    curl http://127.0.0.1:3000/api/health
    ```
 
-4. **Everyday Docker Commands:**
-   - View logs: `docker compose logs -f`
-   - Stop service: `docker compose down`
-   - Update to a newer release: `git pull && docker compose up -d --build`
+4. **Useful Everyday Commands:**
+   - See live messages: `docker compose logs -f`
+   - Stop the software: `docker compose down`
+   - Install a newer update: `git pull && docker compose up -d --build`
 
-5. **Single-Command Docker Run (Without Compose):**
+5. **Run Without Docker Compose (Single Command):**
    ```bash
    docker build -t payroll-ms .
    docker run -d --name payroll-ms \
      -p 3000:3000 \
-     -e SESSION_SECRET=your_64_character_hex_secret \
+     -e SESSION_SECRET=your_generated_random_key \
      -v payroll_data:/app/data \
      --restart unless-stopped \
      payroll-ms
@@ -192,9 +188,9 @@ The project includes a ready-to-use `Dockerfile` and `docker-compose.yml` with p
 
 ---
 
-### 4.2 Linux Server with PM2 & Nginx (Custom Domain + HTTPS)
+### 4.2 Linux Server With Your Own Domain & HTTPS
 
-Ideal when hosting on an Ubuntu/Debian server with a domain such as `payroll.yourcompany.com`.
+Best when you want staff to open a secure link such as `https://payroll.yourcompany.com`.
 
 1. **Install Node.js 22+, Git & PM2:**
    ```bash
@@ -203,39 +199,39 @@ Ideal when hosting on an Ubuntu/Debian server with a domain such as `payroll.you
    sudo npm install -g pm2
    ```
 
-2. **Install & Build Application:**
+2. **Download & Prepare the Software:**
    ```bash
    sudo mkdir -p /var/www
    cd /var/www
    sudo git clone https://github.com/tufaful/PayrollMS.git payroll-ms
    sudo chown -R $USER:$USER /var/www/payroll-ms
    cd payroll-ms
-   npm install
+   npm install --legacy-peer-deps
    npm run build
    ```
-   Create `.env` with your generated `SESSION_SECRET`:
+   Create `.env`:
    ```bash
    cat << 'EOF' > .env
    NODE_ENV=production
    PORT=3000
-   SESSION_SECRET=your_64_character_hex_secret
+   SESSION_SECRET=your_generated_random_key
    EOF
    chmod 600 .env
    ```
 
-3. **Keep Running Automatically with PM2:**
+3. **Keep It Running Automatically (PM2):**
    ```bash
-   pm2 start server.ts --interpreter ./node_modules/.bin/tsx --name "corporate-payroll"
+   pm2 start server.ts --interpreter node --name "corporate-payroll"
    pm2 startup
    pm2 save
    ```
-   *(If `pm2 startup` prints a `sudo ...` command, run that command before `pm2 save`.)*
+   *(If `pm2 startup` shows a command to run, copy and run it before `pm2 save`.)*
 
-4. **Configure Nginx Web Proxy:**
+4. **Connect Your Domain (Nginx):**
    ```bash
    sudo apt install -y nginx
    ```
-   Create `/etc/nginx/sites-available/payroll` *(replace `payroll.yourcompany.com` with your domain)*:
+   Create `/etc/nginx/sites-available/payroll` *(replace `payroll.yourcompany.com` with your own domain)*:
    ```nginx
    server {
        listen 80;
@@ -256,14 +252,14 @@ Ideal when hosting on an Ubuntu/Debian server with a domain such as `payroll.you
        }
    }
    ```
-   Enable and reload Nginx:
+   Turn it on and restart Nginx:
    ```bash
    sudo ln -s /etc/nginx/sites-available/payroll /etc/nginx/sites-enabled/
    sudo nginx -t && sudo systemctl restart nginx
    ```
 
-5. **Enable Free HTTPS Certificate (Let's Encrypt):**
-   Point your domain's DNS `A` record to the server IP, then run:
+5. **Turn On Free HTTPS (Lock Icon):**
+   Point your domain to the server IP address, then run:
    ```bash
    sudo apt install -y certbot python3-certbot-nginx
    sudo certbot --nginx -d payroll.yourcompany.com
@@ -271,54 +267,54 @@ Ideal when hosting on an Ubuntu/Debian server with a domain such as `payroll.you
 
 6. **Updating Later:**
    ```bash
-   cd /var/www/payroll-ms && git pull && npm install && npm run build && pm2 restart corporate-payroll
+   cd /var/www/payroll-ms && git pull && npm install --legacy-peer-deps && npm run build && pm2 restart corporate-payroll
    ```
 
 ---
 
-### 4.3 Office Server / Shared LAN PC
+### 4.3 Shared Office Computer (Same Wi-Fi / LAN)
 
-Run directly on a dedicated Windows, macOS, or Linux office computer so HR and Accounts PCs on the same Wi-Fi/LAN can log in through their browsers.
+Run on one office computer so HR and Accounts PCs on the same Wi-Fi or cable network can open it in their browser.
 
 1. Install **Node.js `22.5.0+`** from [nodejs.org](https://nodejs.org/).
-2. Download the project folder and run `npm install`.
+2. Download the project folder and run `npm install --legacy-peer-deps`.
 3. Create `.env` ([Section 2](#generate-session-secret)):
    ```env
    NODE_ENV=production
    PORT=3000
-   SESSION_SECRET=your_64_character_hex_secret
+   SESSION_SECRET=your_generated_random_key
    ```
 4. Build and start:
    ```bash
    npm run build
    npm start
    ```
-   *(If `NODE_ENV=production` is not in `.env`, use `NODE_ENV=production npm start` on Linux/macOS, `set NODE_ENV=production&& npm start` in Windows CMD, or `$env:NODE_ENV="production"; npm start` in PowerShell.)*
-5. **Connect From Office Computers:**
-   - On the host PC: `http://localhost:3000`
-   - On other office PCs: `http://<host-local-ip>:3000` *(allow inbound port `3000` in your OS firewall if blocked)*.
+   *(If you didn't put `NODE_ENV=production` in `.env`, run `NODE_ENV=production npm start` on Linux/macOS, `set NODE_ENV=production&& npm start` on Windows CMD, or `$env:NODE_ENV="production"; npm start` in PowerShell.)*
+5. **Open It From Office PCs:**
+   - On the main computer: `http://localhost:3000`
+   - On other office computers: `http://<main-computer-ip>:3000` *(if blocked, allow port `3000` in your computer's firewall).*
 
 ---
 
 ### 4.4 Cloud Hosting (Railway, Render, Fly.io)
 
-1. **Deploy Method:** Point to the included `Dockerfile` *(recommended)*, or configure Node `22.5+` with Build Command `npm install && npm run build` and Start Command `npm start`.
-2. **Attach Persistent Storage:** Mount a persistent volume at `/app/data` (or set `PAYROLL_DB_PATH` inside your mounted disk, e.g., `/var/data/payroll.db`) so records are preserved across deploys.
-3. **Environment & Health Check:** Set `NODE_ENV=production`, a 64-character `SESSION_SECRET`, and configure the platform health check path to `/api/health`.
+1. Use the included `Dockerfile` *(easiest)*, or set Build Command `npm install --legacy-peer-deps && npm run build` and Start Command `npm start`.
+2. **Attach permanent storage** at `/app/data` so your database and employee documents are never lost during updates.
+3. Add `NODE_ENV=production`, a random `SESSION_SECRET`, and set the health check link to `/api/health`.
 
 ---
 
-## 5. Automated Daily Server Backups
+## 5. Automatic Daily Backups (Optional)
 
-In addition to downloading `.db` or `.json` backups anytime from **Backup & Restore**, IT administrators on Linux servers can schedule safe nightly backups without stopping the software.
+You can always download a complete backup (including employee documents) from **Backup & Restore** inside the software. On Linux servers, your IT team can also schedule an automatic nightly database backup at 2:00 AM without stopping the app:
 
-*(Never copy `data/payroll.db` directly with `cp` while the software is running—always use `sqlite3 .backup` or the in-app **Download Database (.db)** button.)*
+*(Don't copy `data/payroll.db` directly while the app is open—use `sqlite3 .backup` or the in-app **Download Database (.db)** button.)*
 
 ```bash
 sudo apt install -y sqlite3
 ```
 
-Open `crontab -e` and add a nightly 2:00 AM backup task:
+Open `crontab -e` and add:
 
 ```cron
 0 2 * * * mkdir -p /var/backups && sqlite3 /var/www/payroll-ms/data/payroll.db ".backup '/var/backups/payroll_$(date +\%F).db'"
@@ -326,19 +322,21 @@ Open `crontab -e` and add a nightly 2:00 AM backup task:
 
 ---
 
-## 6. Troubleshooting & Health Checks
+## 6. Common Problems & Simple Fixes
 
-| Problem | Likely Cause | How to Fix |
+| Problem | Why It Happens | Easy Fix |
 | :--- | :--- | :--- |
-| `No such built-in module: node:sqlite` | Installed Node.js is older than `22.5.0` | Install Node.js `v22.5.0` or newer and verify with `node -v`. |
-| Missing `dist/index.html` error on startup | Started production mode before building the interface | Run `npm run build` once before `npm start`. |
-| Users are signed out whenever the server restarts | `SESSION_SECRET` is missing in `.env` | Set a fixed 64-character `SESSION_SECRET` in `.env` and restart. |
-| Initial Admin form does not appear | `ADMIN_PASSCODE` is configured in `.env`/secrets, or a user already exists in DB | Clear `ADMIN_PASSCODE` from `.env`/environment secrets if you want the UI Initial Admin Setup screen on a clean database. |
-| Onboarding pop-up does not show `demo.db` button | `samples/demo.db` is missing or moved | Ensure `samples/demo.db` exists (or set `DEMO_DB_PATH` in `.env`). |
-| Sign-in shows `Too Many Requests` | Too many wrong password or 2FA attempts from the same IP (cooldown active) | Wait 15 minutes or ask an Admin to check and **Unlock** the account under **Users & Roles**. |
-| User lost their 2FA phone & backup codes | Authenticator app unavailable on next login | Ask an Admin to open **Settings → Users & Roles**, click **Reset 2FA** next to the user, and confirm identity. |
-| Password prompt appears before lock/disbursement/backup | Sensitive Action Re-Authentication policy | Enter your current password (and 2FA code if enabled) to confirm sensitive payroll, user, banking, or backup actions. |
-| Company logo or photo upload fails | Unsupported file format (e.g., SVG) | Save the logo or photo as `PNG`, `JPG`, or `WebP` and upload again. |
-| Biometric or Excel upload rejected for size | Individual file uploads are capped at 15 MB | Split oversized attendance spreadsheets by date range or department. |
-| Disbursement screen asks for a company account | No company payroll Bank/MFS account added yet | Open **Settings → Banking & Payment** and add at least one source account. |
-| Quick server status check | Verify the app and database are healthy | Open `/api/health` — healthy response is `{"ok":true,"status":"healthy"}`. |
+| Error saying `node:sqlite` is missing | Node.js is older than `22.5.0` | Install the latest Node.js (`v22.5.0+`) from nodejs.org and check with `node -v`. |
+| Missing `dist/index.html` message | Live mode was started before building | Run `npm run build` first, then run `npm start`. |
+| Everyone gets logged out on restart | `SESSION_SECRET` is not set in `.env` | Add a fixed `SESSION_SECRET` in `.env` and restart. |
+| First-time Admin form does not show | `ADMIN_PASSCODE` is set in `.env`, or an Admin already exists | Remove `ADMIN_PASSCODE` from `.env` if you want the Admin sign-up screen on a fresh database. |
+| **Load Demo Data** button is missing | `samples/demo.db` was moved or deleted | Put `samples/demo.db` back (or set `DEMO_DB_PATH` in `.env`). |
+| "Too Many Requests" message | Too many failed tries in a short time | Wait 15 minutes, or ask an Admin to unlock the account under **Users, Roles & Security**. |
+| User lost phone and backup codes (2FA) | Can't enter the 6-digit login code | Ask an Admin to open **Settings → Users, Roles & Security** and click **Reset 2FA** next to that user. |
+| Same 6-digit 2FA code rejected twice | Each code can only be used once for safety | Wait a few seconds for the next 6-digit code in your app and type that one. |
+| Asked for password again inside the app | Extra safety check for important actions | Enter your password (and 2FA code if enabled) to confirm locking months, paying salaries, backups, resets, or loading demo data. |
+| Employee document won't upload | File is too big or wrong type | Use **PDF, JPG, PNG, or WebP** under **5 MB**. |
+| Logo or photo won't upload | Unsupported format (such as SVG) | Save the image as **PNG**, **JPG**, or **WebP** and try again. |
+| Biometric or Excel file won't upload | File is larger than 15 MB or month is invalid | Split large files by month or department and make sure the month is selected properly. |
+| Bank Disbursement asks for an account | No company payroll account added yet | Go to **Settings → Banking & Payment** and add at least one company Bank or MFS account. |
+| Want to check if the server is running fine | Quick health check | Open `/api/health` in your browser—you should see `{"ok":true,"status":"healthy"}`. |

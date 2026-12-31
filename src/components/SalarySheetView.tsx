@@ -6,7 +6,7 @@ import {
   Receipt,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
@@ -19,13 +19,16 @@ import {
   type AppSettings,
   type CalculatedSalaryRow,
   type Employee,
+  type EmployeeModuleDeepLink,
   type EmployeeRecurringItem,
+  type EmployeeSettlement,
   type MonthConfig,
   type PaymentMethodDefinition,
   type PfLedgerEntry,
   type RosterEntry,
   type SalaryArrear,
   type ShiftDefinition,
+  type TdsChallan,
 } from '../shared/payrollEngine';
 import {exportToCSV, exportToExcel, triggerPrintPdf} from '../utils/exportUtils';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
@@ -70,7 +73,11 @@ interface SalarySheetViewProps {
   recurringItems?: EmployeeRecurringItem[];
   salaryArrears?: SalaryArrear[];
   pfLedger?: PfLedgerEntry[];
+  tdsChallans?: TdsChallan[];
+  settlements?: EmployeeSettlement[];
   canManagePayroll?: boolean;
+  canManageTdsChallans?: boolean;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh?: () => Promise<void>;
   onOpenPayslip: (employeeId: string) => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -87,7 +94,11 @@ export default function SalarySheetView({
   recurringItems = [],
   salaryArrears = [],
   pfLedger = [],
+  tdsChallans = [],
+  settlements = [],
   canManagePayroll = false,
+  canManageTdsChallans = canManagePayroll,
+  deepLink = null,
   onRefresh,
   onOpenPayslip,
   onOpenEmployeeProfile,
@@ -101,6 +112,25 @@ export default function SalarySheetView({
 
   const [sheetSubTab, setSheetSubTab] = useState<'sheet' | CompliancePanelTab>('sheet');
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'salary-sheet') return;
+    const validSubTabs: Array<'sheet' | CompliancePanelTab> = [
+      'sheet',
+      'recurring',
+      'arrears',
+      'pf-ledger',
+      'tds-challans',
+    ];
+    if (deepLink.subTab && validSubTabs.includes(deepLink.subTab as 'sheet' | CompliancePanelTab)) {
+      setSheetSubTab(deepLink.subTab as 'sheet' | CompliancePanelTab);
+    } else {
+      setSheetSubTab('sheet');
+    }
+    if (deepLink.employeeId) {
+      setFilters((prev) => ({...prev, search: deepLink.employeeId}));
+    }
+  }, [deepLink]);
   const [detailRow, setDetailRow] = useState<CalculatedSalaryRow | null>(null);
   const [viewMode, setViewMode] = useResponsiveViewMode();
 
@@ -386,6 +416,7 @@ export default function SalarySheetView({
             {id: 'recurring', en: `Recurring Items (${recurringItems.length})`, bn: `স্থায়ী ভাতা/কর্তন (${recurringItems.length})`},
             {id: 'arrears', en: `Arrears (${salaryArrears.length})`, bn: `এরিয়া (${salaryArrears.length})`},
             {id: 'pf-ledger', en: `PF Ledger (${pfLedger.length})`, bn: `PF লেজার (${pfLedger.length})`},
+            {id: 'tds-challans', en: `TDS Challans (${tdsChallans.length})`, bn: `TDS চালান (${tdsChallans.length})`},
           ] as const
         ).map((tab) => (
           <button
@@ -409,10 +440,20 @@ export default function SalarySheetView({
           settings={settings}
           monthConfig={monthConfig}
           employees={employees.length > 0 ? employees : allEmployees}
+          salaryRows={salaryRows}
           recurringItems={recurringItems}
           salaryArrears={salaryArrears}
           pfLedger={pfLedger}
+          tdsChallans={tdsChallans}
+          settlements={settlements}
           canManage={canManagePayroll}
+          canManageTdsChallans={canManageTdsChallans}
+          initialSearch={
+            deepLink?.tab === 'salary-sheet' && sheetSubTab !== 'tds-challans'
+              ? deepLink.employeeId
+              : undefined
+          }
+          deepLinkNonce={deepLink?.tab === 'salary-sheet' ? deepLink.nonce : undefined}
           onRefresh={onRefresh || (async () => {})}
           onOpenEmployeeProfile={onOpenEmployeeProfile}
         />

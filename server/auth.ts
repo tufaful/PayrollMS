@@ -19,6 +19,7 @@ import {
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 export const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+export const SESSION_COOKIE_NAME = 'payroll_session';
 export const LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const TOTP_SETUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const REAUTH_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -28,7 +29,10 @@ export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 function getSigningSecret(): string {
   const configured = (process.env.SESSION_SECRET || '').trim();
-  return configured || EPHEMERAL_SECRET;
+  return (
+    configured ||
+    getOrCreateDbMetaSecret('session_signing_secret_v1', () => EPHEMERAL_SECRET)
+  );
 }
 
 function getTotpEncryptionKey(): Buffer {
@@ -93,17 +97,77 @@ export function validatePasswordStrength(password: string): {ok: boolean; messag
 }
 
 export function extractClientMeta(req: Request): {ipAddress: string; userAgent: string} {
-  const forwarded = req.headers['x-forwarded-for'];
-  const rawIp = Array.isArray(forwarded)
-    ? forwarded[0]
-    : typeof forwarded === 'string'
-      ? forwarded.split(',')[0]
-      : req.ip || req.socket.remoteAddress || '';
+  const rawIp = req.ip || req.socket.remoteAddress || '';
   const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
   return {
     ipAddress: String(rawIp || '').trim().slice(0, 80),
     userAgent: ua.trim().slice(0, 220),
   };
+}
+
+export function setSessionCookie(res: Response, token: string): void {
+  const maxAgeSec = Math.floor(TOKEN_TTL_MS / 1000);
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
+  );
+}
+
+export function clearSessionCookie(res: Response): void {
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
+  );
+}
+
+function parseSessionCookie(req: Request): string | null {
+  const rawCookie = req.headers.cookie;
+  if (!rawCookie || typeof rawCookie !== 'string') return null;
+  const pairs = rawCookie.split(';');
+  for (const part of pairs) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      try {
+        const val = decodeURIComponent(part.slice(eqIdx + 1).trim());
+        return val || null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function isCookieCsrfValid(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+  const xrw = req.headers['x-requested-with'];
+  if (typeof xrw === 'string' && xrw.trim().length > 0) {
+    return true;
+  }
+  const originHeader = req.headers.origin;
+  if (typeof originHeader === 'string' && originHeader.trim()) {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      const rawForwardedHost = req.headers['x-forwarded-host'];
+      const forwardedHost = Array.isArray(rawForwardedHost)
+        ? rawForwardedHost[0]
+        : typeof rawForwardedHost === 'string'
+          ? rawForwardedHost.split(',')[0].trim()
+          : '';
+      const expectedHost = (forwardedHost || req.headers.host || '').toLowerCase();
+      if (expectedHost && originHost === expectedHost) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 interface TokenPayload {
@@ -239,14 +303,36 @@ const PASSWORD_RESET_ALLOWED_PATHS = new Set([
 
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
+  let token = '';
+  let usedCookieAuth = false;
+
+  if (header.startsWith('Bearer ')) {
+    token = header.slice('Bearer '.length).trim();
+  } else {
+    const cookieToken = parseSessionCookie(req);
+    if (cookieToken) {
+      token = cookieToken;
+      usedCookieAuth = true;
+    }
+  }
+
+  if (!token) {
     res.status(401).json({
       error: authMessage('অনুগ্রহ করে আগে লগইন করুন।', 'Authentication required. Please sign in.'),
     });
     return;
   }
 
-  const token = header.slice('Bearer '.length).trim();
+  if (usedCookieAuth && !isCookieCsrfValid(req)) {
+    res.status(403).json({
+      error: authMessage(
+        'নিরাপত্তা যাচাই ব্যর্থ হয়েছে। অনুগ্রহ করে পেজটি রিলোড করে আবার চেষ্টা করুন।',
+        'Request origin verification failed. Please reload and try again.'
+      ),
+    });
+    return;
+  }
+
   const payload = verifyAuthToken(token);
   if (!payload) {
     res.status(401).json({
@@ -469,18 +555,24 @@ export function verifyTotpCode(secretBase32: string, rawCode: string, windowStep
   if (!/^\d{6}$/.test(cleanCode)) return false;
   const currentStep = Math.floor(Date.now() / 1000 / 30);
   const providedBuf = Buffer.from(cleanCode, 'utf8');
-  let matched = false;
+  let matchedStep: number | null = null;
   for (let delta = -windowSteps; delta <= windowSteps; delta++) {
-    const candidate = computeTotpAtStep(secretBase32, currentStep + delta);
+    const candidateStep = currentStep + delta;
+    const candidate = computeTotpAtStep(secretBase32, candidateStep);
     const candidateBuf = Buffer.from(candidate, 'utf8');
     if (
       candidateBuf.length === providedBuf.length &&
       crypto.timingSafeEqual(candidateBuf, providedBuf)
     ) {
-      matched = true;
+      matchedStep = candidateStep;
     }
   }
-  return matched;
+  if (matchedStep === null) return false;
+
+  const secretHash = crypto.createHash('sha256').update(secretBase32).digest('hex').slice(0, 32);
+  const nonceKey = `totp:${secretHash}:${matchedStep}`;
+  const expiresAtIso = new Date((matchedStep + windowSteps + 2) * 30_000).toISOString();
+  return consumeDestructiveReauthNonce(nonceKey, expiresAtIso);
 }
 
 export function encryptTotpSecret(secretBase32: string): string {

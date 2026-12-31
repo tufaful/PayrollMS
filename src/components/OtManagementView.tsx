@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
@@ -20,6 +20,7 @@ import {
   round2,
   type AppSettings,
   type CalculatedSalaryRow,
+  type EmployeeModuleDeepLink,
   type MonthConfig,
   type MonthlyAdjustment,
   type RosterEntry,
@@ -63,6 +64,7 @@ interface OtManagementViewProps {
   shifts?: ShiftDefinition[];
   rosterEntries?: RosterEntry[];
   canManage?: boolean;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -75,12 +77,18 @@ export default function OtManagementView({
   shifts = [],
   rosterEntries = [],
   canManage = true,
+  deepLink = null,
   onRefresh,
   onOpenEmployeeProfile,
 }: OtManagementViewProps) {
   const isEn = settings.language === 'en';
   const currSym = getCurrencySymbol(settings.currency);
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'ot' || !deepLink.employeeId) return;
+    setFilters((prev) => ({...prev, search: deepLink.employeeId}));
+  }, [deepLink]);
   const [errorMsg, setErrorMsg] = useState('');
   const [modalError, setModalError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');

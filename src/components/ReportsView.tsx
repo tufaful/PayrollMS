@@ -1,5 +1,7 @@
 import {
   AlertCircle,
+  Award,
+  BookOpen,
   Building2,
   Calendar,
   CalendarRange,
@@ -17,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch, resolveEffectivePermissions} from '../utils/authClient';
@@ -48,6 +51,7 @@ import {
   type EmployeeIncrementRecord,
   type EmployeeLeaveBalance,
   type EmployeeLoan,
+  type EmployeeModuleDeepLink,
   type EmployeeRecurringItem,
   type EmployeeSettlement,
   type LeaveRequest,
@@ -61,6 +65,8 @@ import {
   type SalaryGrade,
   type ShiftDefinition,
   type StaffCategory,
+  type TdsChallan,
+  type TdsYtdEmployeeSummary,
   type UserRole,
 } from '../shared/payrollEngine';
 import {
@@ -153,9 +159,11 @@ interface ReportsViewProps {
   recurringItems?: EmployeeRecurringItem[];
   salaryArrears?: SalaryArrear[];
   pfLedger?: PfLedgerEntry[];
+  tdsChallans?: TdsChallan[];
   employeeDocumentSummary?: EmployeeDocumentSummary[];
   userRole?: UserRole;
   currentUser?: AuthUser | null;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh?: () => Promise<void>;
   onNavigateToSettings?: (subTab: 'banking') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -166,6 +174,7 @@ interface HistoryRow extends CalculatedSalaryRow {
   year: number;
   month: number;
   isLocked: boolean;
+  isSnapshotFrozen?: boolean;
 }
 
 interface ComplianceInspection {
@@ -241,9 +250,11 @@ export default function ReportsView({
   recurringItems = [],
   salaryArrears = [],
   pfLedger = [],
+  tdsChallans = [],
   employeeDocumentSummary = [],
   userRole = 'admin',
   currentUser = null,
+  deepLink = null,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
@@ -343,11 +354,56 @@ export default function ReportsView({
   const [multiMonthLoading, setMultiMonthLoading] = useState(false);
   const [multiMonthError, setMultiMonthError] = useState('');
 
+  // PF Member Passbook modal state
+  const [passbookEmpId, setPassbookEmpId] = useState<string | null>(null);
+  useEscapeKey(Boolean(passbookEmpId), () => setPassbookEmpId(null));
+
+  // YTD Tax / TDS Certificate state
+  const [tdsViewMode, setTdsViewMode] = useState<'monthly' | 'ytd'>('monthly');
+  const [tdsFromMonth, setTdsFromMonth] = useState(() => `${monthConfig.year}-01`);
+  const [tdsToMonth, setTdsToMonth] = useState(() => `${monthConfig.year}-12`);
+  const [tdsYtdData, setTdsYtdData] = useState<{
+    fromMonth: string;
+    toMonth: string;
+    monthsIncluded: string[];
+    employees: TdsYtdEmployeeSummary[];
+    challans: TdsChallan[];
+  } | null>(null);
+  const [tdsYtdLoading, setTdsYtdLoading] = useState(false);
+  const [tdsYtdError, setTdsYtdError] = useState('');
+  const [tdsCertEmpId, setTdsCertEmpId] = useState<string | null>(null);
+  useEscapeKey(Boolean(tdsCertEmpId), () => setTdsCertEmpId(null));
+
   useEffect(() => {
     if (!historyEmpId && employees[0]) {
       setHistoryEmpId(employees[0].employeeId);
     }
   }, [employees, historyEmpId]);
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'reports') return;
+    if (deepLink.subTab) {
+      setActiveTab(deepLink.subTab as ReportTab);
+    }
+    if (deepLink.employeeId) {
+      if (deepLink.subTab === 'employee-history') {
+        setHistoryEmpId(deepLink.employeeId);
+      } else if (deepLink.subTab === 'pf-statement') {
+        setSearch(deepLink.employeeId);
+        if (deepLink.openModal) {
+          setPassbookEmpId(deepLink.employeeId);
+        }
+      } else if (deepLink.subTab === 'tds-tax') {
+        setSearch(deepLink.employeeId);
+        setTdsViewMode('ytd');
+        if (deepLink.openModal) {
+          setTdsCertEmpId(deepLink.employeeId);
+        }
+      } else {
+        setSearch(deepLink.employeeId);
+      }
+    }
+  }, [deepLink]);
 
   useEffect(() => {
     const bounds = buildMonthDateBounds(monthConfig.year, monthConfig.month);
@@ -480,6 +536,54 @@ export default function ReportsView({
     }
   }, [isEn]);
 
+  const loadTdsYtd = useCallback(
+    async (fromM = tdsFromMonth, toM = tdsToMonth) => {
+      if (!fromM || !toM || fromM > toM) {
+        setTdsYtdError(
+          isEn
+            ? 'Start month cannot be later than end month.'
+            : 'শুরুর মাস শেষের মাসের চেয়ে বড় হতে পারবে না।'
+        );
+        return;
+      }
+      setTdsYtdLoading(true);
+      setTdsYtdError('');
+      try {
+        const params = new URLSearchParams({fromMonth: fromM, toMonth: toM});
+        const res = await apiFetch(`/api/reports/tds-ytd?${params.toString()}`);
+        const data = (await res.json()) as {
+          fromMonth?: string;
+          toMonth?: string;
+          monthsIncluded?: string[];
+          employees?: TdsYtdEmployeeSummary[];
+          challans?: TdsChallan[];
+          error?: string;
+        };
+        if (!res.ok) {
+          setTdsYtdError(
+            data.error ||
+              (isEn ? 'Could not load YTD tax summary.' : 'বাৎসরিক ট্যাক্স (TDS) হিসাব লোড করা যায়নি।')
+          );
+          return;
+        }
+        setTdsYtdData({
+          fromMonth: data.fromMonth || fromM,
+          toMonth: data.toMonth || toM,
+          monthsIncluded: data.monthsIncluded || [],
+          employees: data.employees || [],
+          challans: data.challans || [],
+        });
+      } catch {
+        setTdsYtdError(
+          isEn ? 'Could not connect to the server.' : 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।'
+        );
+      } finally {
+        setTdsYtdLoading(false);
+      }
+    },
+    [tdsFromMonth, tdsToMonth, isEn]
+  );
+
   useEffect(() => {
     if (activeTab === 'employee-history' && historyEmpId) {
       loadEmployeeHistory(historyEmpId);
@@ -491,6 +595,12 @@ export default function ReportsView({
       loadMultiMonthSummary();
     }
   }, [activeTab, monthConfig.monthKey, salaryRows, employees, loadMultiMonthSummary]);
+
+  useEffect(() => {
+    if (activeTab === 'tds-tax' && (tdsViewMode === 'ytd' || tdsCertEmpId !== null)) {
+      loadTdsYtd(tdsFromMonth, tdsToMonth);
+    }
+  }, [activeTab, tdsViewMode, tdsCertEmpId, tdsFromMonth, tdsToMonth, loadTdsYtd]);
 
   const departments = useMemo(() => {
     const s = new Set<string>();
@@ -606,16 +716,151 @@ export default function ReportsView({
   }, [paymentMethods]);
 
   const pfLedgerAggByEmpId = useMemo(() => {
-    const map = new Map<string, {empShare: number; erShare: number; entries: number}>();
+    const map = new Map<
+      string,
+      {empShare: number; erShare: number; profit: number; payouts: number; entries: number}
+    >();
     for (const entry of pfLedger) {
-      const cur = map.get(entry.employeeId) ?? {empShare: 0, erShare: 0, entries: 0};
-      cur.empShare = round2(cur.empShare + (Number(entry.employeeShare) || 0));
-      cur.erShare = round2(cur.erShare + (Number(entry.employerShare) || 0));
+      const empS = Number(entry.employeeShare) || 0;
+      const erS = Number(entry.employerShare) || 0;
+      const total = round2(empS + erS);
+      const cur = map.get(entry.employeeId) ?? {
+        empShare: 0,
+        erShare: 0,
+        profit: 0,
+        payouts: 0,
+        entries: 0,
+      };
+      cur.empShare = round2(cur.empShare + empS);
+      cur.erShare = round2(cur.erShare + erS);
+      if (entry.source === 'profit') {
+        cur.profit = round2(cur.profit + total);
+      } else if (entry.source === 'withdrawal' || entry.source === 'settlement') {
+        cur.payouts = round2(cur.payouts + Math.abs(total));
+      }
       cur.entries += 1;
       map.set(entry.employeeId, cur);
     }
     return map;
   }, [pfLedger]);
+
+  const monthTdsChallanSummary = useMemo(() => {
+    const list = tdsChallans.filter((tc) => tc.monthKey === monthConfig.monthKey);
+    let payrollTds = 0;
+    for (const r of salaryRows) {
+      payrollTds = round2(payrollTds + (Number(r.taxDeduction) || 0));
+    }
+    let settlementTds = 0;
+    for (const st of settlements) {
+      if (st.status !== 'finalized' || st.settlementMonthKey !== monthConfig.monthKey) continue;
+      settlementTds = round2(settlementTds + (Number(st.taxDeduction) || 0));
+    }
+    const collected = round2(payrollTds + settlementTds);
+    let deposited = 0;
+    let pending = 0;
+    const challanNumbers: string[] = [];
+    for (const tc of list) {
+      if (tc.status === 'deposited') {
+        deposited = round2(deposited + tc.amount);
+        if (tc.challanNumber) challanNumbers.push(tc.challanNumber);
+      } else {
+        pending = round2(pending + tc.amount);
+      }
+    }
+    return {
+      collected,
+      payrollTds,
+      settlementTds,
+      deposited,
+      pending,
+      remainingDue: round2(Math.max(0, collected - deposited)),
+      challanNumbers,
+      count: list.length,
+    };
+  }, [tdsChallans, monthConfig.monthKey, salaryRows, settlements]);
+
+  const passbookData = useMemo(() => {
+    if (!passbookEmpId) return null;
+    const emp = employeeById.get(passbookEmpId) || null;
+    const entries = pfLedger
+      .filter((p) => p.employeeId === passbookEmpId)
+      .slice()
+      .sort((a, b) => a.monthKey.localeCompare(b.monthKey) || a.id - b.id);
+    let runningEmp = 0;
+    let runningEr = 0;
+    let totalContributions = 0;
+    let totalProfit = 0;
+    let totalWithdrawals = 0;
+    const rows = entries.map((entry) => {
+      const entryTotal = round2(entry.employeeShare + entry.employerShare);
+      runningEmp = round2(runningEmp + entry.employeeShare);
+      runningEr = round2(runningEr + entry.employerShare);
+      const runningTotal = round2(runningEmp + runningEr);
+      if (entry.source === 'profit') totalProfit = round2(totalProfit + entryTotal);
+      else if (entry.source === 'withdrawal' || entry.source === 'settlement') {
+        totalWithdrawals = round2(totalWithdrawals + Math.abs(entryTotal));
+      } else {
+        totalContributions = round2(totalContributions + entryTotal);
+      }
+      return {entry, entryTotal, runningTotal};
+    });
+    return {
+      emp,
+      employeeId: passbookEmpId,
+      employeeName: emp?.name || entries[0]?.employeeName || passbookEmpId,
+      rows,
+      totalContributions,
+      totalProfit,
+      totalWithdrawals,
+      closingEmp: runningEmp,
+      closingEr: runningEr,
+      closingBalance: round2(runningEmp + runningEr),
+    };
+  }, [passbookEmpId, employeeById, pfLedger]);
+
+  const tdsYtdChallanStats = useMemo(() => {
+    const emps = tdsYtdData?.employees || [];
+    const challans = tdsYtdData?.challans || [];
+    let collected = 0;
+    for (const e of emps) collected = round2(collected + e.totalTaxDeducted);
+    let deposited = 0;
+    const challanRefs: string[] = [];
+    for (const tc of challans) {
+      if (tc.status === 'deposited') {
+        deposited = round2(deposited + tc.amount);
+        if (tc.challanNumber) challanRefs.push(tc.challanNumber);
+      }
+    }
+    return {
+      collected,
+      deposited,
+      remainingDue: round2(Math.max(0, collected - deposited)),
+      challanCount: challans.length,
+      challanRefs,
+    };
+  }, [tdsYtdData]);
+
+  const tdsCertSummary = useMemo(() => {
+    if (!tdsCertEmpId) return null;
+    const ytdEmp =
+      tdsYtdData?.employees.find((e) => e.employeeId === tdsCertEmpId) || null;
+    const fallbackEmp = employeeById.get(tdsCertEmpId) || null;
+    const depositedChallans = (tdsYtdData?.challans || []).filter(
+      (c) => c.status === 'deposited'
+    );
+    return {
+      ytdEmp,
+      emp: fallbackEmp,
+      employeeId: tdsCertEmpId,
+      employeeName: ytdEmp?.employeeName || fallbackEmp?.name || tdsCertEmpId,
+      department: ytdEmp?.department || fallbackEmp?.department || '',
+      designation: ytdEmp?.designation || fallbackEmp?.designation || '',
+      joiningDate: ytdEmp?.joiningDate || fallbackEmp?.joiningDate || '',
+      tinNumber: ytdEmp?.tinNumber || fallbackEmp?.tinNumber || '',
+      taxZone: ytdEmp?.taxZone || fallbackEmp?.taxZone || '',
+      depositedChallans,
+    };
+  }, [tdsCertEmpId, tdsYtdData, employeeById]);
 
   const filteredRecurringItems = useMemo(
     () =>
@@ -1957,9 +2202,13 @@ export default function ReportsView({
             rows: multiMonthRows.map((m) => [
               formatMonthLabel(m.year, m.month, settings.language),
               m.isLocked
-                ? isEn
-                  ? 'Locked'
-                  : 'লক করা (Locked)'
+                ? m.isSnapshotFrozen
+                  ? isEn
+                    ? 'Locked (Snapshot)'
+                    : 'লককৃত (স্ন্যাপশট)'
+                  : isEn
+                    ? 'Locked'
+                    : 'লক করা (Locked)'
                 : isEn
                   ? 'Open'
                   : 'খোলা (Open)',
@@ -2009,6 +2258,7 @@ export default function ReportsView({
             sheetName: 'Employee History',
             columns: [
               {label: isEn ? 'Month & Year' : 'মাস ও বছর', format: 'text'},
+              {label: isEn ? 'Status' : 'অবস্থা', format: 'text'},
               {label: isEn ? 'Present (days)' : 'উপস্থিত (দিন)', format: 'hours'},
               {label: isEn ? 'Absent (days)' : 'অনুপস্থিত (দিন)', format: 'hours'},
               {label: isEn ? 'Gross Salary' : 'Gross বেতন', format: 'money'},
@@ -2019,6 +2269,17 @@ export default function ReportsView({
             ],
             rows: historyRows.map((h) => [
               formatMonthLabel(h.year, h.month, settings.language),
+              h.isLocked
+                ? h.isSnapshotFrozen
+                  ? isEn
+                    ? 'Locked (Snapshot)'
+                    : 'লককৃত (স্ন্যাপশট)'
+                  : isEn
+                    ? 'Locked'
+                    : 'লককৃত'
+                : isEn
+                  ? 'Open'
+                  : 'খোলা',
               h.effectivePresentDays,
               h.effectiveAbsentDays,
               h.grossSalary,
@@ -2031,6 +2292,7 @@ export default function ReportsView({
               historyRows.length > 0
                 ? [
                     isEn ? `Total ${historyRows.length} months` : `মোট ${historyRows.length} মাস`,
+                    '',
                     totals.pres,
                     totals.abs,
                     '',
@@ -2352,6 +2614,8 @@ export default function ReportsView({
               const ledger = pfLedgerAggByEmpId.get(emp.employeeId) ?? {
                 empShare: 0,
                 erShare: 0,
+                profit: 0,
+                payouts: 0,
                 entries: 0,
               };
               const monthEmp = sRow?.pfEmployeeDeduction || 0;
@@ -2363,6 +2627,8 @@ export default function ReportsView({
                 monthEr,
                 cumEmp: ledger.empShare,
                 cumEr: ledger.erShare,
+                profit: ledger.profit,
+                payouts: ledger.payouts,
                 totalBalance,
                 entries: ledger.entries,
               };
@@ -2381,9 +2647,11 @@ export default function ReportsView({
               monthEr: round2(acc.monthEr + item.monthEr),
               cumEmp: round2(acc.cumEmp + item.cumEmp),
               cumEr: round2(acc.cumEr + item.cumEr),
+              profit: round2(acc.profit + item.profit),
+              payouts: round2(acc.payouts + item.payouts),
               totalBalance: round2(acc.totalBalance + item.totalBalance),
             }),
-            {monthEmp: 0, monthEr: 0, cumEmp: 0, cumEr: 0, totalBalance: 0}
+            {monthEmp: 0, monthEr: 0, cumEmp: 0, cumEr: 0, profit: 0, payouts: 0, totalBalance: 0}
           );
 
           return {
@@ -2400,8 +2668,10 @@ export default function ReportsView({
               {label: isEn ? 'PF Status' : 'অবস্থা', format: 'text'},
               {label: isEn ? 'Month Emp PF' : 'চলতি মাস (কর্মী)', format: 'money'},
               {label: isEn ? 'Month Er PF' : 'চলতি মাস (প্রতিষ্ঠান)', format: 'money'},
-              {label: isEn ? 'Ledger Emp Share' : 'মোট কর্মী জমা', format: 'money'},
-              {label: isEn ? 'Ledger Er Share' : 'মোট প্রতিষ্ঠান জমা', format: 'money'},
+              {label: isEn ? 'Net Emp Share' : 'নিট কর্মী অংশ', format: 'money'},
+              {label: isEn ? 'Net Er Share' : 'নিট প্রতিষ্ঠান অংশ', format: 'money'},
+              {label: isEn ? 'Profit / Interest' : 'মুনাফা / সুদ', format: 'money'},
+              {label: isEn ? 'Withdrawals / F&F' : 'উত্তোলন / F&F', format: 'money'},
               {label: isEn ? 'Total PF Balance' : 'মোট PF ব্যালেন্স', format: 'money'},
             ],
             rows: rowsSource.map((item) => [
@@ -2425,6 +2695,8 @@ export default function ReportsView({
               item.monthEr,
               item.cumEmp,
               item.cumEr,
+              item.profit,
+              item.payouts,
               item.totalBalance,
             ]),
             totalsRow:
@@ -2440,6 +2712,8 @@ export default function ReportsView({
                     totals.monthEr,
                     totals.cumEmp,
                     totals.cumEr,
+                    totals.profit,
+                    totals.payouts,
                     totals.totalBalance,
                   ]
                 : undefined,
@@ -2450,6 +2724,72 @@ export default function ReportsView({
         }
 
         case 'tds-tax': {
+          if (tdsViewMode === 'ytd') {
+            const rowsSource = (tdsYtdData?.employees || []).filter((e) => {
+              if (!matchesEmpFilters(e.employeeId, e.employeeName, e.department)) return false;
+              const fullEmp = employeeById.get(e.employeeId);
+              if (tdsFilter === 'TAXABLE') return e.totalTaxDeducted > 0;
+              if (tdsFilter === 'EXEMPT_OR_NO_TIN') {
+                return Boolean(fullEmp?.isTaxExempt) || !e.tinNumber?.trim();
+              }
+              return true;
+            });
+            const totals = rowsSource.reduce(
+              (acc, e) => ({
+                gross: round2(acc.gross + e.totalGross),
+                payrollTds: round2(acc.payrollTds + e.payrollTaxTotal),
+                ffTds: round2(acc.ffTds + e.settlementTaxTotal),
+                totalTds: round2(acc.totalTds + e.totalTaxDeducted),
+              }),
+              {gross: 0, payrollTds: 0, ffTds: 0, totalTds: 0}
+            );
+            return {
+              title: isEn
+                ? `YTD Income Tax (TDS) Summary (${tdsFromMonth} to ${tdsToMonth})`
+                : `বাৎসরিক (YTD) আয়কর ও TDS সারসংক্ষেপ (${tdsFromMonth} থেকে ${tdsToMonth})`,
+              sheetName: 'TDS YTD Summary',
+              columns: [
+                {label: isEn ? 'ID' : 'আইডি', format: 'text'},
+                {label: isEn ? 'Employee Name' : 'কর্মীর নাম', format: 'text'},
+                {label: isEn ? 'Department' : 'ডিপার্টমেন্ট', format: 'text'},
+                {label: isEn ? 'e-TIN Number' : 'e-TIN নম্বর', format: 'text'},
+                {label: isEn ? 'Tax Zone / Circle' : 'ট্যাক্স জোন / সার্কেল', format: 'text'},
+                {label: isEn ? 'YTD Gross' : 'মোট Gross আয়', format: 'money'},
+                {label: isEn ? 'Payroll YTD TDS' : 'মাসিক বেতন TDS', format: 'money'},
+                {label: isEn ? 'F&F Settlement TDS' : 'F&F নিষ্পত্তি TDS', format: 'money'},
+                {label: isEn ? 'Total YTD TDS' : 'মোট বাৎসরিক TDS', format: 'money'},
+              ],
+              rows: rowsSource.map((e) => [
+                e.employeeId,
+                e.employeeName,
+                e.department,
+                e.tinNumber || '—',
+                e.taxZone || '—',
+                e.totalGross,
+                e.payrollTaxTotal,
+                e.settlementTaxTotal,
+                e.totalTaxDeducted,
+              ]),
+              totalsRow:
+                rowsSource.length > 0
+                  ? [
+                      isEn ? 'Total' : 'সর্বমোট',
+                      isEn ? `${rowsSource.length} staff` : `${rowsSource.length} জন`,
+                      '',
+                      '',
+                      '',
+                      totals.gross,
+                      totals.payrollTds,
+                      totals.ffTds,
+                      totals.totalTds,
+                    ]
+                  : undefined,
+              rowEmployeeIds: rowsSource.map((e) => e.employeeId),
+              idColIndex: 0,
+              nameColIndex: 1,
+            };
+          }
+
           const rowsSource = filteredSalaryRows.filter((r) => {
             if (tdsFilter === 'TAXABLE') return (r.taxDeduction || 0) > 0;
             if (tdsFilter === 'EXEMPT_OR_NO_TIN') {
@@ -3499,6 +3839,11 @@ export default function ReportsView({
       filteredSalaryArrears,
       turnoverMode,
       otAuditFilter,
+      tdsViewMode,
+      tdsYtdData,
+      tdsFromMonth,
+      tdsToMonth,
+      matchesEmpFilters,
     ]
   );
 
@@ -3508,7 +3853,7 @@ export default function ReportsView({
   );
 
   const reportTableScrollRef = useRef<HTMLDivElement>(null);
-  const reportsResetKey = `${activeTab}|${monthConfig.monthKey}|${search}|${deptFilter}|${attendanceMode}|${attendanceSingleDate}|${attendanceStartDate}|${attendanceEndDate}|${historyEmpId}|${leaveStatusFilter}|${loanStatusFilter}|${incrementStatusFilter}|${settlementStatusFilter}|${pfReportFilter}|${tdsFilter}|${docAuditFilter}|${contractFilter}|${disbReconFilter}|${orgGroupMode}|${recArrMode}|${turnoverMode}|${otAuditFilter}`;
+  const reportsResetKey = `${activeTab}|${monthConfig.monthKey}|${search}|${deptFilter}|${attendanceMode}|${attendanceSingleDate}|${attendanceStartDate}|${attendanceEndDate}|${historyEmpId}|${leaveStatusFilter}|${loanStatusFilter}|${incrementStatusFilter}|${settlementStatusFilter}|${pfReportFilter}|${tdsFilter}|${tdsViewMode}|${tdsFromMonth}|${tdsToMonth}|${docAuditFilter}|${contractFilter}|${disbReconFilter}|${orgGroupMode}|${recArrMode}|${turnoverMode}|${otAuditFilter}`;
   const reportsPagination = usePagination(activeDataset.rows, {
     resetKey: reportsResetKey,
     scrollContainerRef: reportTableScrollRef,
@@ -4672,42 +5017,211 @@ export default function ReportsView({
                 </button>
               ))}
             </div>
-            <span className="font-mono-num text-xs text-slate-500">
-              {activeDataset.rows.length} {isEn ? 'records' : 'জন কর্মী'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <SearchableWorkerSelect
+                employees={employees}
+                value={passbookEmpId || ''}
+                onChange={(id) => id && setPassbookEmpId(id)}
+                language={settings.language}
+                compact
+                className="w-56"
+                placeholder={isEn ? 'Open Member PF Passbook...' : 'সদস্যের PF পাসবুক দেখুন...'}
+                ariaLabel={isEn ? 'Open PF Member Passbook' : 'PF পাসবুক খুলুন'}
+              />
+              <span className="font-mono-num text-xs text-slate-500">
+                {activeDataset.rows.length} {isEn ? 'records' : 'জন কর্মী'}
+              </span>
+            </div>
           </div>
         )}
 
         {activeTab === 'tds-tax' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-semibold text-slate-600 mr-1">
-                {isEn ? 'Tax Filter:' : 'ট্যাক্স ফিল্টার:'}
+          <div className="space-y-3 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setTdsViewMode('monthly')}
+                    className={`rounded-md px-2.5 py-1 font-semibold whitespace-nowrap ${
+                      tdsViewMode === 'monthly'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {isEn ? 'Monthly Statement' : 'মাসিক বিবরণী'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTdsViewMode('ytd')}
+                    className={`rounded-md px-2.5 py-1 font-semibold whitespace-nowrap ${
+                      tdsViewMode === 'ytd'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {isEn ? 'YTD & Certificates' : 'বাৎসরিক (YTD) ও সার্টিফিকেট'}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      {key: 'ALL', label: isEn ? 'All Staff' : 'সকল কর্মী'},
+                      {key: 'TAXABLE', label: isEn ? 'With TDS Deduction' : 'ট্যাক্স কর্তনকৃত'},
+                      {key: 'EXEMPT_OR_NO_TIN', label: isEn ? 'Exempt / Missing e-TIN' : 'অব্যাহতি / e-TIN নেই'},
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setTdsFilter(opt.key)}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                        tdsFilter === opt.key
+                          ? 'border-teal-700 bg-teal-50 text-teal-800'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="font-mono-num text-xs text-slate-500">
+                {activeDataset.rows.length} {isEn ? 'staff' : 'জন'}
               </span>
-              {(
-                [
-                  {key: 'ALL', label: isEn ? 'All Payroll Staff' : 'সকল কর্মী'},
-                  {key: 'TAXABLE', label: isEn ? 'With TDS Deduction' : 'ট্যাক্স কর্তনকৃত'},
-                  {key: 'EXEMPT_OR_NO_TIN', label: isEn ? 'Exempt / Missing e-TIN' : 'অব্যাহতি / e-TIN নেই'},
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setTdsFilter(opt.key)}
-                  className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                    tdsFilter === opt.key
-                      ? 'border-teal-700 bg-teal-50 text-teal-800'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
             </div>
-            <span className="font-mono-num text-xs text-slate-500">
-              {activeDataset.rows.length} {isEn ? 'staff' : 'জন'}
-            </span>
+
+            {tdsViewMode === 'ytd' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="font-semibold text-slate-600">
+                    {isEn ? 'From:' : 'শুরু:'}
+                  </label>
+                  <input
+                    type="month"
+                    value={tdsFromMonth}
+                    onChange={(e) => setTdsFromMonth(e.target.value)}
+                    className="font-mono-num rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs"
+                  />
+                  <label className="font-semibold text-slate-600">
+                    {isEn ? 'To:' : 'শেষ:'}
+                  </label>
+                  <input
+                    type="month"
+                    value={tdsToMonth}
+                    onChange={(e) => setTdsToMonth(e.target.value)}
+                    className="font-mono-num rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fyStartYear =
+                        monthConfig.month >= 7 ? monthConfig.year : monthConfig.year - 1;
+                      setTdsFromMonth(`${fyStartYear}-07`);
+                      setTdsToMonth(`${fyStartYear + 1}-06`);
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    {isEn ? 'FY (Jul–Jun)' : 'অর্থবছর (জুলাই–জুন)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTdsFromMonth(`${monthConfig.year}-01`);
+                      setTdsToMonth(`${monthConfig.year}-12`);
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    {isEn ? `Calendar ${monthConfig.year}` : `বছর ${monthConfig.year}`}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadTdsYtd(tdsFromMonth, tdsToMonth)}
+                  disabled={tdsYtdLoading}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${tdsYtdLoading ? 'animate-spin' : ''}`} />
+                  {isEn ? 'Refresh' : 'রিফ্রেশ'}
+                </button>
+              </div>
+            )}
+
+            {tdsViewMode === 'monthly' &&
+              (monthTdsChallanSummary.collected > 0 || monthTdsChallanSummary.count > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span>
+                      <span className="text-slate-500">{isEn ? 'Month TDS:' : 'মাসিক কর্তিত TDS:'} </span>
+                      <strong className="font-mono-num text-slate-900">
+                        {formatBDT(monthTdsChallanSummary.collected, settings.currency)}
+                      </strong>
+                      {monthTdsChallanSummary.settlementTds > 0 && (
+                        <span className="text-[11px] text-teal-700 ml-1">
+                          ({isEn ? 'incl. F&F:' : 'F&F সহ:'}{' '}
+                          {formatBDT(monthTdsChallanSummary.settlementTds, settings.currency)})
+                        </span>
+                      )}
+                    </span>
+                    <span>
+                      <span className="text-slate-500">{isEn ? 'Deposited:' : 'চালানে জমা:'} </span>
+                      <strong className="font-mono-num text-emerald-700">
+                        {formatBDT(monthTdsChallanSummary.deposited, settings.currency)}
+                      </strong>
+                    </span>
+                    <span>
+                      <span className="text-slate-500">{isEn ? 'Remaining Due:' : 'জমা বাকি:'} </span>
+                      <strong
+                        className={`font-mono-num ${monthTdsChallanSummary.remainingDue > 0 ? 'text-amber-700' : 'text-teal-700'}`}
+                      >
+                        {formatBDT(monthTdsChallanSummary.remainingDue, settings.currency)}
+                      </strong>
+                    </span>
+                    {monthTdsChallanSummary.challanNumbers.length > 0 && (
+                      <span className="text-slate-600">
+                        {isEn ? 'Challan No:' : 'চালান নম্বর:'}{' '}
+                        <span className="font-mono-num font-semibold text-slate-800">
+                          {monthTdsChallanSummary.challanNumbers.join(', ')}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    {isEn ? 'Manage in Salary Sheet → TDS Challans' : 'পরিচালনা করুন: বেতন শিট → TDS চালান'}
+                  </span>
+                </div>
+              )}
+
+            {tdsViewMode === 'ytd' && tdsYtdData && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>
+                    <span className="text-slate-500">{isEn ? 'YTD Collected:' : 'মোট কর্তিত (YTD):'} </span>
+                    <strong className="font-mono-num text-slate-900">
+                      {formatBDT(tdsYtdChallanStats.collected, settings.currency)}
+                    </strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">{isEn ? 'Challans Deposited:' : 'মোট চালান জমা:'} </span>
+                    <strong className="font-mono-num text-emerald-700">
+                      {formatBDT(tdsYtdChallanStats.deposited, settings.currency)}
+                    </strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">{isEn ? 'Unremitted Balance:' : 'জমা বাকি:'} </span>
+                    <strong
+                      className={`font-mono-num ${tdsYtdChallanStats.remainingDue > 0 ? 'text-amber-700' : 'text-teal-700'}`}
+                    >
+                      {formatBDT(tdsYtdChallanStats.remainingDue, settings.currency)}
+                    </strong>
+                  </span>
+                </div>
+                <span className="font-mono-num text-[11px] text-slate-500">
+                  {tdsYtdData.monthsIncluded.length} {isEn ? 'month(s) included' : 'মাস অন্তর্ভুক্ত'}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -5015,7 +5529,11 @@ export default function ReportsView({
           onOpenEmployeeProfile={onOpenEmployeeProfile}
         />
       ) : (
-      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 print-container">
+      <div
+        className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 print-container ${
+          passbookEmpId || tdsCertEmpId ? 'print:hidden' : ''
+        }`}
+      >
         {/* Official Factory Report Header (Visible nicely on Print, clean compact header on Top Sheet) */}
         <div
           className={`${
@@ -5362,6 +5880,25 @@ export default function ReportsView({
               {isEn ? 'Retry' : 'পুনরায় চেষ্টা'}
             </button>
           </div>
+        ) : activeTab === 'tds-tax' && tdsViewMode === 'ytd' && tdsYtdLoading && !tdsYtdData ? (
+          <div className="space-y-2 py-4">
+            <div className="h-10 rounded-lg bg-slate-100 animate-pulse" />
+            <div className="h-40 rounded-lg bg-slate-100 animate-pulse" />
+          </div>
+        ) : activeTab === 'tds-tax' && tdsViewMode === 'ytd' && tdsYtdError ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{tdsYtdError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadTdsYtd(tdsFromMonth, tdsToMonth)}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-700"
+            >
+              {isEn ? 'Retry' : 'পুনরায় চেষ্টা'}
+            </button>
+          </div>
         ) : activeDataset.rows.length === 0 ? (
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-10 text-center text-sm text-slate-500">
             {isEn
@@ -5388,11 +5925,17 @@ export default function ReportsView({
                       {col.label}
                     </th>
                   ))}
+                  {(activeTab === 'pf-statement' || activeTab === 'tds-tax') && (
+                    <th className="sticky right-0 lg:top-0 z-30 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap no-print">
+                      {isEn ? 'Action' : 'অ্যাকশন'}
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0">
                 {reportsPagination.pagedItems.map((row, idx) => {
                   const globalIdx = reportsPagination.startIndex + idx;
+                  const rowEmpId = activeDataset.rowEmployeeIds?.[globalIdx];
                   const isComplianceFlagRow =
                     activeTab === 'compliance' &&
                     typeof row[7] === 'string' &&
@@ -5422,7 +5965,6 @@ export default function ReportsView({
                           cIdx === 8 &&
                           typeof cell === 'number' &&
                           cell > 0;
-                        const rowEmpId = activeDataset.rowEmployeeIds?.[globalIdx];
                         const isClickableWorkerCell = Boolean(
                           rowEmpId &&
                             onOpenEmployeeProfile &&
@@ -5492,6 +6034,30 @@ export default function ReportsView({
                           </td>
                         );
                       })}
+                      {(activeTab === 'pf-statement' || activeTab === 'tds-tax') && (
+                        <td className="sticky right-0 z-10 border-l border-slate-200 bg-white group-hover:bg-slate-50 px-3 py-2 text-right whitespace-nowrap no-print">
+                          {rowEmpId && activeTab === 'pf-statement' && (
+                            <button
+                              type="button"
+                              onClick={() => setPassbookEmpId(rowEmpId)}
+                              className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                            >
+                              <BookOpen className="h-3 w-3" />
+                              <span>{isEn ? 'Passbook' : 'পাসবুক'}</span>
+                            </button>
+                          )}
+                          {rowEmpId && activeTab === 'tds-tax' && (
+                            <button
+                              type="button"
+                              onClick={() => setTdsCertEmpId(rowEmpId)}
+                              className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                            >
+                              <Award className="h-3 w-3" />
+                              <span>{isEn ? 'Certificate' : 'সার্টিফিকেট'}</span>
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -5516,6 +6082,9 @@ export default function ReportsView({
                         </td>
                       );
                     })}
+                    {(activeTab === 'pf-statement' || activeTab === 'tds-tax') && (
+                      <td className="sticky right-0 z-10 border-t-2 border-l border-slate-200 bg-slate-50 no-print" />
+                    )}
                   </tr>
                 </tfoot>
               )}
@@ -5559,6 +6128,361 @@ export default function ReportsView({
           </div>
         </div>
       </div>
+      )}
+
+      {/* PF Member Passbook Modal */}
+      {passbookData && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-6 overflow-y-auto print:static print:inset-auto print:block print:bg-white print:p-0 print:overflow-visible"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl print:max-h-none print:max-w-none print:rounded-none print:border-0 print:shadow-none">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3.5 no-print">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <BookOpen className="h-4 w-4 text-teal-700" />
+                <span>
+                  {isEn
+                    ? `Provident Fund Member Passbook — ${passbookData.employeeName}`
+                    : `প্রভিডেন্ট ফান্ড সদস্য পাসবুক — ${passbookData.employeeName}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={triggerPrintPdf}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>{isEn ? 'Print / PDF' : 'প্রিন্ট / PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPassbookEmpId(null)}
+                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-5 text-xs print:overflow-visible">
+              <div className="flex items-start justify-between border-b-2 border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">{settings.factoryName}</h3>
+                  {settings.factoryAddress && (
+                    <p className="text-[11px] text-slate-600">{settings.factoryAddress}</p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                    {isEn ? 'PF Member Passbook' : 'PF সদস্য পাসবুক'}
+                  </div>
+                  <div className="font-mono-num text-[11px] text-slate-600">
+                    {isEn ? 'Generated:' : 'তারিখ:'} {new Date().toISOString().slice(0, 10)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div>
+                  <div className="text-[11px] text-slate-500">{isEn ? 'Employee' : 'কর্মী'}</div>
+                  <div className="font-semibold text-slate-900">{passbookData.employeeName}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">{isEn ? 'ID / Dept' : 'আইডি ও বিভাগ'}</div>
+                  <div className="font-mono-num text-slate-800">
+                    {passbookData.employeeId}
+                    {passbookData.emp?.department ? ` · ${passbookData.emp.department}` : ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">{isEn ? 'PF Member ID' : 'PF মেম্বার আইডি'}</div>
+                  <div className="font-mono-num text-slate-800">
+                    {passbookData.emp?.pfMemberId || '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">{isEn ? 'Closing Balance' : 'বর্তমান ব্যালেন্স'}</div>
+                  <div className="font-mono-num font-bold text-teal-800 text-sm">
+                    {formatBDT(passbookData.closingBalance, settings.currency)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-slate-200 p-2.5">
+                  <div className="text-[11px] text-slate-500">{isEn ? 'Contributions' : 'মোট জমা'}</div>
+                  <div className="font-mono-num font-bold text-slate-900">
+                    {formatBDT(passbookData.totalContributions, settings.currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5">
+                  <div className="text-[11px] text-emerald-800">{isEn ? 'Profit / Interest' : 'মুনাফা / সুদ'}</div>
+                  <div className="font-mono-num font-bold text-emerald-800">
+                    +{formatBDT(passbookData.totalProfit, settings.currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2.5">
+                  <div className="text-[11px] text-amber-800">{isEn ? 'Withdrawals / F&F' : 'উত্তোলন / নিষ্পত্তি'}</div>
+                  <div className="font-mono-num font-bold text-amber-800">
+                    -{formatBDT(passbookData.totalWithdrawals, settings.currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-2.5">
+                  <div className="text-[11px] text-teal-800">{isEn ? 'Emp / Er Split' : 'কর্মী / প্রতিষ্ঠান অংশ'}</div>
+                  <div className="font-mono-num text-[11px] font-semibold text-teal-900">
+                    {formatBDT(passbookData.closingEmp, settings.currency)} /{' '}
+                    {formatBDT(passbookData.closingEr, settings.currency)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 text-slate-700 font-semibold">
+                    <tr>
+                      <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Month' : 'মাস'}</th>
+                      <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Type' : 'ধরন'}</th>
+                      <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'Emp Share' : 'কর্মী অংশ'}</th>
+                      <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'Er Share' : 'কোম্পানি অংশ'}</th>
+                      <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'Net Entry' : 'নিট পরিবর্তন'}</th>
+                      <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'Running Balance' : 'চলমান ব্যালেন্স'}</th>
+                      <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Note' : 'নোট'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {passbookData.rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
+                          {isEn ? 'No PF transactions recorded for this employee.' : 'এই কর্মীর কোনো PF লেনদেন নেই।'}
+                        </td>
+                      </tr>
+                    ) : (
+                      passbookData.rows.map(({entry, entryTotal, runningTotal}) => (
+                        <tr key={entry.id} className="border-b border-slate-100 last:border-b-0">
+                          <td className="px-3 py-2 font-mono-num text-slate-700">{entry.monthKey}</td>
+                          <td className="px-3 py-2 text-slate-700 font-medium">{entry.source}</td>
+                          <td className={`px-3 py-2 text-right font-mono-num ${entry.employeeShare < 0 ? 'text-rose-700' : 'text-slate-800'}`}>
+                            {formatBDT(entry.employeeShare, settings.currency)}
+                          </td>
+                          <td className={`px-3 py-2 text-right font-mono-num ${entry.employerShare < 0 ? 'text-rose-700' : 'text-slate-800'}`}>
+                            {formatBDT(entry.employerShare, settings.currency)}
+                          </td>
+                          <td className={`px-3 py-2 text-right font-mono-num font-semibold ${entryTotal < 0 ? 'text-rose-700' : 'text-teal-800'}`}>
+                            {entryTotal >= 0 ? `+${formatBDT(entryTotal, settings.currency)}` : formatBDT(entryTotal, settings.currency)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-num font-bold text-slate-900">
+                            {formatBDT(runningTotal, settings.currency)}
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">{entry.note || '—'}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Employee TDS Certificate Modal */}
+      {tdsCertSummary && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-6 overflow-y-auto print:static print:inset-auto print:block print:bg-white print:p-0 print:overflow-visible"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl print:max-h-none print:max-w-none print:rounded-none print:border-0 print:shadow-none">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3.5 no-print">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Award className="h-4 w-4 text-teal-700" />
+                <span>
+                  {isEn
+                    ? `Salary & TDS Certificate — ${tdsCertSummary.employeeName}`
+                    : `বেতন ও আয়কর (TDS) কর্তন সার্টিফিকেট — ${tdsCertSummary.employeeName}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={triggerPrintPdf}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>{isEn ? 'Print / PDF' : 'প্রিন্ট / PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTdsCertEmpId(null)}
+                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-5 text-xs print:overflow-visible">
+              <div className="flex items-start justify-between border-b-2 border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">{settings.factoryName}</h3>
+                  {settings.factoryAddress && (
+                    <p className="text-[11px] text-slate-600">{settings.factoryAddress}</p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                    {isEn ? 'Certificate of Tax Deduction (TDS)' : 'উৎসে আয়কর (TDS) কর্তন সার্টিফিকেট'}
+                  </div>
+                  <div className="font-mono-num text-[11px] text-slate-600">
+                    {isEn ? 'Period:' : 'সময়কাল:'} {tdsFromMonth} → {tdsToMonth}
+                  </div>
+                </div>
+              </div>
+
+              {tdsYtdLoading && !tdsCertSummary.ytdEmp ? (
+                <div className="py-8 text-center text-slate-500">
+                  {isEn ? 'Loading employee TDS records...' : 'কর্মীর TDS তথ্য লোড হচ্ছে...'}
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+                    <div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Employee Name & ID' : 'কর্মীর নাম ও আইডি'}</div>
+                      <div className="font-semibold text-slate-900">
+                        {tdsCertSummary.employeeName} ({tdsCertSummary.employeeId})
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'Designation & Dept' : 'পদবি ও ডিপার্টমেন্ট'}</div>
+                      <div className="text-slate-800">
+                        {tdsCertSummary.designation} · {tdsCertSummary.department}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">{isEn ? 'e-TIN / Tax Zone' : 'e-TIN ও ট্যাক্স জোন'}</div>
+                      <div className="font-mono-num font-semibold text-slate-900">
+                        {tdsCertSummary.tinNumber || '—'}
+                        {tdsCertSummary.taxZone ? ` · ${tdsCertSummary.taxZone}` : ''}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="leading-relaxed text-slate-700">
+                    {isEn
+                      ? `This is to certify that during the period ${tdsFromMonth} to ${tdsToMonth}, total gross remuneration of ${formatBDT(tdsCertSummary.ytdEmp?.totalGross || 0, settings.currency)} was credited and Income Tax (TDS) totaling ${formatBDT(tdsCertSummary.ytdEmp?.totalTaxDeducted || 0, settings.currency)} was deducted at source as detailed below:`
+                      : `এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, ${tdsFromMonth} থেকে ${tdsToMonth} সময়কালে উক্ত কর্মীর মোট গ্রস আয় ${formatBDT(tdsCertSummary.ytdEmp?.totalGross || 0, settings.currency)} হতে সর্বমোট ${formatBDT(tdsCertSummary.ytdEmp?.totalTaxDeducted || 0, settings.currency)} উৎসে আয়কর (TDS) কর্তন করা হয়েছে:`}
+                  </p>
+
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-slate-700 font-semibold">
+                        <tr>
+                          <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Month' : 'মাস'}</th>
+                          <th className="border-b border-slate-200 px-3 py-2 text-left">{isEn ? 'Source' : 'উৎস'}</th>
+                          <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'Gross Remuneration' : 'গ্রস বেতন'}</th>
+                          <th className="border-b border-slate-200 px-3 py-2 text-right">{isEn ? 'TDS Deducted' : 'কর্তিত TDS'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(tdsCertSummary.ytdEmp?.months || []).length === 0 ? (
+                          <tr>
+                            <td colSpan={4} className="px-4 py-5 text-center text-slate-500">
+                              {isEn ? 'No payroll or F&F TDS records in selected period.' : 'নির্বাচিত সময়কালে কোনো বেতন বা F&F TDS রেকর্ড নেই।'}
+                            </td>
+                          </tr>
+                        ) : (
+                          tdsCertSummary.ytdEmp!.months.map((m, idx) => (
+                            <tr key={`${m.monthKey}-${m.source}-${idx}`} className="border-b border-slate-100 last:border-b-0">
+                              <td className="px-3 py-2 font-mono-num text-slate-800">{m.monthKey}</td>
+                              <td className="px-3 py-2 text-slate-600">
+                                {m.source === 'settlement'
+                                  ? isEn
+                                    ? 'Full & Final Settlement'
+                                    : 'চূড়ান্ত হিসাব (F&F)'
+                                  : isEn
+                                    ? 'Monthly Payroll'
+                                    : 'মাসিক বেতন'}
+                                {m.isSnapshotFrozen ? ' · Snapshot' : ''}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono-num text-slate-800">
+                                {formatBDT(m.grossAmount, settings.currency)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono-num font-semibold text-teal-800">
+                                {formatBDT(m.taxDeduction, settings.currency)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+                          <td colSpan={2} className="px-3 py-2">
+                            {isEn ? 'Total for Period' : 'সর্বমোট'}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-num">
+                            {formatBDT(tdsCertSummary.ytdEmp?.totalGross || 0, settings.currency)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-num text-teal-900">
+                            {formatBDT(tdsCertSummary.ytdEmp?.totalTaxDeducted || 0, settings.currency)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+
+                  {tdsCertSummary.depositedChallans.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="font-bold text-slate-800">
+                        {isEn ? 'Treasury / NBR e-Challan Deposit References:' : 'সরকারি কোষাগারে জমাকৃত চালান বিবরণী:'}
+                      </div>
+                      <div className="overflow-x-auto rounded-lg border border-slate-200">
+                        <table className="w-full text-[11px]">
+                          <thead className="bg-slate-50 text-slate-600">
+                            <tr>
+                              <th className="border-b border-slate-200 px-2.5 py-1.5 text-left">{isEn ? 'Month' : 'মাস'}</th>
+                              <th className="border-b border-slate-200 px-2.5 py-1.5 text-left">{isEn ? 'Challan No.' : 'চালান নং'}</th>
+                              <th className="border-b border-slate-200 px-2.5 py-1.5 text-left">{isEn ? 'Deposit Date' : 'জমার তারিখ'}</th>
+                              <th className="border-b border-slate-200 px-2.5 py-1.5 text-left">{isEn ? 'Bank' : 'ব্যাংক'}</th>
+                              <th className="border-b border-slate-200 px-2.5 py-1.5 text-right">{isEn ? 'Challan Amount' : 'মোট চালান'}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {tdsCertSummary.depositedChallans.map((tc) => (
+                              <tr key={tc.id} className="border-b border-slate-100 last:border-b-0">
+                                <td className="px-2.5 py-1.5 font-mono-num">{tc.monthKey}</td>
+                                <td className="px-2.5 py-1.5 font-mono-num font-semibold">{tc.challanNumber || '—'}</td>
+                                <td className="px-2.5 py-1.5 font-mono-num">{tc.depositDate || '—'}</td>
+                                <td className="px-2.5 py-1.5">{tc.bankName || '—'}</td>
+                                <td className="px-2.5 py-1.5 text-right font-mono-num">
+                                  {formatBDT(tc.amount, settings.currency)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-8 pt-10 text-center text-[11px] text-slate-700">
+                    <div>
+                      <div className="border-t border-slate-400 pt-1.5 font-medium">
+                        {isEn ? 'Accounts / Payroll Officer' : 'হিসাব / পেরোল কর্মকর্তা'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="border-t border-slate-400 pt-1.5 font-medium">
+                        {isEn ? 'Authorized Signatory & Seal' : 'অনুমোদিত স্বাক্ষর ও সীল'}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

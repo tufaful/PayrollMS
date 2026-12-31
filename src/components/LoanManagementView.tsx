@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {useMemo, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import {BENGALI_MONTHS, ENGLISH_MONTHS, formatBDT} from '../shared/formatters';
@@ -26,6 +26,7 @@ import {
   type AppSettings,
   type Employee,
   type EmployeeLoan,
+  type EmployeeModuleDeepLink,
   type LoanRepaymentSource,
   type LoanStatus,
   type LoanType,
@@ -43,6 +44,7 @@ interface LoanManagementViewProps {
   monthConfig: MonthConfig;
   loans: EmployeeLoan[];
   canManage: boolean;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh: () => Promise<void> | void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -65,6 +67,7 @@ export default function LoanManagementView({
   monthConfig,
   loans,
   canManage,
+  deepLink = null,
   onRefresh,
   onOpenEmployeeProfile,
 }: LoanManagementViewProps) {
@@ -77,6 +80,13 @@ export default function LoanManagementView({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | LoanType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | LoanStatus>('all');
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'loans') return;
+    if (deepLink.employeeId) {
+      setSearch(deepLink.employeeId);
+    }
+  }, [deepLink]);
   const [feedback, setFeedback] = useState<{type: 'success' | 'error'; text: string} | null>(null);
   const [busy, setBusy] = useState(false);
 

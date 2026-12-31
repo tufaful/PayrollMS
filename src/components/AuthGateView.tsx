@@ -641,10 +641,11 @@ export default function AuthGateView({
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-setup-2fa-code" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {isEn ? '6-Digit Verification Code' : '৬-ডিজিটের যাচাইকরণ কোড'}
                   </label>
                   <input
+                    id="auth-setup-2fa-code"
                     type="text"
                     required
                     autoFocus
@@ -734,10 +735,11 @@ export default function AuthGateView({
             forgotPhase === 'verify' ? (
               <form onSubmit={handleForgotVerify2fa} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-reset-username" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {isEn ? 'Username' : 'ইউজারনেম'}
                   </label>
                   <input
+                    id="auth-reset-username"
                     type="text"
                     required
                     autoFocus
@@ -752,7 +754,7 @@ export default function AuthGateView({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-reset-2fa-code" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {resetUseRecovery
                       ? isEn
                         ? 'Backup Recovery Code'
@@ -762,6 +764,7 @@ export default function AuthGateView({
                         : '৬-ডিজিটের Authenticator কোড'}
                   </label>
                   <input
+                    id="auth-reset-2fa-code"
                     type="text"
                     required
                     inputMode={resetUseRecovery ? 'text' : 'numeric'}
@@ -821,11 +824,12 @@ export default function AuthGateView({
             ) : (
               <form onSubmit={handleForgotCompleteReset} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-reset-new-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {isEn ? 'New Password' : 'নতুন পাসওয়ার্ড'}
                   </label>
                   <div className="relative">
                     <input
+                      id="auth-reset-new-password"
                       type={showResetPassword ? 'text' : 'password'}
                       required
                       autoFocus
@@ -890,10 +894,11 @@ export default function AuthGateView({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-reset-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {isEn ? 'Confirm New Password' : 'নতুন পাসওয়ার্ড নিশ্চিত করুন'}
                   </label>
                   <input
+                    id="auth-reset-confirm-password"
                     type={showResetPassword ? 'text' : 'password'}
                     required
                     autoComplete="new-password"
@@ -935,7 +940,7 @@ export default function AuthGateView({
             {is2faStep ? (
               <>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-login-2fa-code" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {useRecoveryMode
                       ? isEn
                         ? 'Backup Recovery Code'
@@ -945,6 +950,7 @@ export default function AuthGateView({
                         : '৬-ডিজিটের যাচাইকরণ কোড'}
                   </label>
                   <input
+                    id="auth-login-2fa-code"
                     type="text"
                     required
                     autoFocus
@@ -1011,10 +1017,11 @@ export default function AuthGateView({
               <>
                 {needsSetup && (
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    <label htmlFor="auth-display-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
                       {isEn ? 'Full Name' : 'পূর্ণ নাম'}
                     </label>
                     <input
+                      id="auth-display-name"
                       type="text"
                       required
                       value={displayName}
@@ -1028,10 +1035,11 @@ export default function AuthGateView({
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-username" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {isEn ? 'Username' : 'ইউজারনেম'}
                   </label>
                   <input
+                    id="auth-username"
                     type="text"
                     required
                     autoComplete="username"
@@ -1045,11 +1053,12 @@ export default function AuthGateView({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {isEn ? 'Password' : 'পাসওয়ার্ড'}
                   </label>
                   <div className="relative">
                     <input
+                      id="auth-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       autoComplete={needsSetup ? 'new-password' : 'current-password'}
@@ -1118,10 +1127,11 @@ export default function AuthGateView({
 
                 {needsSetup && (
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    <label htmlFor="auth-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                       {isEn ? 'Confirm Password' : 'পাসওয়ার্ড নিশ্চিত করুন'}
                     </label>
                     <input
+                      id="auth-confirm-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       autoComplete="new-password"

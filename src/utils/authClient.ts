@@ -150,11 +150,17 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
     }
+    if (!headers.has('X-Requested-With')) {
+      headers.set('X-Requested-With', 'XMLHttpRequest');
+    }
     const currentReauth = overrideReauth ?? getValidReauthToken(false);
     if (currentReauth && !headers.has('X-Reauth-Token')) {
       headers.set('X-Reauth-Token', currentReauth);
     }
     nextInit.headers = headers;
+    if (!nextInit.credentials) {
+      nextInit.credentials = 'same-origin';
+    }
     return nextInit;
   };
 
@@ -291,6 +297,24 @@ export async function fetchCurrentUser(): Promise<AuthUser> {
     throw new Error(data.error || 'Failed to load current user.');
   }
   return data.user;
+}
+
+/**
+ * Checks for an active HttpOnly session cookie on initial page load without
+ * triggering the global 401 sign-out handler if the user is not signed in.
+ */
+export async function tryRestoreSession(): Promise<AuthUser | null> {
+  try {
+    const res = await window.fetch('/api/auth/me', {
+      credentials: 'same-origin',
+      headers: {'X-Requested-With': 'XMLHttpRequest'},
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {user?: AuthUser};
+    return data?.user || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function setupInitialAdmin(payload: {
@@ -497,6 +521,11 @@ export function canAccessNavTab(
       return hasModulePermission(perms, 'employees', 'view');
     case 'attendance':
       return hasModulePermission(perms, 'attendance', 'view');
+    case 'roster':
+      return (
+        hasModulePermission(perms, 'attendance', 'view') ||
+        hasModulePermission(perms, 'organization', 'manage')
+      );
     case 'leaves':
       return hasModulePermission(perms, 'leaves', 'view');
     case 'ot':
@@ -509,6 +538,13 @@ export function canAccessNavTab(
       return hasModulePermission(perms, 'increments', 'view');
     case 'settlements':
       return hasModulePermission(perms, 'settlements', 'view');
+    case 'adjustments':
+    case 'pf-tax':
+    case 'disbursement':
+      return (
+        hasModulePermission(perms, 'payroll', 'view') ||
+        hasModulePermission(perms, 'reports', 'view')
+      );
     case 'salary-sheet':
     case 'salary-slip':
       return hasModulePermission(perms, 'payroll', 'view');
@@ -574,10 +610,14 @@ export function getFirstAllowedNavTab(
   | 'dashboard'
   | 'employees'
   | 'attendance'
+  | 'roster'
   | 'leaves'
   | 'ot'
   | 'bonus'
   | 'loans'
+  | 'adjustments'
+  | 'pf-tax'
+  | 'disbursement'
   | 'salary-sheet'
   | 'salary-slip'
   | 'increments'
@@ -589,10 +629,14 @@ export function getFirstAllowedNavTab(
     | 'dashboard'
     | 'employees'
     | 'attendance'
+    | 'roster'
     | 'leaves'
     | 'ot'
     | 'bonus'
     | 'loans'
+    | 'adjustments'
+    | 'pf-tax'
+    | 'disbursement'
     | 'salary-sheet'
     | 'salary-slip'
     | 'increments'
@@ -604,10 +648,14 @@ export function getFirstAllowedNavTab(
     'dashboard',
     'employees',
     'attendance',
+    'roster',
     'leaves',
     'ot',
     'bonus',
     'loans',
+    'adjustments',
+    'pf-tax',
+    'disbursement',
     'salary-sheet',
     'salary-slip',
     'increments',

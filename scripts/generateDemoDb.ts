@@ -1,15 +1,20 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   calculateEmployeeRosterNightSummary,
   calculateEmployeeSalary,
+  computeRecurringTotalsForMonth,
+  DEFAULT_LATE_POLICY_CONFIG,
+  DEFAULT_PF_CONFIG,
+  DEFAULT_TAX_CONFIG,
   formatStructuredBankSummary,
   getMonthKey,
   round2,
   type AppSettings,
   type AttendanceRecord,
   type AttendanceStatus,
-  type Employee,
+  type EmployeeRecurringItem,
   type MonthlyAdjustment,
   type RolePermissions,
   type RosterEntry,
@@ -34,19 +39,41 @@ const {
   seedInitialDataIfNeeded,
   saveSettings,
   DEFAULT_SETTINGS,
-  listDepartments,
   listSalaryGrades,
   listShifts,
   listPaymentMethods,
   listCompanyPaymentAccounts,
   listEmployees,
+  listRecurringItems,
+  listSalaryArrears,
   getOrCreateMonthConfig,
   getMonthAttendance,
   getMonthAdjustments,
   getMonthRosterEntries,
+  getMonthLoanDeductionsMap,
   computeMonthDataHash,
   refreshMonthHashIfUnlocked,
   upsertDisbursementsBatch,
+  createLoan,
+  applyMonthLoanEmis,
+  recordLoanRepayment,
+  saveLeaveQuotaConfig,
+  saveLeaveType,
+  addLeaveCredit,
+  createLeaveRequest,
+  createIncrementRecord,
+  saveRecurringItem,
+  distributePfProfit,
+  recordPfWithdrawal,
+  getEmployeePfBalance,
+  saveTdsChallan,
+  createSalaryArrear,
+  postPendingArrearsForMonth,
+  addManualPfEntry,
+  applyMonthPfContributions,
+  freezeMonthPayrollSnapshots,
+  saveSettlement,
+  saveEmployeeDocument,
 } = dbMod;
 
 function createPrng(seed = 20261223) {
@@ -243,6 +270,40 @@ function addMinutesHHMM(hhmm: string, deltaMin: number): string {
   return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`;
 }
 
+function makeMinimalPdfBuffer(title: string, lines: string[]): Buffer {
+  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const contentLines = [
+    'BT',
+    '/F1 16 Tf',
+    '50 760 Td',
+    `(${esc(title)}) Tj`,
+    '/F1 11 Tf',
+    '0 -28 Td',
+    ...lines.flatMap((line) => [`(${esc(line)}) Tj`, '0 -18 Td']),
+    'ET',
+  ].join('\n');
+  const objects = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj',
+    `4 0 obj << /Length ${Buffer.byteLength(contentLines, 'utf8')} >> stream\n${contentLines}\nendstream endobj`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, 'utf8'));
+    pdf += obj + '\n';
+  }
+  const xrefPos = Buffer.byteLength(pdf, 'utf8');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(pdf, 'utf8');
+}
+
 async function generateDemoDatabase() {
   seedInitialDataIfNeeded();
 
@@ -272,6 +333,34 @@ async function generateDemoDatabase() {
     currency: 'BDT',
     currencySymbol: '৳',
     language: 'en',
+    idleTimeoutMinutes: 15,
+    taxConfig: {
+      ...DEFAULT_TAX_CONFIG,
+      enabled: true,
+      basis: 'gross',
+      annualExemptionAmount: 350000,
+      slabs: [
+        {upToAnnualAmount: 100000, ratePercent: 5},
+        {upToAnnualAmount: 400000, ratePercent: 10},
+        {upToAnnualAmount: 500000, ratePercent: 15},
+        {upToAnnualAmount: null, ratePercent: 20},
+      ],
+    },
+    pfConfig: {
+      ...DEFAULT_PF_CONFIG,
+      enabled: true,
+      basis: 'basic',
+      employeeContributionPercent: 8,
+      employerContributionPercent: 8,
+    },
+    latePolicyConfig: {
+      ...DEFAULT_LATE_POLICY_CONFIG,
+      enabled: true,
+      basis: 'basic',
+      lateDaysPerPenalty: 3,
+      deductDaysPerPenalty: 1,
+      maxPenaltyDaysPerMonth: 2,
+    },
     bankAdvice: {
       preparedByName: 'Md. Rafiqul Islam',
       preparedByTitle: 'Senior Officer, HR & Payroll',
@@ -506,11 +595,16 @@ async function generateDemoDatabase() {
       staffCategory, salaryGradeId, defaultShiftId, defaultOffDays, department, designation, section,
       joiningDate, basicSalary, houseRent, medicalAllowance, transportAllowance, otherAllowance,
       bankInfo, paymentMethodId, bankName, branchName, accountHolderName, accountNumber, routingNumber,
-      isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount, status,
-      photo, dob, gender, bloodGroup, emergencyContactName, emergencyContactMobile,
+      isNightAllowanceEligible, isAttendanceBonusEligible, attendanceBonusAmount,
+      isPfEnrolled, isTaxExempt, monthlyTaxOverride, isOvertimeEligible,
+      status, photo, dob, gender, bloodGroup, emergencyContactName, emergencyContactMobile,
       emergencyContactRelation, nomineeName, nomineeRelation, nomineeMobile, nomineeNid,
-      education, experienceDetails, punchCardId, createdAt, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      education, experienceDetails, punchCardId,
+      email, maritalStatus, nationality, passportOrBirthNo, religion,
+      employmentType, confirmationDate, contractEndDate, noticePeriodDays,
+      workLocation, reportingManagerId, tinNumber, taxZone, pfJoinDate, pfMemberId,
+      createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const shiftPoolCodes: ('D' | 'E' | 'N')[] = [
@@ -618,36 +712,77 @@ async function generateDemoDatabase() {
     const status = i >= 95 ? 'Inactive' : 'Active';
     const isNightAllowanceEligible = spec.category === 'officer' ? 0 : 1;
     const isAttendanceBonusEligible = spec.category === 'officer' ? 0 : 1;
+    const isOvertimeEligible = spec.category === 'officer' ? 0 : 1;
     const attendanceBonusAmount = spec.category === 'staff' ? 1200 : null;
+
+    const employmentType =
+      i >= 88 && i < 93
+        ? 'probation'
+        : i >= 82 && i < 88
+          ? 'contractual'
+          : 'permanent';
+    const confirmationDate =
+      employmentType === 'permanent'
+        ? `${Math.min(2026, joinYear + (joinMonth > 9 ? 1 : 0))}-${pad2(((joinMonth + 2) % 12) + 1)}-${pad2(joinDay)}`
+        : '';
+    const contractEndDate =
+      employmentType === 'contractual'
+        ? `2027-${pad2((i % 4) + 1)}-${pad2(15 + (i % 12))}`
+        : '';
+    const noticePeriodDays = spec.category === 'officer' ? 60 : 30;
+    const workLocation =
+      spec.department === 'Admin & Compliance' && spec.category === 'officer'
+        ? 'Uttara Corporate Office'
+        : spec.department === 'Iron' || spec.department === 'Packing'
+          ? 'Ashulia Finishing Unit'
+          : 'Konabari Main Plant';
+    const reportingManagerId =
+      i === 99
+        ? ''
+        : spec.department === 'Sewing' && i !== 29
+          ? 'EMP-1030'
+          : spec.department === 'Quality' && i !== 65
+            ? 'EMP-1066'
+            : spec.department === 'Maintenance' && i !== 93
+              ? 'EMP-1094'
+              : 'EMP-1100';
+
+    const isPfEnrolled = employmentType === 'permanent' && (spec.category !== 'worker' || i % 2 === 0) ? 1 : 0;
+    const pfJoinDate = isPfEnrolled ? confirmationDate || joiningDate : '';
+    const pfMemberId = isPfEnrolled ? `PF-${num}` : '';
+    const grossEst = basicSalary + houseRent + medicalAllowance + transportAllowance + otherAllowance;
+    const isTaxExempt = grossEst * 12 <= 350000 ? 1 : 0;
+    const monthlyTaxOverride = num === 1100 ? 2500 : num === 1099 ? 1200 : null;
+    const tinNumber = !isTaxExempt || spec.category === 'officer' ? `${randInt(1000, 9999)}${randInt(1000, 9999)}${randInt(1000, 9999)}` : '';
+    const taxZone = tinNumber ? pick(['Circle-14, Gazipur', 'Circle-08, Dhaka Zone-5', 'Circle-22, Uttara']) : '';
+    const emailSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '');
+    const email = spec.category === 'officer' || spec.category === 'staff' ? `${emailSlug}.${num}@apexknitwear.example` : '';
+    const maritalStatus = rand() < 0.68 ? 'Married' : 'Single';
+    const religion = rand() < 0.88 ? 'Islam' : 'Hinduism';
+    const passportOrBirthNo = spec.category === 'officer' && i % 2 === 0 ? `A${randInt(10000000, 99999999)}` : '';
 
     const dobYear = randInt(1982, 2003);
     const dob = `${dobYear}-${pad2(randInt(1, 12))}-${pad2(randInt(1, 28))}`;
     const bloodGroup = pick(BLOOD_GROUPS);
-    const emergencyRel = isFemale ? pick(['Husband', 'Father', 'Brother']) : pick(['Wife', 'Father', 'Brother']);
+    const emergencyRel = pick(['Spouse', 'Father', 'Mother', 'Brother']);
     const emergencyContactName = `${pick(MALE_FIRST)} ${pick(MALE_LAST)}`;
     const emergencyContactMobile = makeMobile();
-
-    const nomineeRel = isFemale ? pick(['Husband', 'Son', 'Mother']) : pick(['Wife', 'Mother', 'Father']);
-    const nomineeName =
-      nomineeRel === 'Wife' || nomineeRel === 'Mother'
-        ? `${pick(FEMALE_FIRST)} ${pick(FEMALE_LAST)}`
-        : `${pick(MALE_FIRST)} ${pick(MALE_LAST)}`;
+    const nomineeRel = pick(['Spouse', 'Mother', 'Father', 'Sister', 'Child']);
+    const nomineeName = `${pick(isFemale ? MALE_FIRST : FEMALE_FIRST)} ${pick(isFemale ? MALE_LAST : FEMALE_LAST)}`;
     const nomineeMobile = makeMobile();
     const nomineeNid = makeNid();
-
     const education =
       spec.category === 'officer'
-        ? pick(['MBA (HRM)', 'B.Sc in Textile Engineering', 'BBA (Accounting)', 'M.Com (Management)'])
+        ? pick(['B.Sc. in Textile Engineering', 'BBA / MBA', 'M.Com (Accounting)', 'Honors in Management'])
         : spec.category === 'staff'
-          ? pick(['HSC Pass', 'B.A. / B.Com', 'Diploma in Electrical', 'SSC Pass'])
-          : pick(['Class VIII', 'SSC Pass', 'Class V', 'HSC Pass']);
-
+          ? pick(['Diploma in Mechanical', 'HSC', 'B.A. / BSS', 'Diploma in Electrical'])
+          : pick(['SSC', 'JSC', 'Class 8', 'HSC']);
     const experienceDetails =
       spec.category === 'officer'
-        ? `${randInt(4, 11)} years in RMG Factory Operations & Compliance`
+        ? `${randInt(4, 10)} years in RMG compliance, HR & operations`
         : spec.category === 'staff'
-          ? `${randInt(2, 8)} years in Garments Floor Supervision / Store`
-          : `${randInt(1, 6)} years in Knit Composite Apparel Floor`;
+          ? `${randInt(3, 8)} years in knitwear production supervision`
+          : `${randInt(1, 6)} years experience in garment line operations`;
 
     insertEmpStmt.run(
       employeeId,
@@ -680,6 +815,10 @@ async function generateDemoDatabase() {
       isNightAllowanceEligible,
       isAttendanceBonusEligible,
       attendanceBonusAmount,
+      isPfEnrolled,
+      isTaxExempt,
+      monthlyTaxOverride,
+      isOvertimeEligible,
       status,
       '',
       dob,
@@ -695,6 +834,21 @@ async function generateDemoDatabase() {
       education,
       experienceDetails,
       punchCardId,
+      email,
+      maritalStatus,
+      'Bangladeshi',
+      passportOrBirthNo,
+      religion,
+      employmentType,
+      confirmationDate,
+      contractEndDate,
+      noticePeriodDays,
+      workLocation,
+      reportingManagerId,
+      tinNumber,
+      taxZone,
+      pfJoinDate,
+      pfMemberId,
       `${joiningDate}T08:00:00.000Z`,
       nowIso
     );
@@ -702,7 +856,146 @@ async function generateDemoDatabase() {
 
   const employees = listEmployees();
   const activeEmployees = employees.filter((e) => e.status === 'Active');
+  const inactiveEmployees = employees.filter((e) => e.status === 'Inactive');
   const shiftById = new Map(shifts.map((s) => [s.id, s]));
+
+  // 5b. Seed Leave Quotas, Custom Leave Type, Credits, Loans, Recurring Items, Arrears, Increments & PF Opening Entries
+  saveLeaveQuotaConfig({year: 2026, annualQuota: 14, casualQuota: 10, sickQuota: 14});
+  try {
+    saveLeaveType({
+      code: 'paternity',
+      nameEn: 'Paternity Leave',
+      nameBn: 'পিতৃত্বকালীন ছুটি',
+      defaultQuota: 5,
+      isPaid: true,
+      genderRule: 'male',
+      allowHalfDay: false,
+      sortOrder: 12,
+    });
+  } catch {
+    // Ignore if already seeded
+  }
+
+  for (const empId of ['EMP-1001', 'EMP-1005', 'EMP-1012', 'EMP-1030', 'EMP-1066']) {
+    addLeaveCredit({
+      employeeId: empId,
+      year: 2026,
+      leaveTypeCode: 'comp_off',
+      days: empId === 'EMP-1030' ? 3 : 2,
+      reason: 'Festival/emergency holiday duty compensatory credit',
+      grantedBy: 'system_demo',
+    });
+  }
+
+  // Loans & Advances (mix of active, paused, paid)
+  const loanSpecs = [
+    {employeeId: 'EMP-1002', loanType: 'advance' as const, principalAmount: 6000, monthlyInstallment: 2000, startMonthKey: '2026-11', reason: 'Medical emergency salary advance'},
+    {employeeId: 'EMP-1010', loanType: 'loan' as const, principalAmount: 18000, monthlyInstallment: 3000, startMonthKey: '2026-11', reason: 'Family housing repair loan'},
+    {employeeId: 'EMP-1025', loanType: 'advance' as const, principalAmount: 5000, monthlyInstallment: 2500, startMonthKey: '2026-11', reason: 'Children school admission fee'},
+    {employeeId: 'EMP-1044', loanType: 'loan' as const, principalAmount: 12000, monthlyInstallment: 2000, startMonthKey: '2026-12', reason: 'Personal welfare loan'},
+    {employeeId: 'EMP-1071', loanType: 'advance' as const, principalAmount: 4000, monthlyInstallment: 2000, startMonthKey: '2026-11', reason: 'Urgent travel advance'},
+    {employeeId: 'EMP-1096', loanType: 'advance' as const, principalAmount: 3000, monthlyInstallment: 1500, startMonthKey: '2026-10', reason: 'Pre-separation salary advance'},
+  ];
+  const createdLoans = loanSpecs.map((spec) => createLoan({...spec, createdBy: 'system_demo'}));
+  recordLoanRepayment({
+    loanId: createdLoans[2].id,
+    monthKey: '2026-10',
+    amount: 2500,
+    source: 'manual',
+    paymentMethod: 'Cash',
+    note: 'Direct cash settlement at accounts desk',
+    recordedBy: 'system_demo',
+  });
+
+  // Recurring Allowances & Deductions
+  const recurringSpecs: Array<{
+    employeeId: string;
+    itemType: 'allowance' | 'deduction';
+    name: string;
+    calcMode: 'fixed' | 'percent_basic';
+    amount: number;
+    startMonthKey: string;
+    endMonthKey: string | null;
+    note: string;
+  }> = [
+    {employeeId: 'EMP-1001', itemType: 'allowance', name: 'Multi-Skill Allowance', calcMode: 'fixed', amount: 800, startMonthKey: '2026-10', endMonthKey: null, note: 'Certified on 3 sewing operations'},
+    {employeeId: 'EMP-1015', itemType: 'allowance', name: 'Quality Lead Allowance', calcMode: 'percent_basic', amount: 5, startMonthKey: '2026-11', endMonthKey: '2027-06', note: 'End-line QA pilot incentive'},
+    {employeeId: 'EMP-1030', itemType: 'allowance', name: 'Mobile & Data Allowance', calcMode: 'fixed', amount: 1200, startMonthKey: '2026-01', endMonthKey: null, note: 'Floor supervision communication'},
+    {employeeId: 'EMP-1066', itemType: 'allowance', name: 'Conveyance Top-Up', calcMode: 'fixed', amount: 2000, startMonthKey: '2026-06', endMonthKey: null, note: 'Inter-unit lab travel'},
+    {employeeId: 'EMP-1004', itemType: 'deduction', name: 'Subsidized Canteen', calcMode: 'fixed', amount: 350, startMonthKey: '2026-10', endMonthKey: null, note: 'Monthly lunch token plan'},
+    {employeeId: 'EMP-1008', itemType: 'deduction', name: 'Subsidized Canteen', calcMode: 'fixed', amount: 350, startMonthKey: '2026-10', endMonthKey: null, note: 'Monthly lunch token plan'},
+    {employeeId: 'EMP-1052', itemType: 'deduction', name: 'Staff Bus Fee', calcMode: 'fixed', amount: 500, startMonthKey: '2026-09', endMonthKey: null, note: 'Gazipur route shuttle'},
+  ];
+  for (const r of recurringSpecs) {
+    saveRecurringItem({...r, isActive: true, actorUsername: 'system_demo'});
+  }
+  const allRecurringItems = listRecurringItems();
+  const recurringByEmp = new Map<string, EmployeeRecurringItem[]>();
+  for (const item of allRecurringItems) {
+    const arr = recurringByEmp.get(item.employeeId) || [];
+    arr.push(item);
+    recurringByEmp.set(item.employeeId, arr);
+  }
+
+  // Salary Arrears (2 posted for Nov/Dec 2026, 2 pending for Jan 2027)
+  createSalaryArrear({employeeId: 'EMP-1003', fromDate: '2026-09-01', toDate: '2026-10-31', monthsCount: 2, monthlyDiff: 600, amount: 1200, targetMonthKey: '2026-11', note: 'Retroactive grade adjustment', createdBy: 'system_demo'});
+  createSalaryArrear({employeeId: 'EMP-1030', fromDate: '2026-10-01', toDate: '2026-11-30', monthsCount: 2, monthlyDiff: 1500, amount: 3000, targetMonthKey: '2026-12', note: 'Promotion effective backdate', createdBy: 'system_demo'});
+  createSalaryArrear({employeeId: 'EMP-1018', fromDate: '2026-11-01', toDate: '2026-12-31', monthsCount: 2, monthlyDiff: 450, amount: 900, targetMonthKey: '2027-01', note: 'Pending Jan 2027 payroll arrear', createdBy: 'system_demo'});
+  createSalaryArrear({employeeId: 'EMP-1075', fromDate: '2026-12-01', toDate: '2026-12-31', monthsCount: 1, monthlyDiff: 800, amount: 800, targetMonthKey: '2027-01', note: 'Pending utility allowance revision', createdBy: 'system_demo'});
+
+  // Increments & Promotions (3 applied historical, 2 scheduled for Jan 2027)
+  const incTargets = [
+    {id: 'EMP-1001', type: 'increment' as const, date: '2026-09-01', applied: true, bump: 700, reason: 'Annual performance increment'},
+    {id: 'EMP-1030', type: 'promotion' as const, date: '2026-10-01', applied: true, bump: 2000, reason: 'Promoted to Floor In-Charge'},
+    {id: 'EMP-1066', type: 'both' as const, date: '2026-10-15', applied: true, bump: 2500, reason: 'Annual review & QA expansion'},
+    {id: 'EMP-1007', type: 'increment' as const, date: '2027-01-01', applied: false, bump: 600, reason: 'Scheduled FY2027 annual increment'},
+    {id: 'EMP-1042', type: 'promotion' as const, date: '2027-01-15', applied: false, bump: 1500, reason: 'Scheduled line lead promotion'},
+  ];
+  for (const t of incTargets) {
+    const emp = employees.find((e) => e.employeeId === t.id);
+    if (!emp) continue;
+    createIncrementRecord({
+      employeeId: emp.employeeId,
+      changeType: t.type,
+      effectiveDate: t.date,
+      newBasic: emp.basicSalary + (t.applied ? 0 : t.bump),
+      newHouseRent: emp.houseRent + (t.applied ? 0 : Math.round(t.bump * 0.5)),
+      newMedical: emp.medicalAllowance,
+      newTransport: emp.transportAllowance,
+      newOtherAllowance: emp.otherAllowance,
+      newDesignation: emp.designation,
+      newDepartment: emp.department,
+      newSalaryGradeId: emp.salaryGradeId,
+      reason: t.reason,
+      applyToProfile: false,
+      scheduleForEffectiveDate: !t.applied,
+      skipEmployeeUpdate: t.applied,
+      recordedBy: 'system_demo',
+      prevSnapshot: {
+        basicSalary: t.applied ? Math.max(0, emp.basicSalary - t.bump) : emp.basicSalary,
+        houseRent: t.applied ? Math.max(0, emp.houseRent - Math.round(t.bump * 0.5)) : emp.houseRent,
+        medicalAllowance: emp.medicalAllowance,
+        transportAllowance: emp.transportAllowance,
+        otherAllowance: emp.otherAllowance,
+        designation: emp.designation,
+        department: emp.department,
+        salaryGradeId: emp.salaryGradeId,
+      },
+    });
+  }
+
+  // Opening PF Ledger Balances for senior enrolled staff
+  for (const emp of activeEmployees.filter((e) => e.isPfEnrolled).slice(0, 12)) {
+    const openingShare = round2(emp.basicSalary * 0.08 * 6);
+    addManualPfEntry({
+      monthKey: '2026-10',
+      employeeId: emp.employeeId,
+      employeeShare: openingShare,
+      employerShare: openingShare,
+      note: 'Brought-forward PF opening balance (May–Oct 2026)',
+      recordedBy: 'system_demo',
+    });
+  }
 
   // 6. Seed November 2026 (Complete 30 days, Locked, 100% Paid) & December 2026 (Days 1-23, Open, Partial Paid)
   const insertRosterStmt = db.prepare(
@@ -903,16 +1196,40 @@ async function generateDemoDatabase() {
       throw err;
     }
 
-    // Recompute salary rows for disbursement records
+    // Post pending arrears & apply monthly loan EMIs and PF contributions before final net calculation
+    postPendingArrearsForMonth(monthKey);
     const refreshedCfg = getOrCreateMonthConfig(year, month);
     const adjByEmp = new Map<string, MonthlyAdjustment>();
     for (const adj of getMonthAdjustments(monthKey)) {
       adjByEmp.set(adj.employeeId, adj);
     }
 
+    const arrearTotalsByEmp = new Map<string, number>();
+    for (const ar of listSalaryArrears()) {
+      if (ar.targetMonthKey === monthKey && ar.status === 'posted') {
+        arrearTotalsByEmp.set(ar.employeeId, round2((arrearTotalsByEmp.get(ar.employeeId) || 0) + ar.amount));
+      }
+    }
+
+    const loanRowsForMonth = getMonthLoanDeductionsMap(monthKey);
+    const loanInputs = activeEmployees
+      .map((e) => e.employeeId)
+      .filter((empId) => (loanRowsForMonth.get(empId) || 0) > 0);
+    if (loanInputs.length > 0) {
+      applyMonthLoanEmis(monthKey, 'system_demo', new Set(loanInputs));
+    }
+
+    const pfInputs: Array<{employeeId: string; employeeShare: number; employerShare: number}> = [];
     const disbursements: Parameters<typeof upsertDisbursementsBatch>[0] = [];
+    let monthTdsTotal = 0;
+    let monthTdsCount = 0;
+    let seededPartialDisbursement = false;
     for (let idx = 0; idx < activeEmployees.length; idx++) {
       const emp = activeEmployees[idx];
+      const recTotals = computeRecurringTotalsForMonth(recurringByEmp.get(emp.employeeId) || [], emp, monthKey);
+      const loanDeduction = loanRowsForMonth.get(emp.employeeId) || 0;
+      const arrearAmount = arrearTotalsByEmp.get(emp.employeeId) || 0;
+
       const calc = calculateEmployeeSalary(
         idx + 1,
         emp,
@@ -922,8 +1239,27 @@ async function generateDemoDatabase() {
         {
           rosterEntries: rosterAll,
           shifts,
+          loanDeduction,
+          recurringAllowance: recTotals.recurringAllowance,
+          recurringDeduction: recTotals.recurringDeduction,
+          arrearAmount,
+          taxConfig: demoSettings.taxConfig,
+          pfConfig: demoSettings.pfConfig,
+          latePolicyConfig: demoSettings.latePolicyConfig,
         }
       );
+
+      if (calc.pfEmployeeDeduction > 0 || calc.pfEmployerContribution > 0) {
+        pfInputs.push({
+          employeeId: emp.employeeId,
+          employeeShare: calc.pfEmployeeDeduction,
+          employerShare: calc.pfEmployerContribution,
+        });
+      }
+      if ((calc.taxDeduction || 0) > 0) {
+        monthTdsTotal = round2(monthTdsTotal + calc.taxDeduction);
+        monthTdsCount += 1;
+      }
 
       const pm = pmByCode.get(
         paymentMethods.find((m) => m.id === emp.paymentMethodId)?.code || 'bank'
@@ -976,6 +1312,20 @@ async function generateDemoDatabase() {
             note: 'December 2026 Early Batch Cleared',
             updatedBy: 'payroll_admin',
           });
+        } else if (!seededPartialDisbursement && calc.netSalary > 1000) {
+          seededPartialDisbursement = true;
+          disbursements.push({
+            monthKey,
+            employeeId: emp.employeeId,
+            status: 'paid',
+            paidAmount: round2(calc.netSalary * 0.5),
+            paymentMethodId: emp.paymentMethodId ?? null,
+            companyAccountId: isMfs ? bkashCorpAcc.id : defaultBankAcc.id,
+            paymentDate: '2026-12-23',
+            referenceNo: 'PARTIAL-DEC26-01',
+            note: '50% mid-month partial disbursement (sample)',
+            updatedBy: 'payroll_admin',
+          });
         } else {
           disbursements.push({
             monthKey,
@@ -993,6 +1343,27 @@ async function generateDemoDatabase() {
       }
     }
 
+    if (pfInputs.length > 0) {
+      applyMonthPfContributions(monthKey, 'system_demo', new Set(pfInputs.map((x) => x.employeeId)));
+    }
+
+    if (monthTdsTotal > 0) {
+      saveTdsChallan({
+        monthKey,
+        challanNumber: isDecember ? '' : '2627-00184592',
+        depositDate: isDecember ? '' : '2026-12-10',
+        bankName: isDecember ? '' : 'Sonali Bank PLC',
+        branchName: isDecember ? '' : 'Gazipur Corporate Branch',
+        amount: monthTdsTotal,
+        employeeCount: monthTdsCount,
+        status: isDecember ? 'pending' : 'deposited',
+        note: isDecember
+          ? 'Pending December 2026 salary closing deposit'
+          : 'November 2026 NBR e-Challan Treasury Deposit',
+        recordedBy: 'system_demo',
+      });
+    }
+
     upsertDisbursementsBatch(disbursements);
 
     if (!isDecember) {
@@ -1002,6 +1373,7 @@ async function generateDemoDatabase() {
         '2026-12-06T16:30:00.000Z',
         monthKey
       );
+      freezeMonthPayrollSnapshots(monthKey, 'system_demo');
     } else {
       refreshMonthHashIfUnlocked(monthKey);
     }
@@ -1009,6 +1381,162 @@ async function generateDemoDatabase() {
 
   populateMonthCycle(2026, 11, 30, 30, false);
   populateMonthCycle(2026, 12, 23, 31, true);
+
+  // 6a. Seed PF Profit Distribution (Nov 2026) & one partial in-service PF withdrawal (Dec 2026)
+  distributePfProfit({
+    monthKey: '2026-11',
+    totalProfitAmount: 24000,
+    method: 'proportional',
+    note: 'FY2026 annual FDR profit distribution (sample)',
+    recordedBy: 'system_demo',
+  });
+  const pfWithdrawTarget = activeEmployees.find((e) => e.isPfEnrolled);
+  if (pfWithdrawTarget) {
+    const avail = getEmployeePfBalance(pfWithdrawTarget.employeeId);
+    const partialEmp = Math.min(2000, round2(avail.employeeShare * 0.25));
+    if (partialEmp > 0) {
+      recordPfWithdrawal({
+        monthKey: '2026-12',
+        employeeId: pfWithdrawTarget.employeeId,
+        employeeShare: partialEmp,
+        employerShare: 0,
+        note: 'Approved medical partial PF withdrawal (sample)',
+        recordedBy: 'system_demo',
+      });
+    }
+  }
+
+  // 6b. Seed Leave Requests (approved, pending, rejected)
+  const leaveSpecs = [
+    {employeeId: 'EMP-1001', leaveType: 'casual', startDate: '2026-11-10', endDate: '2026-11-11', reason: 'Family function at village home', autoApprove: true},
+    {employeeId: 'EMP-1006', leaveType: 'sick', startDate: '2026-11-18', endDate: '2026-11-19', reason: 'Seasonal fever (doctor slip attached)', autoApprove: true},
+    {employeeId: 'EMP-1030', leaveType: 'annual', startDate: '2026-12-07', endDate: '2026-12-09', reason: 'Annual family trip', autoApprove: true},
+    {employeeId: 'EMP-1012', leaveType: 'casual', startDate: '2026-12-28', endDate: '2026-12-29', reason: 'Personal bank paperwork', autoApprove: false},
+    {employeeId: 'EMP-1040', leaveType: 'sick', startDate: '2026-12-27', endDate: '2026-12-28', reason: 'Dental follow-up appointment', autoApprove: false},
+    {employeeId: 'EMP-1066', leaveType: 'paternity', startDate: '2026-12-24', endDate: '2026-12-26', reason: 'Newborn arrival', autoApprove: false},
+  ];
+  for (const ls of leaveSpecs) {
+    createLeaveRequest({
+      ...ls,
+      excludeHolidays: true,
+      syncAttendance: false,
+      createdBy: 'system_demo',
+    });
+  }
+
+  // 6c. Seed Full & Final Settlements for 2 Inactive Employees
+  const settleTargets = inactiveEmployees.slice(0, 2);
+  if (settleTargets[0]) {
+    saveSettlement({
+      employeeId: settleTargets[0].employeeId,
+      separationType: 'resigned',
+      lastWorkingDay: '2026-10-31',
+      workedDaysInMonth: 26,
+      payableDaysInMonth: 30,
+      proRataBasic: settleTargets[0].basicSalary,
+      proRataGross: round2(
+        settleTargets[0].basicSalary +
+          settleTargets[0].houseRent +
+          settleTargets[0].medicalAllowance +
+          settleTargets[0].transportAllowance +
+          settleTargets[0].otherAllowance
+      ),
+      overtimeAmount: 1300,
+      bonusAmount: 1000,
+      leaveEncashmentDays: 6,
+      leaveEncashmentDivisor: 30,
+      leaveEncashmentAmount: round2((settleTargets[0].basicSalary / 30) * 6),
+      serviceBenefitAmount: round2(settleTargets[0].basicSalary * 0.5),
+      otherAddition: 0,
+      pfPayoutAmount: round2(settleTargets[0].basicSalary * 0.08 * 12),
+      attendanceDeduction: 0,
+      loanRecoveryAmount: 3000,
+      taxDeduction: 1200,
+      otherDeduction: 0,
+      note: 'Final settlement cleared after asset & ID card handover',
+      finalize: true,
+      settleLoans: true,
+      settlePf: false,
+      deactivateEmployee: true,
+      actorUsername: 'system_demo',
+    });
+  }
+  if (settleTargets[1]) {
+    saveSettlement({
+      employeeId: settleTargets[1].employeeId,
+      separationType: 'other',
+      lastWorkingDay: '2026-11-30',
+      workedDaysInMonth: 25,
+      payableDaysInMonth: 30,
+      proRataBasic: settleTargets[1].basicSalary,
+      proRataGross: round2(
+        settleTargets[1].basicSalary +
+          settleTargets[1].houseRent +
+          settleTargets[1].medicalAllowance +
+          settleTargets[1].transportAllowance +
+          settleTargets[1].otherAllowance
+      ),
+      overtimeAmount: 650,
+      bonusAmount: 0,
+      leaveEncashmentDays: 3,
+      leaveEncashmentDivisor: 30,
+      leaveEncashmentAmount: round2((settleTargets[1].basicSalary / 30) * 3),
+      serviceBenefitAmount: 0,
+      otherAddition: 500,
+      pfPayoutAmount: 0,
+      attendanceDeduction: 0,
+      loanRecoveryAmount: 0,
+      otherDeduction: 0,
+      note: 'Fixed-term contract completed normally',
+      finalize: true,
+      settleLoans: false,
+      settlePf: false,
+      deactivateEmployee: true,
+      actorUsername: 'system_demo',
+    });
+  }
+
+  // 6d. Seed Embedded Sample Documents inside employee_document_blobs table (portable inside demo.db)
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS employee_document_blobs (storedFilename TEXT PRIMARY KEY, content BLOB NOT NULL)'
+  );
+  const insertBlobStmt = db.prepare(
+    'INSERT OR REPLACE INTO employee_document_blobs (storedFilename, content) VALUES (?, ?)'
+  );
+  const docTargets = [
+    {emp: employees[0], docType: 'appointment', title: 'Appointment Letter', file: 'appointment_letter.pdf'},
+    {emp: employees[0], docType: 'nid', title: 'National ID Verification Copy', file: 'nid_copy.pdf'},
+    {emp: employees[1], docType: 'nid', title: 'National ID Scan', file: 'nid_copy.pdf'},
+    {emp: employees[29], docType: 'contract', title: 'Employment Contract', file: 'contract_2026.pdf'},
+    {emp: employees[65], docType: 'certificate', title: 'Technical Qualification Certificate', file: 'qa_certificate.pdf'},
+    {emp: employees[99], docType: 'appointment', title: 'Management Appointment Order', file: 'appointment_order.pdf'},
+  ];
+  for (const dt of docTargets) {
+    if (!dt.emp) continue;
+    const pdfBuf = makeMinimalPdfBuffer(
+      `Apex Knitwear & Apparel Ltd. — ${dt.title}`,
+      [
+        `Employee ID: ${dt.emp.employeeId}`,
+        `Name: ${dt.emp.name}`,
+        `Department: ${dt.emp.department}`,
+        `Designation: ${dt.emp.designation}`,
+        `Document Type: ${dt.docType.toUpperCase()}`,
+        'Status: Sample demonstration document stored in demo.db vault.',
+      ]
+    );
+    const storedFilename = `${crypto.randomUUID()}.pdf`;
+    insertBlobStmt.run(storedFilename, pdfBuf);
+    saveEmployeeDocument({
+      employeeId: dt.emp.employeeId,
+      docType: dt.docType,
+      title: dt.title,
+      originalFilename: `${dt.emp.employeeId.toLowerCase()}_${dt.file}`,
+      storedFilename,
+      mimeType: 'application/pdf',
+      sizeBytes: pdfBuf.length,
+      uploadedBy: 'system_demo',
+    });
+  }
 
   // 7. Realistic Operational Domain Audit Logs (No fake auth/user audit rows)
   db.prepare('DELETE FROM audit_logs').run();
@@ -1037,7 +1565,9 @@ async function generateDemoDatabase() {
   }
 
   // Ensure auth tables are completely clean inside demo.db
-  db.exec('DELETE FROM users; DELETE FROM user_sessions; DELETE FROM login_history;');
+  db.exec(
+    'DELETE FROM users; DELETE FROM user_sessions; DELETE FROM login_history; DELETE FROM login_challenges; DELETE FROM consumed_reauth_nonces;'
+  );
 
   // Verify integrity & flatten WAL into single portable samples/demo.db file
   const ic = db.prepare('PRAGMA integrity_check;').all() as Array<Record<string, unknown>>;
@@ -1045,12 +1575,28 @@ async function generateDemoDatabase() {
   db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
   db.exec('PRAGMA journal_mode = DELETE;');
 
-  const empCount = (db.prepare('SELECT COUNT(*) as cnt FROM employees').get() as {cnt: number}).cnt;
-  const attCount = (db.prepare('SELECT COUNT(*) as cnt FROM attendance').get() as {cnt: number}).cnt;
-  const disbCount = (db.prepare('SELECT COUNT(*) as cnt FROM salary_disbursements').get() as {cnt: number}).cnt;
-  const accCount = (db.prepare('SELECT COUNT(*) as cnt FROM company_payment_accounts').get() as {cnt: number}).cnt;
-  const pmCount = (db.prepare('SELECT COUNT(*) as cnt FROM payment_methods').get() as {cnt: number}).cnt;
-  const roleCount = (db.prepare('SELECT COUNT(*) as cnt FROM roles').get() as {cnt: number}).cnt;
+  const counts = {
+    employees: (db.prepare('SELECT COUNT(*) as cnt FROM employees').get() as {cnt: number}).cnt,
+    attendance: (db.prepare('SELECT COUNT(*) as cnt FROM attendance').get() as {cnt: number}).cnt,
+    disbursements: (db.prepare('SELECT COUNT(*) as cnt FROM salary_disbursements').get() as {cnt: number}).cnt,
+    companyAccounts: (db.prepare('SELECT COUNT(*) as cnt FROM company_payment_accounts').get() as {cnt: number}).cnt,
+    paymentMethods: (db.prepare('SELECT COUNT(*) as cnt FROM payment_methods').get() as {cnt: number}).cnt,
+    roles: (db.prepare('SELECT COUNT(*) as cnt FROM roles').get() as {cnt: number}).cnt,
+    leaveTypes: (db.prepare('SELECT COUNT(*) as cnt FROM leave_types').get() as {cnt: number}).cnt,
+    leaveCredits: (db.prepare('SELECT COUNT(*) as cnt FROM leave_credits').get() as {cnt: number}).cnt,
+    leaveRequests: (db.prepare('SELECT COUNT(*) as cnt FROM leave_requests').get() as {cnt: number}).cnt,
+    loans: (db.prepare('SELECT COUNT(*) as cnt FROM employee_loans').get() as {cnt: number}).cnt,
+    loanRepayments: (db.prepare('SELECT COUNT(*) as cnt FROM loan_repayments').get() as {cnt: number}).cnt,
+    recurringItems: (db.prepare('SELECT COUNT(*) as cnt FROM employee_recurring_items').get() as {cnt: number}).cnt,
+    salaryArrears: (db.prepare('SELECT COUNT(*) as cnt FROM salary_arrears').get() as {cnt: number}).cnt,
+    increments: (db.prepare('SELECT COUNT(*) as cnt FROM employee_increments').get() as {cnt: number}).cnt,
+    pfLedger: (db.prepare('SELECT COUNT(*) as cnt FROM pf_ledger').get() as {cnt: number}).cnt,
+    tdsChallans: (db.prepare('SELECT COUNT(*) as cnt FROM tds_challans').get() as {cnt: number}).cnt,
+    settlements: (db.prepare('SELECT COUNT(*) as cnt FROM employee_settlements').get() as {cnt: number}).cnt,
+    monthlyPayrollSnapshots: (db.prepare('SELECT COUNT(*) as cnt FROM monthly_payroll_snapshots').get() as {cnt: number}).cnt,
+    documents: (db.prepare('SELECT COUNT(*) as cnt FROM employee_documents').get() as {cnt: number}).cnt,
+    documentBlobs: (db.prepare('SELECT COUNT(*) as cnt FROM employee_document_blobs').get() as {cnt: number}).cnt,
+  };
 
   db.close();
 
@@ -1060,14 +1606,7 @@ async function generateDemoDatabase() {
         target: TARGET_DB_PATH,
         integrity: ic,
         foreignKeyViolations: fkc.length,
-        counts: {
-          employees: empCount,
-          attendance: attCount,
-          disbursements: disbCount,
-          companyAccounts: accCount,
-          paymentMethods: pmCount,
-          roles: roleCount,
-        },
+        counts,
       },
       null,
       2

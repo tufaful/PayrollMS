@@ -11,7 +11,7 @@ import {
   Sliders,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
@@ -49,6 +49,8 @@ interface RosterPanelProps {
   rosterEntries: RosterEntry[];
   attendance: AttendanceRecord[];
   readOnly?: boolean;
+  initialSearch?: string;
+  deepLinkNonce?: number;
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (tab: 'shifts') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -65,6 +67,8 @@ export default function RosterPanel({
   rosterEntries,
   attendance,
   readOnly = false,
+  initialSearch,
+  deepLinkNonce,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
@@ -74,10 +78,16 @@ export default function RosterPanel({
   const currSym = getCurrencySymbol(settings.currency);
   const [viewMode, setViewMode] = useState<RosterViewMode>('weekly');
   const [selectedWeek, setSelectedWeek] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => initialSearch || '');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [clickMode, setClickMode] = useState<RosterClickMode>('MODAL');
+
+  useEffect(() => {
+    if (deepLinkNonce && initialSearch !== undefined) {
+      setSearch(initialSearch);
+    }
+  }, [deepLinkNonce, initialSearch]);
 
   const [bulkScope, setBulkScope] = useState<'week' | 'day'>('week');
   const [bulkDay, setBulkDay] = useState(1);

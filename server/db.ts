@@ -76,9 +76,14 @@ import {
   type SettlementStatus,
   type ShiftColorKey,
   type ShiftDefinition,
+  type TdsChallan,
+  type TdsChallanStatus,
   type UserRole,
   type AuthUser,
   type UserSessionInfo,
+  type AnnualLeaveCarryForwardPreviewItem,
+  type CalculatedSalaryRow,
+  type MonthlyPayrollSnapshot,
 } from '../src/shared/payrollEngine.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -517,6 +522,7 @@ db.exec(`
     otherAddition REAL NOT NULL DEFAULT 0,
     attendanceDeduction REAL NOT NULL DEFAULT 0,
     loanRecoveryAmount REAL NOT NULL DEFAULT 0,
+    taxDeduction REAL NOT NULL DEFAULT 0,
     otherDeduction REAL NOT NULL DEFAULT 0,
     grossSettlement REAL NOT NULL DEFAULT 0,
     totalDeduction REAL NOT NULL DEFAULT 0,
@@ -606,11 +612,27 @@ db.exec(`
     employeeId TEXT NOT NULL,
     employeeShare REAL NOT NULL DEFAULT 0,
     employerShare REAL NOT NULL DEFAULT 0,
-    source TEXT NOT NULL CHECK(source IN ('payroll', 'manual', 'settlement')) DEFAULT 'payroll',
+    source TEXT NOT NULL CHECK(source IN ('payroll', 'manual', 'settlement', 'profit', 'withdrawal')) DEFAULT 'payroll',
     note TEXT DEFAULT '',
     recordedBy TEXT DEFAULT '',
     createdAt TEXT NOT NULL,
     FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS tds_challans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monthKey TEXT NOT NULL,
+    challanNumber TEXT DEFAULT '',
+    depositDate TEXT DEFAULT '',
+    bankName TEXT DEFAULT '',
+    branchName TEXT DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0 CHECK(amount >= 0),
+    employeeCount INTEGER NOT NULL DEFAULT 0 CHECK(employeeCount >= 0),
+    status TEXT NOT NULL CHECK(status IN ('deposited', 'pending')) DEFAULT 'deposited',
+    note TEXT DEFAULT '',
+    recordedBy TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS employee_documents (
@@ -626,13 +648,28 @@ db.exec(`
     uploadedAt TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS monthly_payroll_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monthKey TEXT NOT NULL,
+    employeeId TEXT NOT NULL,
+    snapshotJson TEXT NOT NULL,
+    frozenAt TEXT NOT NULL,
+    frozenBy TEXT DEFAULT '',
+    UNIQUE(monthKey, employeeId),
+    FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
   CREATE INDEX IF NOT EXISTS idx_leave_credits_emp_year ON leave_credits(employeeId, year);
   CREATE INDEX IF NOT EXISTS idx_recurring_items_emp ON employee_recurring_items(employeeId);
   CREATE INDEX IF NOT EXISTS idx_salary_arrears_emp ON salary_arrears(employeeId);
   CREATE INDEX IF NOT EXISTS idx_salary_arrears_target ON salary_arrears(targetMonthKey, status);
   CREATE INDEX IF NOT EXISTS idx_pf_ledger_emp ON pf_ledger(employeeId);
   CREATE INDEX IF NOT EXISTS idx_pf_ledger_month ON pf_ledger(monthKey);
+  CREATE INDEX IF NOT EXISTS idx_tds_challans_month ON tds_challans(monthKey);
+  CREATE INDEX IF NOT EXISTS idx_tds_challans_status ON tds_challans(status);
   CREATE INDEX IF NOT EXISTS idx_employee_documents_emp ON employee_documents(employeeId);
+  CREATE INDEX IF NOT EXISTS idx_monthly_payroll_snapshots_month ON monthly_payroll_snapshots(monthKey);
+  CREATE INDEX IF NOT EXISTS idx_monthly_payroll_snapshots_emp ON monthly_payroll_snapshots(employeeId);
 `);
 
 function ensureEmployeeColumns(): void {
@@ -830,6 +867,9 @@ function ensureLeaveIncrementSettlementColumns(): void {
   }
   if (!settleCols.has('pfSettled')) {
     db.exec('ALTER TABLE employee_settlements ADD COLUMN pfSettled INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!settleCols.has('taxDeduction')) {
+    db.exec('ALTER TABLE employee_settlements ADD COLUMN taxDeduction REAL NOT NULL DEFAULT 0');
   }
 
   // Drop old CHECK constraint on leave_requests.leaveType so custom leave types work cleanly
@@ -1133,6 +1173,46 @@ function ensureUsersAndRolesSchema(): void {
   }
 }
 
+function ensurePfLedgerExtendedSources(): void {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pf_ledger'")
+    .get() as {sql?: string} | undefined;
+  const ddl = String(row?.sql || '');
+  if (!ddl || (ddl.includes("'profit'") && ddl.includes("'withdrawal'"))) {
+    return;
+  }
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec(`
+      CREATE TABLE pf_ledger_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        monthKey TEXT NOT NULL,
+        employeeId TEXT NOT NULL,
+        employeeShare REAL NOT NULL DEFAULT 0,
+        employerShare REAL NOT NULL DEFAULT 0,
+        source TEXT NOT NULL CHECK(source IN ('payroll', 'manual', 'settlement', 'profit', 'withdrawal')) DEFAULT 'payroll',
+        note TEXT DEFAULT '',
+        recordedBy TEXT DEFAULT '',
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(employeeId) REFERENCES employees(employeeId) ON DELETE CASCADE ON UPDATE CASCADE
+      );
+      INSERT INTO pf_ledger_new (id, monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
+      SELECT id, monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt FROM pf_ledger;
+      DROP TABLE pf_ledger;
+      ALTER TABLE pf_ledger_new RENAME TO pf_ledger;
+      CREATE INDEX IF NOT EXISTS idx_pf_ledger_emp ON pf_ledger(employeeId);
+      CREATE INDEX IF NOT EXISTS idx_pf_ledger_month ON pf_ledger(monthKey);
+    `);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
 ensureThreeCategoryConstraints();
 ensureEmployeeColumns();
 ensureMonthConfigColumns();
@@ -1141,6 +1221,7 @@ ensureAdjustmentColumns();
 ensureShiftColumns();
 ensureAttendanceColumns();
 ensureUsersAndRolesSchema();
+ensurePfLedgerExtendedSources();
 
 export const LOG_RETENTION_LIMITS = {
   loginHistory: 5000,
@@ -3107,6 +3188,8 @@ export function resetAllApplicationData(): void {
       if (r.storedFilename) docFilesToRemove.push(r.storedFilename);
     }
 
+    db.prepare('DELETE FROM monthly_payroll_snapshots').run();
+    db.prepare('DELETE FROM tds_challans').run();
     db.prepare('DELETE FROM pf_ledger').run();
     db.prepare('DELETE FROM salary_arrears').run();
     db.prepare('DELETE FROM employee_recurring_items').run();
@@ -3136,7 +3219,7 @@ export function resetAllApplicationData(): void {
     db.prepare('DELETE FROM meta').run();
 
     try {
-      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'employee_loans', 'loan_repayments', 'leave_types', 'leave_credits', 'leave_requests', 'employee_increments', 'employee_settlements', 'employee_recurring_items', 'salary_arrears', 'pf_ledger', 'employee_documents', 'attendance', 'monthly_adjustments', 'roster_entries', 'audit_logs')").run();
+      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'employee_loans', 'loan_repayments', 'leave_types', 'leave_credits', 'leave_requests', 'employee_increments', 'employee_settlements', 'employee_recurring_items', 'salary_arrears', 'pf_ledger', 'tds_challans', 'monthly_payroll_snapshots', 'employee_documents', 'attendance', 'monthly_adjustments', 'roster_entries', 'audit_logs')").run();
     } catch {
       // sqlite_sequence table may not exist if no rows were written
     }
@@ -3254,6 +3337,8 @@ export function getDatabaseResetSummary(): DatabaseResetSummary {
        UNION
        SELECT monthKey FROM pf_ledger
        UNION
+       SELECT monthKey FROM tds_challans
+       UNION
        SELECT targetMonthKey AS monthKey FROM salary_arrears
        UNION
        SELECT monthKey FROM audit_logs
@@ -3337,7 +3422,9 @@ export function executeCustomReset(params: {
       if (scopedMonthKey) {
         db.prepare('DELETE FROM monthly_adjustments WHERE monthKey = ?').run(scopedMonthKey);
         db.prepare('DELETE FROM salary_disbursements WHERE monthKey = ?').run(scopedMonthKey);
+        db.prepare('DELETE FROM monthly_payroll_snapshots WHERE monthKey = ?').run(scopedMonthKey);
         db.prepare("DELETE FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'").run(scopedMonthKey);
+        db.prepare('DELETE FROM tds_challans WHERE monthKey = ?').run(scopedMonthKey);
         db.prepare("UPDATE salary_arrears SET status = 'pending' WHERE targetMonthKey = ? AND status = 'posted'").run(scopedMonthKey);
         const affectedLoanRows = db
           .prepare("SELECT DISTINCT loanId FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'")
@@ -3349,7 +3436,9 @@ export function executeCustomReset(params: {
       } else {
         db.prepare('DELETE FROM monthly_adjustments').run();
         db.prepare('DELETE FROM salary_disbursements').run();
+        db.prepare('DELETE FROM monthly_payroll_snapshots').run();
         db.prepare("DELETE FROM pf_ledger WHERE source = 'payroll'").run();
+        db.prepare('DELETE FROM tds_challans').run();
         db.prepare("UPDATE salary_arrears SET status = 'pending' WHERE status = 'posted'").run();
         const affectedLoanRows = db
           .prepare("SELECT DISTINCT loanId FROM loan_repayments WHERE source = 'payroll'")
@@ -3359,7 +3448,7 @@ export function executeCustomReset(params: {
           recalculateLoanPaidAmountTx(r.loanId);
         }
       }
-      clearedSections.push('OT, Bonus, Disbursements & Deductions');
+      clearedSections.push('OT, Bonus, Disbursements, Snapshots, TDS Challans & Deductions');
     }
 
     if (clearEmployees) {
@@ -3369,6 +3458,7 @@ export function executeCustomReset(params: {
       for (const r of docRows) {
         if (r.storedFilename) docFilesToRemove.push(r.storedFilename);
       }
+      db.prepare('DELETE FROM monthly_payroll_snapshots').run();
       db.prepare('DELETE FROM pf_ledger').run();
       db.prepare('DELETE FROM salary_arrears').run();
       db.prepare('DELETE FROM employee_recurring_items').run();
@@ -3438,7 +3528,7 @@ export function executeCustomReset(params: {
     if (!scopedMonthKey) {
       const seqTargets: string[] = [];
       if (clearAttendance) seqTargets.push('attendance', 'roster_entries');
-      if (clearAdjustments) seqTargets.push('monthly_adjustments', 'salary_disbursements');
+      if (clearAdjustments) seqTargets.push('monthly_adjustments', 'salary_disbursements', 'tds_challans', 'monthly_payroll_snapshots');
       if (clearEmployees) {
         seqTargets.push(
           'employees',
@@ -3452,6 +3542,7 @@ export function executeCustomReset(params: {
           'employee_recurring_items',
           'salary_arrears',
           'pf_ledger',
+          'monthly_payroll_snapshots',
           'employee_documents'
         );
       }
@@ -4271,7 +4362,10 @@ export interface PayrollBackupData {
   recurringItems?: Array<Record<string, unknown>>;
   salaryArrears?: Array<Record<string, unknown>>;
   pfLedger?: Array<Record<string, unknown>>;
+  tdsChallans?: Array<Record<string, unknown>>;
+  monthlyPayrollSnapshots?: Array<Record<string, unknown>>;
   employeeDocuments?: Array<Record<string, unknown>>;
+  employeeDocumentBlobs?: Array<{storedFilename: string; contentBase64: string}>;
   customRoles?: Array<Record<string, unknown>>;
   auditLogs?: Array<Record<string, unknown>>;
 }
@@ -4330,12 +4424,101 @@ function normalizePositiveInt(val: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+export const MAX_EMPLOYEE_DOC_BYTES = 5 * 1024 * 1024;
+const MAX_RESTORE_TOTAL_DOC_BYTES = 150 * 1024 * 1024;
+
+export function detectAllowedDocumentType(buf: Buffer): {mimeType: string; ext: string} | null {
+  if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return {mimeType: 'application/pdf', ext: '.pdf'};
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return {mimeType: 'image/jpeg', ext: '.jpg'};
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return {mimeType: 'image/png', ext: '.png'};
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return {mimeType: 'image/webp', ext: '.webp'};
+  }
+  return null;
+}
+
+export function collectEmployeeDocumentBlobs(): Array<{
+  storedFilename: string;
+  content: Buffer;
+}> {
+  const rows = db
+    .prepare('SELECT DISTINCT storedFilename FROM employee_documents')
+    .all() as Array<{storedFilename?: string}>;
+  const blobs: Array<{storedFilename: string; content: Buffer}> = [];
+  for (const row of rows) {
+    const storedFilename = String(row.storedFilename || '').trim();
+    if (!storedFilename) continue;
+    const resolved = resolveConfinedDocumentPath(storedFilename);
+    if (!resolved) continue;
+    try {
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_EMPLOYEE_DOC_BYTES) continue;
+      const content = fs.readFileSync(resolved);
+      if (!detectAllowedDocumentType(content)) continue;
+      blobs.push({storedFilename, content});
+    } catch {
+      // Skip missing or unreadable files cleanly without aborting backup
+    }
+  }
+  return blobs;
+}
+
 export async function exportDatabaseSnapshotBuffer(): Promise<Buffer> {
   const tempPath = path.join(os.tmpdir(), `payroll-bak-${crypto.randomUUID()}.db`);
+  let snapDb: DatabaseSync | null = null;
   try {
     await backup(db, tempPath);
+    const docBlobs = collectEmployeeDocumentBlobs();
+    if (docBlobs.length > 0) {
+      snapDb = new DatabaseSync(tempPath);
+      snapDb.exec(
+        'CREATE TABLE IF NOT EXISTS employee_document_blobs (storedFilename TEXT PRIMARY KEY, content BLOB NOT NULL)'
+      );
+      snapDb.exec('BEGIN;');
+      try {
+        const insertBlob = snapDb.prepare(
+          'INSERT OR REPLACE INTO employee_document_blobs (storedFilename, content) VALUES (?, ?)'
+        );
+        for (const blob of docBlobs) {
+          insertBlob.run(blob.storedFilename, blob.content);
+        }
+        snapDb.exec('COMMIT;');
+      } catch (err) {
+        snapDb.exec('ROLLBACK;');
+        throw err;
+      }
+      snapDb.close();
+      snapDb = null;
+    }
     return await fs.promises.readFile(tempPath);
   } finally {
+    if (snapDb) {
+      try {
+        snapDb.close();
+      } catch {
+        // ignore close cleanup errors
+      }
+    }
     await Promise.allSettled([
       fs.promises.rm(tempPath, {force: true}),
       fs.promises.rm(`${tempPath}-wal`, {force: true}),
@@ -4429,7 +4612,29 @@ export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
       recurringItems: safeReadOptionalTable('employee_recurring_items', 'SELECT * FROM employee_recurring_items ORDER BY id ASC'),
       salaryArrears: safeReadOptionalTable('salary_arrears', 'SELECT * FROM salary_arrears ORDER BY id ASC'),
       pfLedger: safeReadOptionalTable('pf_ledger', 'SELECT * FROM pf_ledger ORDER BY id ASC'),
+      tdsChallans: safeReadOptionalTable('tds_challans', 'SELECT * FROM tds_challans ORDER BY id ASC'),
+      monthlyPayrollSnapshots: safeReadOptionalTable('monthly_payroll_snapshots', 'SELECT * FROM monthly_payroll_snapshots ORDER BY id ASC'),
       employeeDocuments: safeReadOptionalTable('employee_documents', 'SELECT * FROM employee_documents ORDER BY id ASC'),
+      employeeDocumentBlobs: safeReadOptionalTable(
+        'employee_document_blobs',
+        'SELECT storedFilename, content FROM employee_document_blobs'
+      )
+        .map((row) => {
+          const storedFilename = String(row.storedFilename || '').trim();
+          const rawContent = row.content;
+          if (!storedFilename || !resolveConfinedDocumentPath(storedFilename)) return null;
+          const buf = Buffer.isBuffer(rawContent)
+            ? rawContent
+            : rawContent instanceof Uint8Array
+              ? Buffer.from(rawContent)
+              : null;
+          if (!buf || buf.length === 0 || buf.length > MAX_EMPLOYEE_DOC_BYTES) return null;
+          if (!detectAllowedDocumentType(buf)) return null;
+          return {storedFilename, contentBase64: buf.toString('base64')};
+        })
+        .filter(
+          (item): item is {storedFilename: string; contentBase64: string} => item !== null
+        ),
       customRoles: safeReadOptionalTable('roles', 'SELECT * FROM roles WHERE isSystem = 0 ORDER BY id ASC'),
       auditLogs: safeReadOptionalTable(
         'audit_logs',
@@ -4496,10 +4701,14 @@ export function restorePayrollDataPayload(
       recurringItems = [],
       salaryArrears = [],
       pfLedger = [],
+      tdsChallans = [],
+      monthlyPayrollSnapshots = [],
       employeeDocuments = [],
+      employeeDocumentBlobs,
       customRoles = [],
       auditLogs = [],
     } = payload;
+    const validRestoredDocFilenames = new Set<string>();
 
     const now = new Date().toISOString();
     let restoredEmployees = 0;
@@ -4511,6 +4720,8 @@ export function restorePayrollDataPayload(
       const validEmployeeIds = new Set<string>();
 
       if (mode === 'replace') {
+        db.exec('DELETE FROM monthly_payroll_snapshots');
+        db.exec('DELETE FROM tds_challans');
         db.exec('DELETE FROM pf_ledger');
         db.exec('DELETE FROM employee_documents');
         db.exec('DELETE FROM salary_arrears');
@@ -4541,7 +4752,7 @@ export function restorePayrollDataPayload(
 
         try {
           db.exec(
-            "DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'employee_loans', 'loan_repayments', 'leave_types', 'leave_credits', 'leave_requests', 'employee_increments', 'employee_settlements', 'employee_recurring_items', 'salary_arrears', 'pf_ledger', 'employee_documents', 'attendance', 'monthly_adjustments', 'roster_entries')"
+            "DELETE FROM sqlite_sequence WHERE name IN ('employees', 'departments', 'designations', 'salary_grades', 'shifts', 'payment_methods', 'company_payment_accounts', 'salary_disbursements', 'employee_loans', 'loan_repayments', 'leave_types', 'leave_credits', 'leave_requests', 'employee_increments', 'employee_settlements', 'employee_recurring_items', 'salary_arrears', 'pf_ledger', 'tds_challans', 'monthly_payroll_snapshots', 'employee_documents', 'attendance', 'monthly_adjustments', 'roster_entries')"
           );
         } catch {
           // sqlite_sequence may not exist yet
@@ -5464,10 +5675,10 @@ export function restorePayrollDataPayload(
           workedDaysInMonth, payableDaysInMonth, proRataBasic, proRataGross,
           overtimeAmount, bonusAmount, leaveEncashmentDays, leaveEncashmentDivisor, leaveEncashmentAmount,
           serviceBenefitAmount, otherAddition, attendanceDeduction, loanRecoveryAmount,
-          otherDeduction, grossSettlement, totalDeduction, netPayable,
+          taxDeduction, otherDeduction, grossSettlement, totalDeduction, netPayable,
           note, status, loansSettled, employeeDeactivated, finalizedBy, finalizedAt,
           createdBy, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const st of employeeSettlements) {
         const empId = sanitizeRestoreText(st.employeeId, 40);
@@ -5500,6 +5711,7 @@ export function restorePayrollDataPayload(
           Math.max(0, Number(st.otherAddition) || 0),
           Math.max(0, Number(st.attendanceDeduction) || 0),
           Math.max(0, Number(st.loanRecoveryAmount) || 0),
+          Math.max(0, Number(st.taxDeduction) || 0),
           Math.max(0, Number(st.otherDeduction) || 0),
           Math.max(0, Number(st.grossSettlement) || 0),
           Math.max(0, Number(st.totalDeduction) || 0),
@@ -5644,7 +5856,10 @@ export function restorePayrollDataPayload(
         const empId = sanitizeRestoreText(pf.employeeId, 40);
         if (!empId || !validEmployeeIds.has(empId)) continue;
         const rawSrc = sanitizeRestoreText(pf.source, 20);
-        const src: PfLedgerSource = rawSrc === 'manual' || rawSrc === 'settlement' ? rawSrc : 'payroll';
+        const src: PfLedgerSource =
+          rawSrc === 'manual' || rawSrc === 'settlement' || rawSrc === 'profit' || rawSrc === 'withdrawal'
+            ? rawSrc
+            : 'payroll';
         insertPfStmt.run(
           sanitizeRestoreText(pf.monthKey, 10) || now.slice(0, 7),
           empId,
@@ -5654,6 +5869,60 @@ export function restorePayrollDataPayload(
           sanitizeRestoreText(pf.note, 240),
           sanitizeRestoreText(pf.recordedBy, 80),
           sanitizeRestoreText(pf.createdAt, 40) || now
+        );
+      }
+    }
+
+    if (tdsChallans.length > 0) {
+      const insertTdsStmt = db.prepare(`
+        INSERT INTO tds_challans (
+          monthKey, challanNumber, depositDate, bankName, branchName, amount, employeeCount, status, note, recordedBy, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const tc of tdsChallans) {
+        const mk = sanitizeRestoreText(tc.monthKey, 10);
+        if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+        const st: TdsChallanStatus = sanitizeRestoreText(tc.status, 20) === 'pending' ? 'pending' : 'deposited';
+        const amt = Number(tc.amount);
+        const empCnt = Number(tc.employeeCount);
+        insertTdsStmt.run(
+          mk,
+          sanitizeRestoreText(tc.challanNumber, 80),
+          sanitizeRestoreText(tc.depositDate, 20),
+          sanitizeRestoreText(tc.bankName, 120),
+          sanitizeRestoreText(tc.branchName, 120),
+          Number.isFinite(amt) && amt >= 0 ? round2(amt) : 0,
+          Number.isFinite(empCnt) && empCnt >= 0 ? Math.floor(empCnt) : 0,
+          st,
+          sanitizeRestoreText(tc.note, 240),
+          sanitizeRestoreText(tc.recordedBy, 80),
+          sanitizeRestoreText(tc.createdAt, 40) || now,
+          sanitizeRestoreText(tc.updatedAt, 40) || now
+        );
+      }
+    }
+
+    if (monthlyPayrollSnapshots.length > 0) {
+      const insertSnapStmt = db.prepare(`
+        INSERT OR REPLACE INTO monthly_payroll_snapshots (
+          monthKey, employeeId, snapshotJson, frozenAt, frozenBy
+        ) VALUES (?, ?, ?, ?, ?)
+      `);
+      for (const sn of monthlyPayrollSnapshots) {
+        const mk = sanitizeRestoreText(sn.monthKey, 10);
+        const empId = sanitizeRestoreText(sn.employeeId, 40);
+        const rawJson = typeof sn.snapshotJson === 'string'
+          ? sn.snapshotJson
+          : sn.snapshot && typeof sn.snapshot === 'object'
+            ? JSON.stringify(sn.snapshot)
+            : '';
+        if (!/^\d{4}-\d{2}$/.test(mk) || !empId || !validEmployeeIds.has(empId) || !rawJson) continue;
+        insertSnapStmt.run(
+          mk,
+          empId,
+          rawJson,
+          sanitizeRestoreText(sn.frozenAt, 40) || now,
+          sanitizeRestoreText(sn.frozenBy, 80)
         );
       }
     }
@@ -5679,6 +5948,9 @@ export function restorePayrollDataPayload(
           sanitizeRestoreText(d.uploadedBy, 80),
           sanitizeRestoreText(d.uploadedAt, 40) || now
         );
+        if (resolveConfinedDocumentPath(storedFilename)) {
+          validRestoredDocFilenames.add(storedFilename);
+        }
       }
     }
 
@@ -5801,6 +6073,52 @@ export function restorePayrollDataPayload(
     throw err;
   } finally {
     db.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  // Sync validated employee document blobs onto disk after DB commit
+  const hasEmbeddedBlobs = Array.isArray(employeeDocumentBlobs);
+  if (hasEmbeddedBlobs && employeeDocumentBlobs.length > 0) {
+    fs.mkdirSync(EMPLOYEE_DOCS_DIR, {recursive: true});
+    let totalBytesWritten = 0;
+    for (const item of employeeDocumentBlobs) {
+      if (!item || typeof item.storedFilename !== 'string' || typeof item.contentBase64 !== 'string') {
+        continue;
+      }
+      const safeFilename = path.basename(item.storedFilename.trim());
+      if (!validRestoredDocFilenames.has(safeFilename)) continue;
+      const targetPath = resolveConfinedDocumentPath(safeFilename);
+      if (!targetPath) continue;
+      const stripped = item.contentBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+      if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) continue;
+      const buf = Buffer.from(stripped, 'base64');
+      if (buf.length === 0 || buf.length > MAX_EMPLOYEE_DOC_BYTES) continue;
+      if (totalBytesWritten + buf.length > MAX_RESTORE_TOTAL_DOC_BYTES) break;
+      if (!detectAllowedDocumentType(buf)) continue;
+      try {
+        fs.writeFileSync(targetPath, buf, {mode: 0o600});
+        totalBytesWritten += buf.length;
+      } catch {
+        // Ignore individual file write error without invalidating restored DB state
+      }
+    }
+  }
+
+  // Only prune orphaned disk files in replace mode when the backup carried blobs or had zero docs
+  if (mode === 'replace' && (hasEmbeddedBlobs || employeeDocuments.length === 0)) {
+    try {
+      if (fs.existsSync(EMPLOYEE_DOCS_DIR)) {
+        for (const entry of fs.readdirSync(EMPLOYEE_DOCS_DIR)) {
+          if (!validRestoredDocFilenames.has(entry)) {
+            const orphanPath = resolveConfinedDocumentPath(entry);
+            if (orphanPath) {
+              fs.rmSync(orphanPath, {force: true});
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore orphan cleanup failures
+    }
   }
 
   bumpDataRevision();
@@ -7439,6 +7757,7 @@ export function deleteEmployeeCascade(id: number): {employeeId: string; name: st
     db.prepare('DELETE FROM employee_recurring_items WHERE employeeId = ?').run(row.employeeId);
     db.prepare('DELETE FROM salary_arrears WHERE employeeId = ?').run(row.employeeId);
     db.prepare('DELETE FROM pf_ledger WHERE employeeId = ?').run(row.employeeId);
+    db.prepare('DELETE FROM monthly_payroll_snapshots WHERE employeeId = ?').run(row.employeeId);
     const docsToRemove = db
       .prepare('SELECT storedFilename FROM employee_documents WHERE employeeId = ?')
       .all(row.employeeId) as {storedFilename: string}[];
@@ -7480,6 +7799,7 @@ export function syncRenamedEmployeeIdTables(oldEmployeeId: string, newEmployeeId
   db.prepare('UPDATE employee_recurring_items SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
   db.prepare('UPDATE salary_arrears SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
   db.prepare('UPDATE pf_ledger SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
+  db.prepare('UPDATE monthly_payroll_snapshots SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
   db.prepare('UPDATE employee_documents SET employeeId = ? WHERE employeeId = ?').run(newEmployeeId, oldEmployeeId);
   db.prepare('UPDATE employees SET reportingManagerId = ? WHERE reportingManagerId = ?').run(newEmployeeId, oldEmployeeId);
 }
@@ -7515,6 +7835,7 @@ function mapSettlementRow(row: Record<string, unknown>): EmployeeSettlement {
     pfPayoutAmount: round2(Number(row.pfPayoutAmount) || 0),
     attendanceDeduction: round2(Number(row.attendanceDeduction) || 0),
     loanRecoveryAmount: round2(Number(row.loanRecoveryAmount) || 0),
+    taxDeduction: round2(Number(row.taxDeduction) || 0),
     otherDeduction: round2(Number(row.otherDeduction) || 0),
     grossSettlement: round2(Number(row.grossSettlement) || 0),
     totalDeduction: round2(Number(row.totalDeduction) || 0),
@@ -7686,8 +8007,9 @@ export function computeSettlementPreview(
     bonusAmount: calc.totalBonus,
     otherAddition: round2(calc.recurringAllowance + calc.arrearAmount),
     attendanceDeduction: calc.attendanceDeduction,
+    taxDeduction: scaledTaxDeduction,
     otherPayrollDeduction: round2(
-      calc.otherDeduction + calc.recurringDeduction + calc.latePenaltyAmount + scaledTaxDeduction
+      calc.otherDeduction + calc.recurringDeduction + calc.latePenaltyAmount
     ),
     remainingAnnualLeaveDays,
     dailyLeaveEncashmentRate,
@@ -7726,6 +8048,7 @@ export function saveSettlement(input: {
   pfPayoutAmount?: number;
   attendanceDeduction: number;
   loanRecoveryAmount: number;
+  taxDeduction?: number;
   otherDeduction: number;
   note?: string;
   finalize?: boolean;
@@ -7755,6 +8078,7 @@ export function saveSettlement(input: {
   const pfPayoutAmount = round2(Math.max(0, input.pfPayoutAmount ?? 0));
   const attendanceDeduction = round2(Math.max(0, input.attendanceDeduction));
   const loanRecoveryAmount = round2(Math.max(0, input.loanRecoveryAmount));
+  const taxDeduction = round2(Math.max(0, input.taxDeduction ?? 0));
   const otherDeduction = round2(Math.max(0, input.otherDeduction));
 
   const grossSettlement = round2(
@@ -7766,7 +8090,7 @@ export function saveSettlement(input: {
       otherAddition +
       pfPayoutAmount
   );
-  const totalDeduction = round2(attendanceDeduction + loanRecoveryAmount + otherDeduction);
+  const totalDeduction = round2(attendanceDeduction + loanRecoveryAmount + taxDeduction + otherDeduction);
   const netPayable = round2(grossSettlement - totalDeduction);
 
   const finalize = Boolean(input.finalize);
@@ -7800,7 +8124,7 @@ export function saveSettlement(input: {
           workedDaysInMonth = ?, payableDaysInMonth = ?, proRataBasic = ?, proRataGross = ?,
           overtimeAmount = ?, bonusAmount = ?, leaveEncashmentDays = ?, leaveEncashmentDivisor = ?, leaveEncashmentAmount = ?,
           serviceBenefitAmount = ?, otherAddition = ?, pfPayoutAmount = ?, attendanceDeduction = ?, loanRecoveryAmount = ?,
-          otherDeduction = ?, grossSettlement = ?, totalDeduction = ?, netPayable = ?,
+          taxDeduction = ?, otherDeduction = ?, grossSettlement = ?, totalDeduction = ?, netPayable = ?,
           note = ?, status = ?, finalizedBy = ?, finalizedAt = ?, updatedAt = ?
          WHERE id = ?`
       ).run(
@@ -7821,6 +8145,7 @@ export function saveSettlement(input: {
         pfPayoutAmount,
         attendanceDeduction,
         loanRecoveryAmount,
+        taxDeduction,
         otherDeduction,
         grossSettlement,
         totalDeduction,
@@ -7841,10 +8166,10 @@ export function saveSettlement(input: {
             workedDaysInMonth, payableDaysInMonth, proRataBasic, proRataGross,
             overtimeAmount, bonusAmount, leaveEncashmentDays, leaveEncashmentDivisor, leaveEncashmentAmount,
             serviceBenefitAmount, otherAddition, pfPayoutAmount, attendanceDeduction, loanRecoveryAmount,
-            otherDeduction, grossSettlement, totalDeduction, netPayable,
+            taxDeduction, otherDeduction, grossSettlement, totalDeduction, netPayable,
             note, status, loansSettled, pfSettled, employeeDeactivated, finalizedBy, finalizedAt,
             createdBy, createdAt, updatedAt
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`
         )
         .run(
           emp.employeeId,
@@ -7869,6 +8194,7 @@ export function saveSettlement(input: {
           pfPayoutAmount,
           attendanceDeduction,
           loanRecoveryAmount,
+          taxDeduction,
           otherDeduction,
           grossSettlement,
           totalDeduction,
@@ -8186,6 +8512,126 @@ export function deleteLeaveCredit(id: number): boolean {
   return info.changes > 0;
 }
 
+export function previewAnnualLeaveCarryForward(
+  sourceYear: number,
+  targetYear: number,
+  maxCarryDays = 0,
+  allowedEmployeeIds?: Set<string>
+): {
+  sourceYear: number;
+  targetYear: number;
+  maxCarryDays: number;
+  eligibleCount: number;
+  alreadyAppliedCount: number;
+  totalCarryDays: number;
+  items: AnnualLeaveCarryForwardPreviewItem[];
+} {
+  if (!Number.isInteger(sourceYear) || sourceYear < 2000 || sourceYear > 2100) {
+    throw new Error('Invalid source year.');
+  }
+  if (!Number.isInteger(targetYear) || targetYear <= sourceYear || targetYear > 2100) {
+    throw new Error('Target year must be after source year.');
+  }
+  const cap = Number.isFinite(maxCarryDays) && maxCarryDays > 0 ? round2(maxCarryDays) : 0;
+  const activeEmployees = listEmployees().filter(
+    (e) => e.status === 'Active' && (!allowedEmployeeIds || allowedEmployeeIds.has(e.employeeId))
+  );
+  const sourceBalances = computeEmployeeLeaveBalances(sourceYear, activeEmployees);
+  const existingRows = db
+    .prepare(
+      `SELECT employeeId FROM leave_credits
+       WHERE year = ? AND leaveTypeCode = 'annual' AND reason LIKE ?`
+    )
+    .all(targetYear, `Carry-forward from ${sourceYear}%`) as Array<{employeeId: string}>;
+  const alreadySet = new Set(existingRows.map((r) => String(r.employeeId)));
+
+  const items: AnnualLeaveCarryForwardPreviewItem[] = [];
+  let eligibleCount = 0;
+  let alreadyAppliedCount = 0;
+  let totalCarryDays = 0;
+
+  for (const bal of sourceBalances) {
+    const unused = round2(Math.max(0, bal.annualRemaining));
+    if (unused <= 0) continue;
+    const carryDays = cap > 0 ? round2(Math.min(unused, cap)) : unused;
+    if (carryDays <= 0) continue;
+    const alreadyCarriedForward = alreadySet.has(bal.employeeId);
+    if (alreadyCarriedForward) {
+      alreadyAppliedCount += 1;
+    } else {
+      eligibleCount += 1;
+      totalCarryDays = round2(totalCarryDays + carryDays);
+    }
+    items.push({
+      employeeId: bal.employeeId,
+      employeeName: bal.employeeName,
+      department: bal.department,
+      designation: bal.designation,
+      sourceUnusedDays: unused,
+      carryDays,
+      alreadyCarriedForward,
+    });
+  }
+
+  return {
+    sourceYear,
+    targetYear,
+    maxCarryDays: cap,
+    eligibleCount,
+    alreadyAppliedCount,
+    totalCarryDays,
+    items,
+  };
+}
+
+export function executeAnnualLeaveCarryForward(input: {
+  sourceYear: number;
+  targetYear: number;
+  maxCarryDays?: number;
+  grantedBy?: string;
+  allowedEmployeeIds?: Set<string>;
+}): {createdCount: number; skippedCount: number; totalDaysCredited: number} {
+  const cap = Number.isFinite(input.maxCarryDays) && (input.maxCarryDays || 0) > 0 ? round2(Number(input.maxCarryDays)) : 0;
+  const preview = previewAnnualLeaveCarryForward(
+    input.sourceYear,
+    input.targetYear,
+    cap,
+    input.allowedEmployeeIds
+  );
+  const now = new Date().toISOString();
+  const actor = String(input.grantedBy || '').slice(0, 80);
+
+  let createdCount = 0;
+  let skippedCount = 0;
+  let totalDaysCredited = 0;
+
+  const insertStmt = db.prepare(
+    `INSERT INTO leave_credits (employeeId, year, leaveTypeCode, days, reason, grantedBy, createdAt)
+     VALUES (?, ?, 'annual', ?, ?, ?, ?)`
+  );
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const item of preview.items) {
+      if (item.alreadyCarriedForward || item.carryDays <= 0) {
+        skippedCount += 1;
+        continue;
+      }
+      const reason = `Carry-forward from ${input.sourceYear} (${item.sourceUnusedDays}d unused)`;
+      insertStmt.run(item.employeeId, input.targetYear, item.carryDays, reason, actor, now);
+      createdCount += 1;
+      totalDaysCredited = round2(totalDaysCredited + item.carryDays);
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (createdCount > 0) bumpDataRevision();
+  return {createdCount, skippedCount, totalDaysCredited};
+}
+
 // =========================================================================
 // RECURRING ALLOWANCES & DEDUCTIONS
 // =========================================================================
@@ -8497,7 +8943,10 @@ export function postPendingArrearsForMonth(monthKey: string): {postedCount: numb
 
 function mapPfLedgerRow(row: Record<string, unknown>): PfLedgerEntry {
   const rawSrc = String(row.source || 'payroll');
-  const source: PfLedgerSource = rawSrc === 'manual' || rawSrc === 'settlement' ? rawSrc : 'payroll';
+  const source: PfLedgerSource =
+    rawSrc === 'manual' || rawSrc === 'settlement' || rawSrc === 'profit' || rawSrc === 'withdrawal'
+      ? rawSrc
+      : 'payroll';
   return {
     id: Number(row.id),
     monthKey: String(row.monthKey || ''),
@@ -8588,6 +9037,301 @@ export function addManualPfEntry(input: {
     )
     .get(Number(info.lastInsertRowid)) as Record<string, unknown>;
   return mapPfLedgerRow(row);
+}
+
+export function distributePfProfit(input: {
+  monthKey: string;
+  totalProfitAmount: number;
+  method: 'proportional' | 'equal';
+  note?: string;
+  recordedBy?: string;
+  allowedEmployeeIds?: Set<string> | null;
+}): {
+  distributedCount: number;
+  totalDistributed: number;
+  totalEmployeeProfit: number;
+  totalEmployerProfit: number;
+} {
+  const totalProfit = round2(Number(input.totalProfitAmount));
+  if (!Number.isFinite(totalProfit) || totalProfit <= 0) {
+    throw new Error('Profit / interest amount must be a positive number.');
+  }
+  const method = input.method === 'equal' ? 'equal' : 'proportional';
+  const rows = db
+    .prepare(
+      `SELECT employeeId, COALESCE(SUM(employeeShare), 0) AS empSum, COALESCE(SUM(employerShare), 0) AS erSum
+       FROM pf_ledger
+       GROUP BY employeeId`
+    )
+    .all() as Array<{employeeId: string; empSum: number; erSum: number}>;
+
+  const eligible = rows
+    .filter((r) => !input.allowedEmployeeIds || input.allowedEmployeeIds.has(r.employeeId))
+    .map((r) => {
+      const empBal = Math.max(0, round2(Number(r.empSum) || 0));
+      const erBal = Math.max(0, round2(Number(r.erSum) || 0));
+      return {
+        employeeId: r.employeeId,
+        empBal,
+        erBal,
+        totalBal: round2(empBal + erBal),
+      };
+    })
+    .filter((r) => r.totalBal > 0);
+
+  if (eligible.length === 0) {
+    throw new Error('No employees with positive PF balance found to distribute profit.');
+  }
+
+  const grandTotalBal = eligible.reduce((sum, r) => sum + r.totalBal, 0);
+  const allocations = eligible.map((r) => {
+    const shareTotal =
+      method === 'equal'
+        ? round2(totalProfit / eligible.length)
+        : round2((r.totalBal / grandTotalBal) * totalProfit);
+    const empRatio = r.totalBal > 0 ? r.empBal / r.totalBal : 0.5;
+    const empProfit = round2(shareTotal * empRatio);
+    const erProfit = round2(shareTotal - empProfit);
+    return {
+      employeeId: r.employeeId,
+      totalBal: r.totalBal,
+      empProfit,
+      erProfit,
+      shareTotal,
+      empRatio,
+    };
+  });
+
+  // Assign rounding remainder to the largest-balance member so sum matches exact totalProfit
+  const allocatedSum = round2(allocations.reduce((s, a) => s + a.shareTotal, 0));
+  const diff = round2(totalProfit - allocatedSum);
+  if (diff !== 0) {
+    let largestIdx = 0;
+    for (let i = 1; i < allocations.length; i++) {
+      if (allocations[i].totalBal > allocations[largestIdx].totalBal) {
+        largestIdx = i;
+      }
+    }
+    const target = allocations[largestIdx];
+    target.shareTotal = round2(target.shareTotal + diff);
+    target.empProfit = round2(target.shareTotal * target.empRatio);
+    target.erProfit = round2(target.shareTotal - target.empProfit);
+  }
+
+  const now = new Date().toISOString();
+  const baseNote =
+    String(input.note || '').trim().slice(0, 200) ||
+    `PF profit/interest distribution (${method}) for ${input.monthKey}`;
+  const insertStmt = db.prepare(
+    `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
+     VALUES (?, ?, ?, ?, 'profit', ?, ?, ?)`
+  );
+
+  let totalEmployeeProfit = 0;
+  let totalEmployerProfit = 0;
+  let distributedCount = 0;
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const a of allocations) {
+      if (a.empProfit === 0 && a.erProfit === 0) continue;
+      insertStmt.run(
+        input.monthKey,
+        a.employeeId,
+        a.empProfit,
+        a.erProfit,
+        baseNote,
+        String(input.recordedBy || ''),
+        now
+      );
+      totalEmployeeProfit = round2(totalEmployeeProfit + a.empProfit);
+      totalEmployerProfit = round2(totalEmployerProfit + a.erProfit);
+      distributedCount += 1;
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  if (distributedCount > 0) bumpDataRevision();
+  return {
+    distributedCount,
+    totalDistributed: round2(totalEmployeeProfit + totalEmployerProfit),
+    totalEmployeeProfit,
+    totalEmployerProfit,
+  };
+}
+
+export function recordPfWithdrawal(input: {
+  monthKey: string;
+  employeeId: string;
+  employeeShare: number;
+  employerShare: number;
+  note?: string;
+  recordedBy?: string;
+}): PfLedgerEntry {
+  const empW = round2(Number(input.employeeShare) || 0);
+  const erW = round2(Number(input.employerShare) || 0);
+  if (!Number.isFinite(empW) || !Number.isFinite(erW) || empW < 0 || erW < 0 || empW + erW <= 0) {
+    throw new Error('Withdrawal amounts must be non-negative and total must be greater than zero.');
+  }
+  const bal = getEmployeePfBalance(input.employeeId);
+  if (empW > bal.employeeShare + 0.005 || erW > bal.employerShare + 0.005) {
+    throw new Error(
+      `Insufficient PF balance. Available — Employee: ${bal.employeeShare.toFixed(2)}, Employer: ${bal.employerShare.toFixed(2)}.`
+    );
+  }
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
+       VALUES (?, ?, ?, ?, 'withdrawal', ?, ?, ?)`
+    )
+    .run(
+      input.monthKey,
+      input.employeeId,
+      empW > 0 ? -empW : 0,
+      erW > 0 ? -erW : 0,
+      String(input.note || '').trim().slice(0, 240) || `PF withdrawal (${input.monthKey})`,
+      String(input.recordedBy || ''),
+      now
+    );
+  bumpDataRevision();
+  const row = db
+    .prepare(
+      `SELECT pf.*, e.name AS employeeName, e.department AS department
+       FROM pf_ledger pf LEFT JOIN employees e ON e.employeeId = pf.employeeId WHERE pf.id = ?`
+    )
+    .get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  return mapPfLedgerRow(row);
+}
+
+// =========================================================================
+// TDS CHALLANS / TREASURY DEPOSIT TRACKER
+// =========================================================================
+
+function mapTdsChallanRow(row: Record<string, unknown>): TdsChallan {
+  return {
+    id: Number(row.id),
+    monthKey: String(row.monthKey || ''),
+    challanNumber: String(row.challanNumber || ''),
+    depositDate: String(row.depositDate || ''),
+    bankName: String(row.bankName || ''),
+    branchName: String(row.branchName || ''),
+    amount: round2(Math.max(0, Number(row.amount) || 0)),
+    employeeCount: Math.max(0, Math.floor(Number(row.employeeCount) || 0)),
+    status: String(row.status) === 'pending' ? 'pending' : 'deposited',
+    note: String(row.note || ''),
+    recordedBy: String(row.recordedBy || ''),
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+  };
+}
+
+export function listTdsChallans(filter?: {monthKey?: string}): TdsChallan[] {
+  if (filter?.monthKey) {
+    const rows = db
+      .prepare('SELECT * FROM tds_challans WHERE monthKey = ? ORDER BY monthKey DESC, id DESC')
+      .all(filter.monthKey) as Record<string, unknown>[];
+    return rows.map(mapTdsChallanRow);
+  }
+  const rows = db
+    .prepare('SELECT * FROM tds_challans ORDER BY monthKey DESC, id DESC')
+    .all() as Record<string, unknown>[];
+  return rows.map(mapTdsChallanRow);
+}
+
+export function getTdsChallanById(id: number): TdsChallan | null {
+  const row = db
+    .prepare('SELECT * FROM tds_challans WHERE id = ?')
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapTdsChallanRow(row) : null;
+}
+
+export function saveTdsChallan(input: {
+  id?: number | null;
+  monthKey: string;
+  challanNumber?: string;
+  depositDate?: string;
+  bankName?: string;
+  branchName?: string;
+  amount: number;
+  employeeCount?: number;
+  status: TdsChallanStatus;
+  note?: string;
+  recordedBy?: string;
+}): TdsChallan {
+  const amt = round2(Number(input.amount));
+  if (!Number.isFinite(amt) || amt < 0) {
+    throw new Error('TDS challan amount must be a valid non-negative number.');
+  }
+  const empCount = Math.max(0, Math.floor(Number(input.employeeCount) || 0));
+  const status: TdsChallanStatus = input.status === 'pending' ? 'pending' : 'deposited';
+  const challanNumber = String(input.challanNumber || '').trim().slice(0, 80);
+  const depositDate = String(input.depositDate || '').trim().slice(0, 20);
+  const bankName = String(input.bankName || '').trim().slice(0, 120);
+  const branchName = String(input.branchName || '').trim().slice(0, 120);
+  const note = String(input.note || '').trim().slice(0, 240);
+  const recordedBy = String(input.recordedBy || '').trim().slice(0, 80);
+  const now = new Date().toISOString();
+
+  if (input.id && Number.isInteger(input.id) && input.id > 0) {
+    const existing = getTdsChallanById(input.id);
+    if (!existing) {
+      throw new Error('TDS challan record not found.');
+    }
+    db.prepare(
+      `UPDATE tds_challans
+       SET monthKey = ?, challanNumber = ?, depositDate = ?, bankName = ?, branchName = ?,
+           amount = ?, employeeCount = ?, status = ?, note = ?, recordedBy = ?, updatedAt = ?
+       WHERE id = ?`
+    ).run(
+      input.monthKey,
+      challanNumber,
+      depositDate,
+      bankName,
+      branchName,
+      amt,
+      empCount,
+      status,
+      note,
+      recordedBy || existing.recordedBy,
+      now,
+      input.id
+    );
+    bumpDataRevision();
+    return getTdsChallanById(input.id)!;
+  }
+
+  const info = db
+    .prepare(
+      `INSERT INTO tds_challans (
+        monthKey, challanNumber, depositDate, bankName, branchName, amount, employeeCount, status, note, recordedBy, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      input.monthKey,
+      challanNumber,
+      depositDate,
+      bankName,
+      branchName,
+      amt,
+      empCount,
+      status,
+      note,
+      recordedBy,
+      now,
+      now
+    );
+  bumpDataRevision();
+  return getTdsChallanById(Number(info.lastInsertRowid))!;
+}
+
+export function deleteTdsChallan(id: number): boolean {
+  const info = db.prepare('DELETE FROM tds_challans WHERE id = ?').run(id);
+  if (info.changes > 0) bumpDataRevision();
+  return info.changes > 0;
 }
 
 export function getPfEntryById(id: number): PfLedgerEntry | null {
@@ -8828,6 +9572,166 @@ export function deleteEmployeeDocument(id: number): StoredEmployeeDocumentRow | 
   bumpDataRevision();
   return existing;
 }
+
+// =========================================================================
+// FROZEN MONTHLY PAYROLL SNAPSHOTS
+// =========================================================================
+
+export function clearMonthPayrollSnapshots(monthKey: string): void {
+  db.prepare('DELETE FROM monthly_payroll_snapshots WHERE monthKey = ?').run(monthKey);
+}
+
+export function freezeMonthPayrollSnapshots(
+  monthKey: string,
+  actorUsername = 'system',
+  useExistingTransaction = false
+): number {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) throw new Error(`Invalid monthKey: ${monthKey}`);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const cfg = getOrCreateMonthConfig(year, month);
+  const allEmployees = listEmployees();
+  const shifts = listShifts();
+  const monthAtt = getMonthAttendance(monthKey);
+  const monthRoster = getMonthRosterEntries(monthKey);
+  const monthAdj = getMonthAdjustments(monthKey);
+  const monthDisb = getMonthDisbursements(monthKey);
+  const monthLoanDedMap = getMonthLoanDeductionsMap(monthKey);
+  const allRec = listRecurringItems();
+  const allArrears = listSalaryArrears();
+  const appSettings = getSettings();
+
+  const attByEmp = new Map<string, AttendanceRecord[]>();
+  for (const rec of monthAtt) {
+    const list = attByEmp.get(rec.employeeId);
+    if (list) list.push(rec);
+    else attByEmp.set(rec.employeeId, [rec]);
+  }
+  const adjByEmp = new Map<string, MonthlyAdjustment>();
+  for (const a of monthAdj) adjByEmp.set(a.employeeId, a);
+  const activityEmpIds = new Set<string>([
+    ...attByEmp.keys(),
+    ...adjByEmp.keys(),
+    ...monthDisb.map((d) => d.employeeId),
+    ...monthLoanDedMap.keys(),
+  ]);
+
+  const includedEmployees = allEmployees.filter(
+    (e) => e.status === 'Active' || activityEmpIds.has(e.employeeId)
+  );
+
+  const now = new Date().toISOString();
+  const actor = String(actorUsername || '').slice(0, 80);
+  const upsertStmt = db.prepare(`
+    INSERT INTO monthly_payroll_snapshots (monthKey, employeeId, snapshotJson, frozenAt, frozenBy)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(monthKey, employeeId) DO UPDATE SET
+      snapshotJson = excluded.snapshotJson,
+      frozenAt = excluded.frozenAt,
+      frozenBy = excluded.frozenBy
+  `);
+
+  if (!useExistingTransaction) db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare('DELETE FROM monthly_payroll_snapshots WHERE monthKey = ?').run(monthKey);
+    includedEmployees.forEach((emp, idx) => {
+      const recTotals = computeRecurringTotalsForMonth(allRec, emp, monthKey);
+      const empArrears = allArrears.filter(
+        (a) =>
+          a.employeeId === emp.employeeId &&
+          ((a.status === 'pending' && a.targetMonthKey <= monthKey) ||
+            (a.status === 'posted' && a.targetMonthKey === monthKey))
+      );
+      const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+      const calc = calculateEmployeeSalary(
+        idx + 1,
+        emp,
+        cfg,
+        attByEmp.get(emp.employeeId) || [],
+        adjByEmp.get(emp.employeeId),
+        {
+          rosterEntries: monthRoster,
+          shifts,
+          loanDeduction: monthLoanDedMap.get(emp.employeeId) || 0,
+          recurringAllowance: recTotals.recurringAllowance,
+          recurringDeduction: recTotals.recurringDeduction,
+          arrearAmount,
+          taxConfig: appSettings.taxConfig,
+          pfConfig: appSettings.pfConfig,
+          latePolicyConfig: appSettings.latePolicyConfig,
+        }
+      );
+      upsertStmt.run(monthKey, emp.employeeId, JSON.stringify(calc), now, actor);
+    });
+    if (!useExistingTransaction) db.exec('COMMIT;');
+  } catch (err) {
+    if (!useExistingTransaction) db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  return includedEmployees.length;
+}
+
+export function getMonthPayrollSnapshotMap(monthKey: string): Map<string, MonthlyPayrollSnapshot> {
+  const rows = db
+    .prepare(
+      `SELECT id, monthKey, employeeId, snapshotJson, frozenAt, frozenBy
+       FROM monthly_payroll_snapshots
+       WHERE monthKey = ?`
+    )
+    .all(monthKey) as Array<Record<string, unknown>>;
+  const map = new Map<string, MonthlyPayrollSnapshot>();
+  for (const r of rows) {
+    try {
+      const snapshot = JSON.parse(String(r.snapshotJson || '{}')) as CalculatedSalaryRow;
+      if (!snapshot || typeof snapshot !== 'object' || !snapshot.employee) continue;
+      const empId = String(r.employeeId || '');
+      map.set(empId, {
+        id: Number(r.id),
+        monthKey: String(r.monthKey || ''),
+        employeeId: empId,
+        snapshot,
+        frozenAt: String(r.frozenAt || ''),
+        frozenBy: String(r.frozenBy || ''),
+      });
+    } catch {
+      // ignore malformed snapshot JSON
+    }
+  }
+  return map;
+}
+
+export function getEmployeePayrollSnapshotMap(employeeId: string): Map<string, MonthlyPayrollSnapshot> {
+  const rows = db
+    .prepare(
+      `SELECT id, monthKey, employeeId, snapshotJson, frozenAt, frozenBy
+       FROM monthly_payroll_snapshots
+       WHERE employeeId = ?
+       ORDER BY monthKey DESC`
+    )
+    .all(employeeId) as Array<Record<string, unknown>>;
+  const map = new Map<string, MonthlyPayrollSnapshot>();
+  for (const r of rows) {
+    try {
+      const snapshot = JSON.parse(String(r.snapshotJson || '{}')) as CalculatedSalaryRow;
+      if (!snapshot || typeof snapshot !== 'object' || !snapshot.employee) continue;
+      const mk = String(r.monthKey || '');
+      map.set(mk, {
+        id: Number(r.id),
+        monthKey: mk,
+        employeeId: String(r.employeeId || ''),
+        snapshot,
+        frozenAt: String(r.frozenAt || ''),
+        frozenBy: String(r.frozenBy || ''),
+      });
+    } catch {
+      // ignore malformed snapshot JSON
+    }
+  }
+  return map;
+}
+
 
 
 

@@ -19,6 +19,7 @@ import {
   round2,
   type AppSettings,
   type Employee,
+  type EmployeeModuleDeepLink,
   type EmployeeSettlement,
   type SettlementPreview,
   type SettlementSeparationType,
@@ -34,6 +35,7 @@ interface SettlementManagementViewProps {
   employees: Employee[];
   settlements: EmployeeSettlement[];
   canManage: boolean;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh: () => Promise<void> | void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -50,6 +52,7 @@ export default function SettlementManagementView({
   employees,
   settlements,
   canManage,
+  deepLink = null,
   onRefresh,
   onOpenEmployeeProfile,
 }: SettlementManagementViewProps) {
@@ -83,6 +86,7 @@ export default function SettlementManagementView({
   const [otherAddition, setOtherAddition] = useState('0');
   const [attendanceDed, setAttendanceDed] = useState('0');
   const [loanRecovery, setLoanRecovery] = useState('0');
+  const [taxDed, setTaxDed] = useState('0');
   const [otherDed, setOtherDed] = useState('0');
   const [note, setNote] = useState('');
   const [settleLoans, setSettleLoans] = useState(true);
@@ -166,6 +170,7 @@ export default function SettlementManagementView({
         setOtherAddition(String(p.otherAddition || 0));
         setAttendanceDed(String(p.attendanceDeduction));
         setLoanRecovery(String(p.outstandingLoanBalance));
+        setTaxDed(String(p.taxDeduction || 0));
         setOtherDed(String(p.otherPayrollDeduction));
       }
     } catch (err) {
@@ -182,6 +187,29 @@ export default function SettlementManagementView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [builderOpen, empId, lastWorkingDay]);
 
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'settlements' || !deepLink.employeeId) return;
+    setSearch(deepLink.employeeId);
+    if (deepLink.openModal && canManage) {
+      setEditingId(undefined);
+      setEmpId(deepLink.employeeId);
+      setSepType('resigned');
+      const today = new Date().toISOString().slice(0, 10);
+      setLastWorkingDay(today);
+      setLeaveDivisor(30);
+      setProRataBasic('0');
+      setPfPayoutAmount('0');
+      setTaxDed('0');
+      setNote('');
+      setSettleLoans(true);
+      setSettlePf(true);
+      setDeactivateEmp(true);
+      setBuilderError('');
+      setPreview(null);
+      setBuilderOpen(true);
+    }
+  }, [deepLink, canManage]);
+
   const openNewBuilder = () => {
     const first = employees[0]?.employeeId || '';
     setEditingId(undefined);
@@ -192,6 +220,7 @@ export default function SettlementManagementView({
     setLeaveDivisor(30);
     setProRataBasic('0');
     setPfPayoutAmount('0');
+    setTaxDed('0');
     setNote('');
     setSettleLoans(true);
     setSettlePf(true);
@@ -221,6 +250,7 @@ export default function SettlementManagementView({
     setOtherAddition(String(s.otherAddition));
     setAttendanceDed(String(s.attendanceDeduction));
     setLoanRecovery(String(s.loanRecoveryAmount));
+    setTaxDed(String(s.taxDeduction || 0));
     setOtherDed(String(s.otherDeduction));
     setNote(s.note);
     setSettleLoans(true);
@@ -249,7 +279,7 @@ export default function SettlementManagementView({
       (Number(otherAddition) || 0)
   );
   const deductionTotal = round2(
-    (Number(attendanceDed) || 0) + (Number(loanRecovery) || 0) + (Number(otherDed) || 0)
+    (Number(attendanceDed) || 0) + (Number(loanRecovery) || 0) + (Number(taxDed) || 0) + (Number(otherDed) || 0)
   );
   const netPayableTotal = round2(grossTotal - deductionTotal);
 
@@ -283,6 +313,7 @@ export default function SettlementManagementView({
           otherAddition: Number(otherAddition) || 0,
           attendanceDeduction: Number(attendanceDed) || 0,
           loanRecoveryAmount: Number(loanRecovery) || 0,
+          taxDeduction: Number(taxDed) || 0,
           otherDeduction: Number(otherDed) || 0,
           note: note.trim(),
           finalize,
@@ -928,6 +959,19 @@ export default function SettlementManagementView({
                       </div>
                       <div>
                         <label className="mb-1 block text-[11px] text-slate-600">
+                          {isEn ? 'Income Tax / TDS Deduction' : 'আয়কর / TDS কর্তন'}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={taxDed}
+                          onChange={(e) => setTaxDed(e.target.value)}
+                          className="w-full rounded border border-slate-200 px-2.5 py-1.5 font-mono-num text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-600">
                           {isEn ? 'Other Deduction' : 'অন্যান্য কর্তন'}
                         </label>
                         <input
@@ -1152,6 +1196,12 @@ export default function SettlementManagementView({
                 <div className="flex justify-between text-rose-700">
                   <span>{isEn ? 'Notice / Attendance Deduction' : 'অনুপস্থিতি / নোটিশ কর্তন'}</span>
                   <span className="font-mono-num">-{formatBDT(voucher.attendanceDeduction, settings.currency)}</span>
+                </div>
+              )}
+              {(voucher.taxDeduction || 0) > 0 && (
+                <div className="flex justify-between text-rose-700">
+                  <span>{isEn ? 'Income Tax / TDS Deduction' : 'আয়কর / TDS কর্তন'}</span>
+                  <span className="font-mono-num">-{formatBDT(voucher.taxDeduction || 0, settings.currency)}</span>
                 </div>
               )}
               {voucher.otherDeduction > 0 && (

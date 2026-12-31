@@ -57,6 +57,7 @@ import {
   type AttendanceStatus,
   type CalculatedSalaryRow,
   type Employee,
+  type EmployeeModuleDeepLink,
   type MonthConfig,
   type RosterEntry,
   type ShiftDefinition,
@@ -85,6 +86,7 @@ interface AttendanceViewProps {
   shifts: ShiftDefinition[];
   rosterEntries: RosterEntry[];
   canManage?: boolean;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (tab: 'shifts') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -110,6 +112,7 @@ export default function AttendanceView({
   shifts,
   rosterEntries,
   canManage = true,
+  deepLink = null,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
@@ -118,6 +121,19 @@ export default function AttendanceView({
   const isEn = settings.language === 'en';
   const [activeSubTab, setActiveSubTab] = useState<AttendanceSubTab>('attendance');
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'attendance') return;
+    const validSubTabs: AttendanceSubTab[] = ['attendance', 'time-sheet', 'roster', 'list'];
+    if (deepLink.subTab && validSubTabs.includes(deepLink.subTab as AttendanceSubTab)) {
+      setActiveSubTab(deepLink.subTab as AttendanceSubTab);
+    } else {
+      setActiveSubTab('attendance');
+    }
+    if (deepLink.employeeId) {
+      setSearch(deepLink.employeeId);
+    }
+  }, [deepLink]);
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [sectionFilter, setSectionFilter] = useState('ALL');
@@ -1518,6 +1534,8 @@ export default function AttendanceView({
           shifts={shifts}
           rosterEntries={rosterEntries}
           readOnly={!canManage}
+          initialSearch={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
+          deepLinkNonce={deepLink?.tab === 'attendance' ? deepLink.nonce : undefined}
           onRefresh={onRefresh}
           onOpenEmployeeProfile={onOpenEmployeeProfile}
         />
@@ -1530,6 +1548,8 @@ export default function AttendanceView({
           rosterEntries={rosterEntries}
           attendance={attendance}
           readOnly={!canManage}
+          initialSearch={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
+          deepLinkNonce={deepLink?.tab === 'attendance' ? deepLink.nonce : undefined}
           onRefresh={onRefresh}
           onNavigateToSettings={onNavigateToSettings}
           onOpenEmployeeProfile={onOpenEmployeeProfile}
@@ -1540,6 +1560,7 @@ export default function AttendanceView({
           employees={employees}
           defaultYear={monthConfig.year}
           defaultMonth={monthConfig.month}
+          initialEmployeeId={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
           allowEmployeeSwitch
           onOpenEmployeeProfile={onOpenEmployeeProfile}
         />

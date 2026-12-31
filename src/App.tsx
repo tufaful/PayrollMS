@@ -4,11 +4,14 @@ import {
   Calendar,
   CalendarCheck,
   CalendarDays,
+  CalendarRange,
   Clock,
   Database,
   FileCheck2,
   FileSpreadsheet,
   Gift,
+  Landmark,
+  Layers,
   LayoutDashboard,
   Lock,
   LockOpen,
@@ -17,12 +20,14 @@ import {
   Receipt,
   RefreshCw,
   Settings,
+  ShieldCheck,
   TrendingUp,
   User,
   Users,
   X,
 } from 'lucide-react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import AppErrorBoundary from './components/AppErrorBoundary';
 import AuthGateView from './components/AuthGateView';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import CleanInstallOnboardingModal from './components/CleanInstallOnboardingModal';
@@ -33,18 +38,23 @@ import GlobalEmployeeProfileOverlay, {
 import ReauthModal from './components/ReauthModal';
 import {type SettingsTab} from './components/SettingsView';
 import UnifiedUserAccountModal from './components/UnifiedUserAccountModal';
+import {useGlobalModalFocusTrap} from './hooks/useGlobalModalFocusTrap';
 
 const DashboardView = lazy(() => import('./components/DashboardView'));
 const EmployeeManagementView = lazy(() => import('./components/EmployeeManagementView'));
 const AttendanceView = lazy(() => import('./components/AttendanceView'));
+const RosterShiftModuleView = lazy(() => import('./components/RosterShiftModuleView'));
 const LeaveManagementView = lazy(() => import('./components/LeaveManagementView'));
 const OtManagementView = lazy(() => import('./components/OtManagementView'));
 const BonusManagementView = lazy(() => import('./components/BonusManagementView'));
 const LoanManagementView = lazy(() => import('./components/LoanManagementView'));
 const IncrementManagementView = lazy(() => import('./components/IncrementManagementView'));
+const PayrollAdjustmentsModuleView = lazy(() => import('./components/PayrollAdjustmentsModuleView'));
 const SettlementManagementView = lazy(() => import('./components/SettlementManagementView'));
 const SalarySheetView = lazy(() => import('./components/SalarySheetView'));
 const SalarySlipView = lazy(() => import('./components/SalarySlipView'));
+const DisbursementModuleView = lazy(() => import('./components/DisbursementModuleView'));
+const PfTaxModuleView = lazy(() => import('./components/PfTaxModuleView'));
 const ReportsView = lazy(() => import('./components/ReportsView'));
 const SettingsView = lazy(() => import('./components/SettingsView'));
 const BackupRestoreView = lazy(() => import('./components/BackupRestoreView'));
@@ -60,6 +70,7 @@ import {
   type AttendanceRecord,
   type AuditLog,
   type AuthUser,
+  type CalculatedSalaryRow,
   type CompanyPaymentAccount,
   type Department,
   type Designation,
@@ -68,6 +79,7 @@ import {
   type EmployeeIncrementRecord,
   type EmployeeLeaveBalance,
   type EmployeeLoan,
+  type EmployeeModuleDeepLink,
   type EmployeeRecurringItem,
   type EmployeeSettlement,
   type LeaveCredit,
@@ -83,6 +95,7 @@ import {
   type SalaryDisbursement,
   type SalaryGrade,
   type ShiftDefinition,
+  type TdsChallan,
 } from './shared/payrollEngine';
 import {
   apiFetch,
@@ -96,8 +109,64 @@ import {
   installReauthPromptHandler,
   logoutCurrentSession,
   resolveEffectivePermissions,
+  tryRestoreSession,
   type AuthStatusResponse,
 } from './utils/authClient';
+
+const VALID_NAV_TABS = new Set<NavTab>([
+  'dashboard',
+  'employees',
+  'attendance',
+  'roster',
+  'leaves',
+  'ot',
+  'bonus',
+  'loans',
+  'increments',
+  'adjustments',
+  'settlements',
+  'salary-sheet',
+  'salary-slip',
+  'disbursement',
+  'pf-tax',
+  'reports',
+  'settings',
+  'backup',
+]);
+
+const VALID_SETTINGS_TABS = new Set<SettingsTab>([
+  'general',
+  'payroll-defaults',
+  'monthly',
+  'shifts',
+  'departments',
+  'designations',
+  'grades',
+  'banking',
+  'users',
+]);
+
+function parseRouteHash(): {tab?: NavTab; settingsTab?: SettingsTab; empId?: string} {
+  if (typeof window === 'undefined') return {};
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  if (!raw) return {};
+  const parts = raw.split('/').map((s) => decodeURIComponent(s.trim())).filter(Boolean);
+  const candidateTab = parts[0] as NavTab | undefined;
+  if (!candidateTab || !VALID_NAV_TABS.has(candidateTab)) return {};
+  if (candidateTab === 'settings' && parts[1] && VALID_SETTINGS_TABS.has(parts[1] as SettingsTab)) {
+    return {tab: candidateTab, settingsTab: parts[1] as SettingsTab};
+  }
+  if (candidateTab === 'salary-slip' && parts[1]) {
+    return {tab: candidateTab, empId: parts[1]};
+  }
+  return {tab: candidateTab};
+}
+
+function buildRouteHash(tab: NavTab, settingsTab: SettingsTab, empId?: string): string {
+  if (tab === 'settings') return `#${tab}/${encodeURIComponent(settingsTab)}`;
+  if (tab === 'salary-slip' && empId) return `#${tab}/${encodeURIComponent(empId)}`;
+  return `#${tab}`;
+}
 
 interface BootstrapResponse {
   revision?: number;
@@ -129,6 +198,8 @@ interface BootstrapResponse {
   recurringItems?: EmployeeRecurringItem[];
   salaryArrears?: SalaryArrear[];
   pfLedger?: PfLedgerEntry[];
+  tdsChallans?: TdsChallan[];
+  frozenSalaryRows?: CalculatedSalaryRow[];
   employeeDocumentSummary?: EmployeeDocumentSummary[];
   increments?: EmployeeIncrementRecord[];
   settlements?: EmployeeSettlement[];
@@ -145,6 +216,8 @@ export default function App() {
   const [profileEmployeeId, setProfileEmployeeId] = useState<string | null>(null);
   const [profileOverlaySubView, setProfileOverlaySubView] =
     useState<ProfileOverlaySubView | null>(null);
+  const [moduleDeepLink, setModuleDeepLink] = useState<EmployeeModuleDeepLink | null>(null);
+  const deepLinkNonceRef = useRef(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [authChecking, setAuthChecking] = useState(true);
@@ -174,13 +247,37 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('synced');
   const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
   const lastRevisionRef = useRef<number | null>(null);
+  const hashInitializedRef = useRef(false);
 
-  const refreshAuthStatus = useCallback(async () => {
+  // Trap keyboard focus inside whichever modal dialog is currently topmost
+  useGlobalModalFocusTrap();
+
+  const refreshAuthStatus = useCallback(async (checkExistingSession = false) => {
     setAuthChecking(true);
     setAuthError('');
     try {
-      const status = await fetchAuthStatus();
+      const [status, restoredUser] = await Promise.all([
+        fetchAuthStatus(),
+        checkExistingSession ? tryRestoreSession() : Promise.resolve(null),
+      ]);
       setAuthStatus(status);
+      if (restoredUser) {
+        const parsedHash = parseRouteHash();
+        const targetTab =
+          parsedHash.tab && canAccessNavTab(restoredUser, parsedHash.tab)
+            ? parsedHash.tab
+            : getFirstAllowedNavTab(restoredUser);
+        const targetSettingsTab =
+          parsedHash.settingsTab && canAccessSettingsTab(restoredUser, parsedHash.settingsTab)
+            ? parsedHash.settingsTab
+            : getFirstAllowedSettingsTab(restoredUser);
+        setCurrentUser(restoredUser);
+        setActiveTab(targetTab);
+        setSettingsSubTab(targetSettingsTab);
+        if (parsedHash.empId) {
+          setPayslipEmpId(parsedHash.empId);
+        }
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Disconnected from server.');
     } finally {
@@ -216,12 +313,47 @@ export default function App() {
           });
         })
     );
-    refreshAuthStatus();
+    refreshAuthStatus(true);
     return () => {
       cleanupAuth();
       cleanupReauth();
     };
   }, [refreshAuthStatus]);
+
+  // Keep URL hash synchronized with active tab & sub-tab for Back/Forward and bookmarks
+  useEffect(() => {
+    if (!currentUser || currentUser.mustChangePassword) {
+      hashInitializedRef.current = false;
+      return;
+    }
+    const desiredHash = buildRouteHash(activeTab, settingsSubTab, payslipEmpId);
+    if (!hashInitializedRef.current) {
+      hashInitializedRef.current = true;
+      if (window.location.hash !== desiredHash) {
+        window.history.replaceState(null, '', desiredHash);
+      }
+    } else if (window.location.hash !== desiredHash) {
+      window.location.hash = desiredHash;
+    }
+  }, [currentUser, activeTab, settingsSubTab, payslipEmpId]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.mustChangePassword) return;
+    const handleHashChange = () => {
+      const parsed = parseRouteHash();
+      if (parsed.tab && canAccessNavTab(currentUser, parsed.tab)) {
+        setActiveTab(parsed.tab);
+      }
+      if (parsed.settingsTab && canAccessSettingsTab(currentUser, parsed.settingsTab)) {
+        setSettingsSubTab(parsed.settingsTab);
+      }
+      if (parsed.empId) {
+        setPayslipEmpId(parsed.empId);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [currentUser]);
 
   const fetchData = useCallback(
     async (options?: {silent?: boolean} | unknown) => {
@@ -363,6 +495,9 @@ export default function App() {
 
   const salaryRows = useMemo(() => {
     if (!data) return [];
+    if (data.monthConfig.isLocked && data.frozenSalaryRows && data.frozenSalaryRows.length > 0) {
+      return data.frozenSalaryRows;
+    }
     const activeEmployees = data.employees.filter((e) => e.status === 'Active');
 
     const attByEmp = new Map<string, AttendanceRecord[]>();
@@ -431,14 +566,18 @@ export default function App() {
     {id: 'dashboard', labelBn: 'ড্যাশবোর্ড', labelEn: 'Dashboard', icon: LayoutDashboard},
     {id: 'employees', labelBn: 'কর্মী ব্যবস্থাপনা', labelEn: 'Employee Management', icon: Users},
     {id: 'attendance', labelBn: 'দৈনিক হাজিরা', labelEn: 'Attendance', icon: CalendarCheck},
+    {id: 'roster', labelBn: 'শিফট ও ডিউটি রোস্টার', labelEn: 'Shifts & Duty Roster', icon: CalendarRange},
     {id: 'leaves', labelBn: 'ছুটি ব্যবস্থাপনা', labelEn: 'Leave Management', icon: CalendarDays},
     {id: 'ot', labelBn: 'ওভারটাইম হিসাব', labelEn: 'OT Management', icon: Clock},
     {id: 'bonus', labelBn: 'বোনাস ও ভাতা', labelEn: 'Bonus Management', icon: Gift},
     {id: 'loans', labelBn: 'অগ্রিম ও লোন', labelEn: 'Advance & Loans', icon: Banknote},
     {id: 'increments', labelBn: 'বেতন বৃদ্ধি ও পদোন্নতি', labelEn: 'Increments & Promotions', icon: TrendingUp},
+    {id: 'adjustments', labelBn: 'স্থায়ী ভাতা ও বকেয়া', labelEn: 'Recurring & Arrears', icon: Layers},
     {id: 'settlements', labelBn: 'চূড়ান্ত হিসাব (F&F)', labelEn: 'Full & Final Settlement', icon: FileCheck2},
     {id: 'salary-sheet', labelBn: 'বেতন শিট', labelEn: 'Salary Sheet', icon: FileSpreadsheet},
     {id: 'salary-slip', labelBn: 'বেতন স্লিপ', labelEn: 'Salary Slip', icon: Receipt},
+    {id: 'disbursement', labelBn: 'বেতন পরিশোধ ও ব্যাংক', labelEn: 'Salary Disbursement', icon: Landmark},
+    {id: 'pf-tax', labelBn: 'PF ও আয়কর (TDS)', labelEn: 'PF & Income Tax', icon: ShieldCheck},
     {id: 'reports', labelBn: 'রিপোর্ট ও এক্সপোর্ট', labelEn: 'Reports', icon: BarChart3},
     {id: 'settings', labelBn: 'সেটিংস', labelEn: 'Settings', icon: Settings},
     {id: 'backup', labelBn: 'ব্যাকআপ ও রিস্টোর', labelEn: 'Backup & Restore', icon: Database},
@@ -458,6 +597,7 @@ export default function App() {
     if (tab === 'settings') {
       setSettingsSubTab(getFirstAllowedSettingsTab(currentUser));
     }
+    setModuleDeepLink(null);
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
@@ -474,6 +614,14 @@ export default function App() {
     }
     setPayslipEmpId(empId);
     setActiveTab('salary-slip');
+  };
+
+  const handleNavigateModule = (link: Omit<EmployeeModuleDeepLink, 'nonce'>) => {
+    if (!currentUser || !canAccessNavTab(currentUser, link.tab)) return;
+    deepLinkNonceRef.current += 1;
+    setModuleDeepLink({...link, nonce: deepLinkNonceRef.current});
+    setActiveTab(link.tab);
+    setMobileMenuOpen(false);
   };
 
   const handleSignOut = useCallback(
@@ -583,7 +731,7 @@ export default function App() {
           <p className="text-sm font-medium text-rose-800">{authError}</p>
           <button
             type="button"
-            onClick={refreshAuthStatus}
+            onClick={() => refreshAuthStatus(true)}
             className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-medium text-white hover:bg-rose-700"
           >
             {isEn ? 'Try Again' : 'পুনরায় চেষ্টা করুন'}
@@ -602,9 +750,21 @@ export default function App() {
         noticeMessage={logoutNotice}
         onAuthenticated={(user) => {
           setLogoutNotice('');
+          const parsedHash = parseRouteHash();
+          const targetTab =
+            parsedHash.tab && canAccessNavTab(user, parsedHash.tab)
+              ? parsedHash.tab
+              : getFirstAllowedNavTab(user);
+          const targetSettingsTab =
+            parsedHash.settingsTab && canAccessSettingsTab(user, parsedHash.settingsTab)
+              ? parsedHash.settingsTab
+              : getFirstAllowedSettingsTab(user);
           setCurrentUser(user);
-          setActiveTab(getFirstAllowedNavTab(user));
-          setSettingsSubTab(getFirstAllowedSettingsTab(user));
+          setActiveTab(targetTab);
+          setSettingsSubTab(targetSettingsTab);
+          if (parsedHash.empId) {
+            setPayslipEmpId(parsedHash.empId);
+          }
         }}
       />
     );
@@ -982,6 +1142,7 @@ export default function App() {
                   </button>
                 </div>
               )}
+              <AppErrorBoundary key={activeTab} scope="module" language={lang}>
               <Suspense
                 fallback={
                   <div className="flex min-h-[320px] items-center justify-center rounded-xl border border-slate-200 bg-white">
@@ -1060,6 +1221,7 @@ export default function App() {
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'attendance', 'manage')
                   }
+                  deepLink={moduleDeepLink?.tab === 'attendance' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onNavigateToSettings={(subTab) => {
                     if (canAccessSettingsTab(currentUser, subTab)) {
@@ -1073,6 +1235,34 @@ export default function App() {
                       ? () => handleSelectNav('leaves')
                       : undefined
                   }
+                />
+              )}
+              {activeTab === 'roster' && canAccessNavTab(currentUser, 'roster') && (
+                <RosterShiftModuleView
+                  settings={data.settings}
+                  employees={data.employees}
+                  departments={data.departments}
+                  monthConfig={data.monthConfig}
+                  attendance={data.attendance}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  canManageRoster={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'attendance', 'manage')
+                  }
+                  canManageShifts={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'organization', 'manage')
+                  }
+                  deepLink={moduleDeepLink?.tab === 'roster' ? moduleDeepLink : null}
+                  onRefresh={fetchData}
+                  onNavigateToSettings={(subTab) => {
+                    if (canAccessSettingsTab(currentUser, subTab)) {
+                      setSettingsSubTab(subTab);
+                      setActiveTab('settings');
+                    }
+                  }}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
                 />
               )}
               {activeTab === 'leaves' && canAccessNavTab(currentUser, 'leaves') && (
@@ -1096,6 +1286,7 @@ export default function App() {
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'leaves', 'manage')
                   }
+                  deepLink={moduleDeepLink?.tab === 'leaves' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1112,6 +1303,7 @@ export default function App() {
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'overtime', 'manage')
                   }
+                  deepLink={moduleDeepLink?.tab === 'ot' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1128,6 +1320,7 @@ export default function App() {
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'bonus', 'manage')
                   }
+                  deepLink={moduleDeepLink?.tab === 'bonus' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1142,6 +1335,7 @@ export default function App() {
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'loans', 'manage')
                   }
+                  deepLink={moduleDeepLink?.tab === 'loans' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1158,6 +1352,27 @@ export default function App() {
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'increments', 'manage')
                   }
+                  deepLink={moduleDeepLink?.tab === 'increments' ? moduleDeepLink : null}
+                  onRefresh={fetchData}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'adjustments' && canAccessNavTab(currentUser, 'adjustments') && (
+                <PayrollAdjustmentsModuleView
+                  settings={data.settings}
+                  monthConfig={data.monthConfig}
+                  employees={data.employees}
+                  salaryRows={salaryRows}
+                  recurringItems={data.recurringItems || []}
+                  salaryArrears={data.salaryArrears || []}
+                  pfLedger={data.pfLedger || []}
+                  tdsChallans={data.tdsChallans || []}
+                  settlements={data.settlements || []}
+                  canManagePayroll={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'payroll', 'manage')
+                  }
+                  deepLink={moduleDeepLink?.tab === 'adjustments' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1171,6 +1386,7 @@ export default function App() {
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'settlements', 'manage')
                   }
+                  deepLink={moduleDeepLink?.tab === 'settlements' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1187,10 +1403,18 @@ export default function App() {
                   recurringItems={data.recurringItems || []}
                   salaryArrears={data.salaryArrears || []}
                   pfLedger={data.pfLedger || []}
+                  tdsChallans={data.tdsChallans || []}
+                  settlements={data.settlements || []}
                   canManagePayroll={
                     currentUser.role === 'admin' ||
                     hasModulePermission(effectivePermissions, 'payroll', 'manage')
                   }
+                  canManageTdsChallans={
+                    (currentUser.role === 'admin' ||
+                      hasModulePermission(effectivePermissions, 'payroll', 'manage')) &&
+                    (!currentUser.allowedDepartments || currentUser.allowedDepartments.length === 0)
+                  }
+                  deepLink={moduleDeepLink?.tab === 'salary-sheet' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onOpenPayslip={handleOpenPayslip}
                   onOpenEmployeeProfile={setProfileEmployeeId}
@@ -1207,6 +1431,57 @@ export default function App() {
                   companyPaymentAccounts={data.companyPaymentAccounts || []}
                   disbursements={data.disbursements || []}
                   initialEmployeeId={payslipEmpId}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'disbursement' && canAccessNavTab(currentUser, 'disbursement') && (
+                <DisbursementModuleView
+                  settings={data.settings}
+                  monthConfig={data.monthConfig}
+                  salaryRows={salaryRows}
+                  shifts={data.shifts || []}
+                  rosterEntries={data.rosterEntries || []}
+                  paymentMethods={data.paymentMethods || []}
+                  companyPaymentAccounts={data.companyPaymentAccounts || []}
+                  disbursements={data.disbursements || []}
+                  canManage={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'payroll', 'manage') ||
+                    hasModulePermission(effectivePermissions, 'reports', 'manage')
+                  }
+                  deepLink={moduleDeepLink?.tab === 'disbursement' ? moduleDeepLink : null}
+                  onRefresh={fetchData}
+                  onNavigateToSettings={(subTab) => {
+                    if (canAccessSettingsTab(currentUser, subTab)) {
+                      setSettingsSubTab(subTab);
+                      setActiveTab('settings');
+                    }
+                  }}
+                  onOpenEmployeeProfile={setProfileEmployeeId}
+                />
+              )}
+              {activeTab === 'pf-tax' && canAccessNavTab(currentUser, 'pf-tax') && (
+                <PfTaxModuleView
+                  settings={data.settings}
+                  monthConfig={data.monthConfig}
+                  employees={data.employees}
+                  salaryRows={salaryRows}
+                  recurringItems={data.recurringItems || []}
+                  salaryArrears={data.salaryArrears || []}
+                  pfLedger={data.pfLedger || []}
+                  tdsChallans={data.tdsChallans || []}
+                  settlements={data.settlements || []}
+                  canManagePayroll={
+                    currentUser.role === 'admin' ||
+                    hasModulePermission(effectivePermissions, 'payroll', 'manage')
+                  }
+                  canManageTdsChallans={
+                    (currentUser.role === 'admin' ||
+                      hasModulePermission(effectivePermissions, 'payroll', 'manage')) &&
+                    (!currentUser.allowedDepartments || currentUser.allowedDepartments.length === 0)
+                  }
+                  deepLink={moduleDeepLink?.tab === 'pf-tax' ? moduleDeepLink : null}
+                  onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
               )}
@@ -1229,9 +1504,11 @@ export default function App() {
                   recurringItems={data.recurringItems || []}
                   salaryArrears={data.salaryArrears || []}
                   pfLedger={data.pfLedger || []}
+                  tdsChallans={data.tdsChallans || []}
                   employeeDocumentSummary={data.employeeDocumentSummary || []}
                   userRole={currentUser.role}
                   currentUser={currentUser}
+                  deepLink={moduleDeepLink?.tab === 'reports' ? moduleDeepLink : null}
                   onRefresh={fetchData}
                   onNavigateToSettings={(subTab) => {
                     if (canAccessSettingsTab(currentUser, subTab)) {
@@ -1278,6 +1555,7 @@ export default function App() {
                 />
               )}
               </Suspense>
+              </AppErrorBoundary>
             </>
           ) : null}
         </main>
@@ -1293,9 +1571,17 @@ export default function App() {
           salaryGrades={data.salaryGrades || []}
           shifts={data.shifts || []}
           paymentMethods={data.paymentMethods || []}
+          monthConfig={data.monthConfig}
+          salaryRows={salaryRows}
+          adjustments={data.adjustments}
+          disbursements={data.disbursements || []}
+          recurringItems={data.recurringItems || []}
+          salaryArrears={data.salaryArrears || []}
+          pfLedger={data.pfLedger || []}
           loans={data.loans || []}
           leaveBalances={data.leaveBalances || []}
           leaveRequests={data.leaveRequests || []}
+          leaveTypes={data.leaveTypes || []}
           increments={data.increments || []}
           settlements={data.settlements || []}
           defaultYear={selectedYear}
@@ -1312,6 +1598,7 @@ export default function App() {
               handleSelectNav(tab);
             }
           }}
+          onNavigateModule={handleNavigateModule}
         />
       )}
 

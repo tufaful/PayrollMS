@@ -895,6 +895,7 @@ export interface MultiMonthPayrollSummaryItem {
   totalDeduction: number;
   totalNetPayable: number;
   netChangeFromPrev: number | null;
+  isSnapshotFrozen?: boolean;
 }
 
 export type PaymentChannel = 'Bank' | 'bKash' | 'Nagad' | 'Rocket' | 'Cash';
@@ -1534,6 +1535,7 @@ export interface EmployeeSettlement {
   pfPayoutAmount?: number;
   attendanceDeduction: number;
   loanRecoveryAmount: number;
+  taxDeduction?: number;
   otherDeduction: number;
   grossSettlement: number;
   totalDeduction: number;
@@ -1564,6 +1566,7 @@ export interface SettlementPreview {
   bonusAmount: number;
   otherAddition?: number;
   attendanceDeduction: number;
+  taxDeduction?: number;
   otherPayrollDeduction: number;
   remainingAnnualLeaveDays: number;
   dailyLeaveEncashmentRate: number;
@@ -1623,7 +1626,7 @@ export interface SalaryArrear {
   createdAt: string;
 }
 
-export type PfLedgerSource = 'payroll' | 'manual' | 'settlement';
+export type PfLedgerSource = 'payroll' | 'manual' | 'settlement' | 'profit' | 'withdrawal';
 
 export interface PfLedgerEntry {
   id: number;
@@ -1637,6 +1640,68 @@ export interface PfLedgerEntry {
   note: string;
   recordedBy: string;
   createdAt: string;
+}
+
+export type TdsChallanStatus = 'deposited' | 'pending';
+
+export interface TdsChallan {
+  id: number;
+  monthKey: string;
+  challanNumber: string;
+  depositDate: string;
+  bankName: string;
+  branchName: string;
+  amount: number;
+  employeeCount: number;
+  status: TdsChallanStatus;
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MonthlyPayrollSnapshot {
+  id: number;
+  monthKey: string;
+  employeeId: string;
+  snapshot: CalculatedSalaryRow;
+  frozenAt: string;
+  frozenBy: string;
+}
+
+export interface AnnualLeaveCarryForwardPreviewItem {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  designation: string;
+  sourceUnusedDays: number;
+  carryDays: number;
+  alreadyCarriedForward: boolean;
+}
+
+export interface TdsYtdMonthItem {
+  monthKey: string;
+  year: number;
+  month: number;
+  source: 'payroll' | 'settlement';
+  grossAmount: number;
+  taxDeduction: number;
+  isSnapshotFrozen?: boolean;
+}
+
+export interface TdsYtdEmployeeSummary {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  designation: string;
+  joiningDate: string;
+  tinNumber: string;
+  taxZone: string;
+  totalGross: number;
+  payrollTaxTotal: number;
+  settlementTaxTotal: number;
+  totalTaxDeducted: number;
+  months: TdsYtdMonthItem[];
 }
 
 export interface CalculatedSalaryRow {
@@ -2439,4 +2504,28 @@ export function calculateEmployeeSalary(
     lateDays,
     totalLateMinutes,
   };
+}
+
+export type DeepLinkTargetTab =
+  | 'attendance'
+  | 'roster'
+  | 'leaves'
+  | 'ot'
+  | 'bonus'
+  | 'loans'
+  | 'adjustments'
+  | 'pf-tax'
+  | 'disbursement'
+  | 'salary-sheet'
+  | 'salary-slip'
+  | 'increments'
+  | 'settlements'
+  | 'reports';
+
+export interface EmployeeModuleDeepLink {
+  tab: DeepLinkTargetTab;
+  subTab?: string;
+  employeeId: string;
+  openModal?: boolean;
+  nonce: number;
 }

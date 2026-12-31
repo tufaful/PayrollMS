@@ -1045,6 +1045,7 @@ export default function EmployeeManagementView({
           employee={historyModal.employee}
           item={historyModal.selectedSlip}
           settings={settings}
+          paymentMethods={paymentMethods}
           onBack={() => setHistoryModal((prev) => ({...prev, selectedSlip: null}))}
           onClose={() => setHistoryModal((prev) => ({...prev, open: false, selectedSlip: null}))}
           onOpenPayslip={onOpenPayslip}

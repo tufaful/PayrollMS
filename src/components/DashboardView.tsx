@@ -55,10 +55,14 @@ export type NavTab =
   | 'dashboard'
   | 'employees'
   | 'attendance'
+  | 'roster'
   | 'leaves'
   | 'ot'
   | 'bonus'
   | 'loans'
+  | 'adjustments'
+  | 'pf-tax'
+  | 'disbursement'
   | 'salary-sheet'
   | 'salary-slip'
   | 'increments'
@@ -1925,6 +1929,13 @@ export default function DashboardView({
                     tab: 'settings' as NavTab,
                   },
                   {
+                    title: isEn ? 'Shifts & Duty Roster' : 'শিফট ও ডিউটি রোস্টার',
+                    desc: isEn
+                      ? 'Assign monthly duty rosters, night shifts & shift rules'
+                      : 'মাসিক ডিউটি রোস্টার, নাইট শিফট ও শিফটের সময়সূচি সাজান',
+                    tab: 'roster' as NavTab,
+                  },
+                  {
                     title: isEn ? 'Daily Attendance Calendar' : 'দৈনিক হাজিরা ক্যালেন্ডার',
                     desc: isEn
                       ? 'Record present, absent, half-day & daily OT'
@@ -1960,11 +1971,32 @@ export default function DashboardView({
                     tab: 'increments' as NavTab,
                   },
                   {
+                    title: isEn ? 'Recurring Allowances & Arrears' : 'স্থায়ী ভাতা ও বকেয়া বেতন',
+                    desc: isEn
+                      ? 'Manage ongoing allowances/deductions and backdated arrears'
+                      : 'মাসিক স্থায়ী ভাতা/কর্তন এবং বকেয়া বেতন সমন্বয় করুন',
+                    tab: 'adjustments' as NavTab,
+                  },
+                  {
                     title: isEn ? 'Salary Sheet & Payslips' : 'স্যালারি শিট ও পে-স্লিপ',
                     desc: isEn
                       ? 'Print and export in Excel, CSV or PDF'
                       : 'Excel, CSV বা PDF আকারে প্রিন্ট ও এক্সপোর্ট করুন',
                     tab: 'salary-sheet' as NavTab,
+                  },
+                  {
+                    title: isEn ? 'Salary Disbursement (Bank & MFS)' : 'বেতন পরিশোধ ও ব্যাংক তালিকা',
+                    desc: isEn
+                      ? 'Confirm payouts, generate bank advice & track due balances'
+                      : 'বেতন পরিশোধ নিশ্চিত করুন, ব্যাংক অ্যাডভাইস তৈরি ও বকেয়া ট্র্যাক করুন',
+                    tab: 'disbursement' as NavTab,
+                  },
+                  {
+                    title: isEn ? 'Provident Fund & Income Tax (TDS)' : 'প্রভিডেন্ট ফান্ড ও আয়কর (TDS)',
+                    desc: isEn
+                      ? 'Post PF ledger, profit share, TDS challans & tax certificates'
+                      : 'PF লেজার, মুনাফা বণ্টন, TDS চালান ও বাৎসরিক কর সনদ দেখুন',
+                    tab: 'pf-tax' as NavTab,
                   },
                   {
                     title: isEn ? 'Full & Final Settlement' : 'চূড়ান্ত হিসাব (F&F)',

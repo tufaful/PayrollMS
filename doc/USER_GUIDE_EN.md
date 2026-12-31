@@ -1,508 +1,564 @@
-# Complete User Handbook (English Edition)
-### Corporate HR, Attendance & Payroll Management System — Step-by-Step A-to-Z Guide
+# Complete User Guide (English Edition)
+### Corporate HR, Attendance & Payroll Management System — Easy Step-by-Step Handbook
 
-Welcome! This book is written for **Business Owners, System Administrators, HR Officers, Accounts Teams, and Department Supervisors**. You do not need technical skills to use it—every chapter guides you step by step from opening the software on day one to closing monthly payroll, printing official Bank Advice letters, and backing up your company records safely.
+Welcome! This handbook is written in simple, everyday language for **Business Owners, Administrators, HR Officers, Accounts Teams, and Department Supervisors**. You do not need any technical background—every chapter walks you step by step from logging in on day one to closing monthly salaries, printing Bank Advice letters, and backing up your records safely.
 
-> **Companion Editions & Setup Links:**  
-> - **বাংলা সংস্করণ (Bengali Edition):** [USER_GUIDE_BN.md](USER_GUIDE_BN.md)  
-> - **Software Overview:** [README.md](../README.md) · **Installation Guide:** [INSTALL.md](INSTALL.md)
+> **Other Guides:**  
+> - **বাংলা গাইড (Bengali Edition):** [USER_GUIDE_BN.md](USER_GUIDE_BN.md)  
+> - **Overview:** [README.md](../README.md) · **Setup Guide:** [INSTALL.md](INSTALL.md)
 
 ---
 
-## Quick Role Map: Who Uses Which Chapters?
+## Which Chapters Should I Read?
 
-- **System Administrator / Owner:** Start with **Part I**, configure **Part II (Chapters 4–8)** on day one, and manage **Chapter 20 (Backups & Reset)**.
-- **HR Officer / Timekeeper:** Focus on **Chapters 9–12** (Employees, Daily Attendance, Shift Roster, Biometric Punch Imports) and **Compliance Audit** in **Chapter 19**.
-- **Accounts & Payroll Officer:** Focus on **Chapters 13–18** (Overtime, Bonuses, Deductions, Salary Sheet, Payslips, Bank & MFS Disbursement, Bank Advice Letters) and **Chapter 21 (Monthly Closing)**.
-- **Department / Floor Supervisor:** Use **Chapters 2, 10, and 11** within your assigned department access.
+- **Business Owner / Admin:** Read **Part I**, complete **Part II (Chapters 4–8)** once on day one, and check **Chapter 24 (Backups & Reset)**.
+- **HR Officer / Timekeeper:** Focus on **Chapters 9–12** (Employees, Documents, Daily Attendance, Shift Roster, Biometric Uploads), **Chapter 14** (Leaves), and **Chapter 23** (Compliance Check).
+- **Accounts & Payroll Officer:** Focus on **Chapters 13–22** (Overtime, Bonuses, Loans, Increments, Final Settlement, Salary Sheet, Payslips, Bank & MFS Payments, Bank Advice Letters) and **Chapter 25** (Monthly Closing Checklist).
+- **Department / Floor Supervisor:** Use **Chapters 2, 10, and 11** for your assigned department.
 
 ---
 
 ## Table of Contents
 
-### Part I — Getting Started & Workspace Basics
-- [Chapter 1: First-Time Sign-In, Clean Install & Demo Showcase (`demo.db`)](#chapter-1)
-- [Chapter 2: Navigating the Workspace, Top Bar & Language Switch](#chapter-2)
-- [Chapter 3: Reading the Executive Dashboard (Daily vs. Monthly)](#chapter-3)
+### Part I — Getting Started
+- [Chapter 1: First Login, Clean Start & Demo Data](#chapter-1)
+- [Chapter 2: Moving Around the Screen & Switching Languages](#chapter-2)
+- [Chapter 3: Reading the Dashboard (Today & This Month)](#chapter-3)
 
-### Part II — Organization Setup & Team Access
-- [Chapter 4: Company Profile, Logo, Currency & Language (`Company & Preferences`)](#chapter-4)
-- [Chapter 5: Payroll Formulas, Holidays & Locking a Month (`Payroll Defaults` & `Monthly Payroll`)](#chapter-5)
-- [Chapter 6: Shifts, Night Allowance, Departments, Designations & Salary Grades](#chapter-6)
-- [Chapter 7: Banking, Custom Payment Methods, Company Accounts & Signatories](#chapter-7)
-- [Chapter 8: Creating User Accounts, Custom Roles & Security Controls (`Users & Roles`)](#chapter-8)
+### Part II — One-Time Company Setup
+- [Chapter 4: Company Name, Logo, Currency & Language](#chapter-4)
+- [Chapter 5: Salary Rules, Tax, PF, Late Policy & Locking a Month](#chapter-5)
+- [Chapter 6: Shifts, Night Allowance, Departments, Designations & Grades](#chapter-6)
+- [Chapter 7: Banking, Payment Methods, Company Accounts & Signatories](#chapter-7)
+- [Chapter 8: User Accounts, Roles, Two-Step Login (2FA) & Safety](#chapter-8)
 
-### Part III — Daily Workforce, Attendance & Biometric Operations
-- [Chapter 9: Employee Directory, Full Profiles, Banking Details & Excel Import](#chapter-9)
-- [Chapter 10: Daily Attendance Matrix, Status Codes & Bulk Marking](#chapter-10)
-- [Chapter 11: In-Out Sheet, Shift Roster Chart & Automatic Night Allowance Sync](#chapter-11)
-- [Chapter 12: Importing Biometric Machine Logs (`ZKTeco`, `AttendGate`, `Excel`)](#chapter-12)
+### Part III — Employees, Attendance & Biometric Machines
+- [Chapter 9: Adding Employees, Profiles, Documents & Excel Upload](#chapter-9)
+- [Chapter 10: Daily Attendance Sheet & Simple Attendance Codes](#chapter-10)
+- [Chapter 11: In-Out Sheet, Shift Roster & Night Allowance](#chapter-11)
+- [Chapter 12: Uploading Biometric Machine Logs (`ZKTeco`, `AttendGate`, `Excel`)](#chapter-12)
 
-### Part IV — Overtime, Bonuses, Salary Calculation & Payslips
-- [Chapter 13: Overtime Review, Extra OT Adjustments & Double-OT Alerts](#chapter-13)
-- [Chapter 14: Bonuses, Attendance Bonus Overrides, Allowances & Deductions](#chapter-14)
-- [Chapter 15: Reviewing & Verifying the Monthly Salary Sheet](#chapter-15)
-- [Chapter 16: Printing Individual & Batch Salary Slips (Payslips)](#chapter-16)
+### Part IV — Overtime, Leaves, Bonuses, Loans & Changes
+- [Chapter 13: Overtime (OT) Review & Extra Hours](#chapter-13)
+- [Chapter 14: Leave Management](#chapter-14)
+- [Chapter 15: Bonuses, Allowances & Other Deductions](#chapter-15)
+- [Chapter 16: Advances & Loans (Monthly Installments)](#chapter-16)
+- [Chapter 17: Increments, Promotions & Salary Arrears](#chapter-17)
+- [Chapter 18: Full & Final Settlement (When an Employee Leaves)](#chapter-18)
 
-### Part V — Salary Payment, Bank Advice & Reporting
-- [Chapter 17: Step-by-Step Salary Disbursement (`Bank & MFS Disbursement`)](#chapter-17)
-- [Chapter 18: Generating Official A4 Bank Advice Letters (PDF) & Bank Excel](#chapter-18)
-- [Chapter 19: Complete Guide to All 14 Reports & Multi-Sheet Exports](#chapter-19)
+### Part V — Salary Sheet, Payslips, Payments & Reports
+- [Chapter 19: Checking the Monthly Salary Sheet](#chapter-19)
+- [Chapter 20: Printing Individual & Group Salary Slips](#chapter-20)
+- [Chapter 21: Paying Salaries (`Bank & MFS Disbursement`)](#chapter-21)
+- [Chapter 22: Printing Official A4 Bank Advice Letters & Bank Excel](#chapter-22)
+- [Chapter 23: Complete List of All 27 Reports & Exports](#chapter-23)
 
-### Part VI — Backups, Data Reset, Monthly Closing & FAQ
-- [Chapter 20: Backups (`.db` / `.json`), Restoring Data, `demo.db` & Selective Reset](#chapter-20)
-- [Chapter 21: Monthly Payroll Closing Checklist (Standard Routine)](#chapter-21)
-- [Chapter 22: Frequently Asked Questions (FAQ) & Quick Fixes](#chapter-22)
+### Part VI — Backups, Monthly Closing & Help
+- [Chapter 24: Backups, Restoring Data, Demo Data & Clearing Old Data](#chapter-24)
+- [Chapter 25: Monthly Payroll Closing Checklist](#chapter-25)
+- [Chapter 26: Common Questions & Quick Answers](#chapter-26)
 
 ---
 
-## Part I — Getting Started & Workspace Basics
+## Part I — Getting Started
 
 <a id="chapter-1"></a>
-### Chapter 1: First-Time Sign-In, Clean Install & Demo Showcase (`demo.db`)
+### Chapter 1: First Login, Clean Start & Demo Data
 
-#### 1.1 Creating Your First Administrator Account
-1. Open the software address in Chrome, Edge, or any modern browser (for example, `http://localhost:3000` or your company web link).
-2. On a brand-new setup, the **Create Initial Admin Account** screen opens automatically.
-3. Enter:
-   - **Username** (e.g., `admin`)
-   - **Display Name** (e.g., `Factory Administrator`)
-   - **Password** (at least 8 characters combining letters and numbers)
-4. Click **Create Account & Sign In**. *(If your IT administrator enabled a fixed server passcode, you will see a passcode login box instead.)*
+#### 1.1 Creating Your First Admin Account
+1. Open the software link in Chrome, Edge, or any modern web browser (for example, `http://localhost:3000`).
+2. On a brand-new setup, the **Create Initial Admin Account** form opens automatically.
+3. Fill in:
+   - **Username** (for example, `admin`)
+   - **Display Name** (for example, `Company Admin`)
+   - **Password** (at least 8 characters using both letters and numbers)
+4. Click **Create Account & Sign In**. *(If your setup uses a fixed server passcode, enter that passcode instead.)*
 
-#### 1.2 Choosing Between Demo Data and a Fresh Clean Start
-The software begins strictly clean with **zero pre-filled sample employees** so test names never pollute your real company files. The first time an Administrator signs in, the **Clean Installation Ready — Choose Your Setup** window appears with two buttons:
-- **Load Demo Showcase (`demo.db`):** Loads a ready-made demonstration factory (*Apex Knitwear & Apparel Ltd.*) from `samples/demo.db` containing **100 employees**, company PNG logo, 3 company Bank/MFS accounts, Bank Advice signatories, custom payment method & custom role, a completed & locked month (**November 2026 — 100% Paid**), and an active month (**December 2026 — partial Paid**). Great for exploring and training your team!
-- **Skip & Start Fresh Clean:** Keeps **0 employees** and **0 attendance/payroll records**, while leaving helpful default departments, shifts, and salary grades ready for your own company data.
+#### 1.2 Choosing Demo Data or a Clean Start
+The software starts **completely empty** with zero fake employees so test names never mix with your real company data. On your first login, a welcome pop-up offers two choices:
+- **Load Demo Data (`demo.db`):** Loads a complete sample company (**Apex Knitwear & Apparel Ltd.**) with **100 sample employees**, a company logo, 3 company Bank/MFS accounts, Bank Advice signatories, a custom payment method & role, two payroll months (**November 2026 — locked & paid** and **December 2026 — open & partially paid**), plus sample **leaves, loans with installments, recurring allowances/deductions, arrears, increments/promotions, Provident Fund records, Full & Final settlements, and 6 sample PDF documents**. This is the easiest way to learn the software or train your staff.
+- **Skip & Start Fresh:** Starts with **0 employees** while keeping helpful default departments, shifts, and salary grades ready so you can enter your real company right away.
 
-> **Good to Know:** You are never stuck with your first choice. Anytime later, open **Backup & Restore** to click **Load Demo Data (`demo.db`)** for practice, or **Reset to Clean Defaults** to clear demo data and begin real company operations. Your user accounts and passwords stay untouched.
+> **Don't Worry About Choosing Wrong:** Anytime later, go to **Backup & Restore** to click **Load Demo Data (`demo.db`)** for practice, or **Reset to Clean Defaults** to wipe sample data and start using your real company records. Your login accounts and passwords are never deleted.
 
-#### 1.3 Signing In Later as Staff & Two-Factor Verification (2FA)
-- Regular team members (HR, Accounts, Supervisors) enter their **Username** and **Password**.
-- If **Two-Factor Authentication (2FA)** is enabled on the account, a second step asks for the **6-digit code** from your Authenticator app (or click **Use Backup Recovery Code** to sign in with an unused `XXXX-XXXX` single-use recovery code).
-- If the Admin required a password reset for a new user, the **Change Password** box appears right after login—enter a new password to continue.
+#### 1.3 Logging In Later (and Two-Step Login)
+- Regular staff enter their **Username** and **Password**.
+- If **Two-Step Login (2FA)** is turned on for an account, enter the **6-digit code** shown in your phone's authenticator app (or click **Use Backup Recovery Code** to use one of your saved `XXXX-XXXX` emergency codes).
+- If the Admin asked you to pick a new password, a **Change Password** window appears right after login.
 
 ---
 
 <a id="chapter-2"></a>
-### Chapter 2: Navigating the Workspace, Top Bar & Language Switch
+### Chapter 2: Moving Around the Screen & Switching Languages
 
-1. **Left Sidebar Menu:** Move easily between all main modules:
-   - **Dashboard**, **Employee Management**, **Attendance**, **OT Management**, **Bonus Management**, **Salary Sheet**, **Salary Slip**, **Reports**, **Settings**, and **Backup & Restore**.
-   - *(You will only see the modules your Admin granted permission for.)*
-2. **Top Header Controls:**
-   - **Active Month & Year Selector:** Pick any month/year (e.g., `December 2026` or `November 2026`) to inspect or work on that cycle.
-   - **Month Lock Badge (`Open` / `Locked`):** Shows instantly whether the selected month is editable (`Open`) or finalized (`Locked`). Clicking the badge jumps directly to **Monthly Payroll & Holidays**.
-   - **Live Sync Indicator:** When multiple computers are logged in simultaneously, changes made by one colleague automatically appear on other screens within **15 seconds** (or click the sync icon anytime for instant refresh).
-   - **Account Security Icon (Key Icon):** Open **Account Security** anytime to change your password or set up/manage **Two-Factor Authentication (2FA)**.
-   - **Language Switch (`EN` / `বাংলা`):** Switch the interface between English and Bengali anytime without losing unsaved navigation context.
-3. **Table Pagination & Page Size (`25 / 50 / 100 / All`):**
-   - All large tables (Employees, Attendance Matrix, In-Out Sheet, Roster Chart, Staff Attendance, OT, Bonuses, Salary Sheet, Salary Slips, Reports, and Disbursement) display **25 rows per page** by default for fast browsing.
-   - Switch temporarily between **25, 50, 100, or All** rows in any table footer (returns cleanly to 25 rows on reload or tab change). **Excel, CSV, Print/PDF exports, and Bulk Apply actions always operate on the full filtered dataset**, not just the current page.
+1. **Left Menu (14 Sections):**
+   - **Dashboard**, **Employee Management**, **Attendance**, **Leave Management**, **OT Management**, **Bonus Management**, **Advance & Loans**, **Increments & Promotions**, **Full & Final Settlement**, **Salary Sheet**, **Salary Slip**, **Reports**, **Settings**, and **Backup & Restore**.
+   - *(You will only see the sections your Admin has allowed for your role.)*
+2. **Top Bar Controls:**
+   - **Month & Year Picker:** Switch between months (for example, `December 2026` or `November 2026`) anytime.
+   - **Month Status Badge (`Open` / `Locked`):** Tells you right away if a month can still be edited (`Open`) or is finalized (`Locked`). Click it to jump to **Monthly Payroll & Holidays**.
+   - **Live Refresh:** When multiple office computers work together, updates appear automatically every **15 seconds**. You can also click the refresh icon anytime.
+   - **Key Icon (Account Security):** Change your password or set up **Two-Step Login (2FA)**.
+   - **Language Button (`EN` / `বাংলা`):** Switch the entire screen between English and Bengali with one click.
+   - **Safe Page Memory:** Refreshing the page keeps you logged in and returns you to the exact screen or payslip you were viewing. Your browser's Back and Forward buttons work normally too.
+3. **Pages in Long Lists (`25 / 50 / 100 / All`):**
+   - Long tables show **25 rows per page** by default so screens load quickly.
+   - Use the bottom bar to switch to **50**, **100**, or **All** rows temporarily. **Excel, CSV, Print/PDF downloads, and Bulk Apply buttons always include all matching employees**, not just the current page.
 
 ---
 
 <a id="chapter-3"></a>
-### Chapter 3: Reading the Executive Dashboard (Daily vs. Monthly)
+### Chapter 3: Reading the Dashboard (Today & This Month)
 
 1. Click **Dashboard** in the left menu.
-2. Use the top mode switch to toggle between:
-   - **Daily Overview:** Designed for morning HR checks—defaults to today's date (or the latest recorded day in that month) and shows Present, Absent, Late, On Leave, Weekly Off, and Holiday counts, plus date forward/back arrows.
-   - **Monthly Payroll:** Designed for Accounts & Management—displays total active staff, total regular & holiday overtime hours, total bonus & deductions, and total net payable salary.
-3. **Charts & Breakdowns:** Inspect headcount and attendance distribution by **Department** and **Shift**.
-4. **Alerts & Quick Drill-Down:** Click any employee row inside Late/Absent alerts or summary cards to open their full **Employee Profile Overlay** immediately—showing personal info, attendance history, and monthly salary details without leaving the screen.
+2. Switch between two helpful views at the top:
+   - **Daily Overview:** Best for HR's morning check—shows how many employees are Present, Absent, Late, On Leave, on Weekly Off, or on Holiday for today (use the arrows to check earlier days).
+   - **Monthly Payroll:** Best for Accounts & Management—shows active staff count, total regular and holiday overtime hours, total bonuses and deductions, and total net salary to pay.
+3. **Simple Charts:** See employee counts and attendance by **Department** and **Shift**.
+4. **Quick Employee Profile:** Click any employee's name in a list or alert to open their full profile window (personal info, attendance summary, documents, and salary history) without leaving the page.
 
 ---
 
-## Part II — Organization Setup & Team Access
+## Part II — One-Time Company Setup
 
-> Complete **Chapters 4–8** once when setting up your company. You can update them anytime later in **Settings**.
+> An Administrator usually completes **Chapters 4–8** once on day one. You can adjust any setting later.
 
 <a id="chapter-4"></a>
-### Chapter 4: Company Profile, Logo, Currency & Language
+### Chapter 4: Company Name, Logo, Currency & Language
 
 1. Open **Settings → Company & Preferences**.
-2. Enter your official **Factory / Company Name** and **Factory Address** (these print at the top of Payslips, Reports, and Bank Advice letters).
-3. Click the **Company Logo** upload box and select a clean **`PNG`, `JPG`, or `WebP`** image of your company logo. *(Note: SVG vector files are not accepted for security—export as PNG or JPG first.)*
-4. Set your **Currency Code** (e.g., `BDT`) and **Currency Symbol** (e.g., `৳`), plus default **Language** (`English` or `বাংলা`).
-5. **Auto-Logout on Inactivity (Security Timeout):** Pick how long an inactive session remains open (`5 / 10 / 15 / 30 / 60` minutes, default **15 minutes**, or **Disabled**). When enabled, a **60-second countdown warning** appears before signing inactive operators out automatically.
+2. Type your official **Factory / Company Name** and **Address** (these appear at the top of payslips, reports, and Bank Advice letters).
+3. Click the **Company Logo** box to upload a **`PNG`, `JPG`, or `WebP`** image. *(If your logo is an SVG file, save it as PNG or JPG first.)*
+4. Choose your **Currency** (e.g., `BDT` / `৳`) and default **Language** (`English` or `বাংলা`).
+5. **Auto-Logout When Idle:** Choose how long an unattended computer stays signed in (`5 / 10 / 15 / 30 / 60` minutes, default **15 minutes**, or **Disabled**). A **60-second warning** counts down before signing out.
 6. Click **Save Company & Preferences**.
 
 ---
 
 <a id="chapter-5"></a>
-### Chapter 5: Payroll Formulas, Holidays & Locking a Month
+### Chapter 5: Salary Rules, Tax, PF, Late Policy & Locking a Month
 
-#### 5.1 Global Defaults (`Settings → Payroll Defaults`)
+#### 5.1 Default Company Rules (`Settings → Payroll Defaults`)
 These rules apply automatically to every new month:
-1. **Default Weekly Holidays:** Check your company's standard weekend (e.g., `Friday`, or `Friday` + `Saturday`).
-2. **OT Formula Mode:**
-   - **Basic-Based:** Calculates hourly OT rate automatically from each employee's Basic Salary (standard formula: `Basic ÷ 208 × 2`, or your chosen multiplier).
-   - **Fixed Rate:** Pays a fixed per-hour amount set per employee or default rule.
-   - Also set **Holiday OT** multiplier/rate separately if weekend/festival work pays differently.
-3. **Payable Days Mode:** Choose how monthly salary and absence deductions are calculated:
-   - `Fixed 30 Days` (standard 30-day payroll month)
-   - `Calendar Days` (28, 29, 30, or 31 depending on the month)
-   - `Working Days` (excluding weekly/public holidays)
-   - `Custom Days` (enter a specific denominator)
-4. **Attendance Deduction Basis:** Choose whether absent days deduct from **Basic Salary** or **Gross Salary**.
-5. **Default Attendance Bonus:** Enter the monthly bonus awarded to employees who maintain full attendance with zero absences/unexcused lates.
-6. Click **Save**.
+1. **Default Weekly Holidays:** Tick your regular weekend (e.g., `Friday`, or `Friday` + `Saturday`).
+2. **Overtime (OT) Calculation:**
+   - **Basic-Based:** Calculates each person's hourly rate from their Basic Salary (standard formula: `Basic ÷ 208 × 2`, or your preferred multiplier).
+   - **Fixed Rate:** Uses a fixed amount per hour.
+   - Set a separate **Holiday OT** rate or multiplier if weekend/holiday work pays more.
+3. **How Payable Days Are Counted:** Pick `Fixed 30 Days`, `Calendar Days` (28–31), `Working Days`, or `Custom Days`.
+4. **Absence Deduction Basis:** Choose whether missed days deduct from **Basic Salary** or **Gross Salary**.
+5. **Default Attendance Bonus:** Enter the monthly bonus for employees with full attendance.
+6. **Income Tax (TDS), Provident Fund (PF) & Late Policy:** In the same tab, set up:
+   - **Income Tax (TDS):** Turn on automatic monthly tax calculation with yearly tax-free limits and percentage slabs.
+   - **Provident Fund (PF):** Choose employee and company contribution percentages (based on `Basic` or `Gross`).
+   - **Late Penalty:** Decide how many late days equal a deduction (for example, 3 late days = 1 day deduction) and the maximum penalty days per month.
+7. Click **Save**.
 
-#### 5.2 Monthly Exceptions & Locking (`Settings → Monthly Payroll & Holidays`)
-1. Select the month from the top bar if you need special rules for just one month (for example, an extra holiday or custom OT rate) and click **Save Month Config**.
-2. Use **Sync Weekly Holidays** when needed to mark weekends cleanly across the attendance calendar—your manually assigned **Government Holidays (`G`)** and **Paid Leaves (`L`)** are always preserved safely.
-3. **Lock Month (Finalizing Payroll):**
+#### 5.2 Special Monthly Rules & Locking (`Settings → Monthly Payroll & Holidays`)
+1. If one specific month needs a different holiday or OT rate, change it and click **Save Month Config**.
+2. Click **Sync Weekly Holidays** to refresh weekend markings across the calendar—your **Government Holidays (`G`)** and **Approved Leaves (`L`)** are kept safe.
+3. **Locking a Month (Finalizing Payroll):**
    - Once all attendance, OT, bonuses, and salary numbers are approved, click **Lock Month**.
-   - **Identity Confirmation:** Locking or unlocking a payroll month prompts you to re-enter your current password (and 2FA code if enabled) to prevent unauthorized changes.
-   - Locking stops anyone from accidentally editing attendance, OT, bonuses, or salary rules for that month.
-   - **Important:** Even after a month is locked, Accounts can still mark salaries **Paid / Unpaid** and record payment references in **Bank & MFS Disbursement** (because bank transfers often happen after final approval).
-   - Only an Admin (or permitted user) can click **Unlock Month** if a correction is required later.
+   - Enter your current password (and 2FA code if active) to confirm.
+   - Locking protects that month from accidental edits to attendance, OT, bonuses, or salary rules.
+   - **Good News:** Even after locking, Accounts can still mark salaries **Paid / Unpaid** and add bank reference numbers under **Bank & MFS Disbursement**.
+   - Only an Admin (or permitted user) can click **Unlock Month** if a fix is needed later.
 
 ---
 
 <a id="chapter-6"></a>
-### Chapter 6: Shifts, Night Allowance, Departments, Designations & Salary Grades
+### Chapter 6: Shifts, Night Allowance, Departments, Designations & Grades
 
 1. **Shifts & Schedules (`Settings → Shifts & Schedules`):**
-   - Click **Add Shift** and fill in **Shift Code** (`D`, `E`, `N`), **Shift Name** (`Day Shift`, `Night Shift`), **Start Time**, **End Time**, **Break Minutes**, and **Grace Minutes** (late tolerance window, e.g., `15` minutes).
-   - For overnight shifts (such as `22:00` to `06:00`), enable **Night Shift** and enter the **Night Allowance Rate** paid per night attended.
-2. **Departments (`Settings → Departments`):**
-   - Add, rename, or remove factory/office departments (e.g., `Cutting`, `Sewing`, `Finishing`, `Quality`, `HR & Admin`, `Accounts`).
-3. **Designations (`Settings → Designations`):**
-   - Maintain your job titles (e.g., `Sewing Operator`, `Line Chief`, `HR Executive`, `Accounts Officer`).
-4. **Salary Structure / Grades (`Settings → Salary Structure`):**
-   - Define salary grades for **Worker**, **Staff**, and **Officer** categories (Basic, House Rent, Medical, Transport, and Food/Other Allowance).
-   - When adding an employee and picking their Grade, all salary components auto-fill immediately.
-   - Need standard Bangladesh RMG minimum wage grades? Click **Reset to Gazette 2023** to load the official baseline grades in one click.
+   - Click **Add Shift** and fill in **Code** (`D`, `E`, `N`), **Name** (`Day Shift`, `Night Shift`), **Start Time**, **End Time**, **Break Minutes**, and **Grace Minutes** (late allowance, e.g., `15` minutes).
+   - For overnight shifts (like `22:00` to `06:00`), tick **Night Shift** and enter the **Night Allowance Rate** paid per night.
+2. **Departments (`Settings → Departments`):** Add, rename, or remove departments (e.g., `Cutting`, `Sewing`, `Finishing`, `Quality`, `HR & Admin`, `Accounts`).
+3. **Designations (`Settings → Designations`):** Manage job titles (e.g., `Operator`, `Line Chief`, `HR Officer`, `Manager`).
+4. **Salary Structure (`Settings → Salary Structure`):**
+   - Create salary grades for **Workers**, **Staff**, and **Officers** (Basic, House Rent, Medical, Transport, Other Allowance). Picking a Grade when adding an employee fills in all salary numbers automatically.
+   - Click **Reset to Gazette 2023** to load standard Bangladesh RMG minimum wage grades in one click.
 
 ---
 
 <a id="chapter-7"></a>
-### Chapter 7: Banking, Custom Payment Methods, Company Accounts & Signatories
+### Chapter 7: Banking, Payment Methods, Company Accounts & Signatories
 
-Open **Settings → Banking & Payment** to configure everything needed for salary payouts:
+Open **Settings → Banking & Payment**:
 
 1. **Payment Methods:**
-   - Five built-in channels are always available: **Bank Transfer**, **bKash**, **Nagad**, **Rocket**, and **Cash in Hand**.
-   - Click **Add Payment Method** to create additional channels used by your company (for example, `Upay Payroll`, `Cheque`, or a specific mobile wallet). *(Channels currently assigned to employees cannot be deleted until employees are reassigned.)*
-2. **Company Payroll Accounts (Source Accounts):**
-   - Click **Add Account** to register each bank account or corporate MFS merchant wallet your company pays salaries *from*.
-   - Enter **Account Label** (e.g., `DBBL Payroll Account`), **Payment Method**, **Bank / Provider Name**, **Branch Name**, **Account Holder Name**, **Account / Wallet Number**, and **Routing Number** (optional for MFS).
-   - Check **Set as Default** on your primary payroll account so Bank Advice letters and payment modals pre-select it automatically.
-3. **Bank Advice Signatories & Letter Defaults:**
-   - Enter names and designations for **Prepared By**, **Checked By**, and **Authorized By**—these appear as signature blocks at the bottom of your A4 Bank Advice PDF letters.
-   - Customize your default **Letter Subject** and **Footer Note** and click **Save**.
+   - **Bank Transfer**, **bKash**, **Nagad**, **Rocket**, and **Cash in Hand** are built in.
+   - Click **Add Payment Method** to add more (such as `Upay Payroll` or `Cheque`). *(A method cannot be deleted while employees are still using it.)*
+2. **Company Payroll Accounts (Where Money Comes From):**
+   - Click **Add Account** to add each bank account or corporate mobile wallet your company pays salaries from (Label, Payment Method, Bank/Provider, Branch, Account Name, Account Number, and optional Routing Number).
+   - Mark your main account as **Default** so Bank Advice letters pick it automatically.
+3. **Bank Advice Signatories:**
+   - Fill in names and titles for **Prepared By**, **Checked By**, and **Authorized By**, plus your default letter **Subject** and **Footer Note**, then click **Save**.
 
 ---
 
 <a id="chapter-8"></a>
-### Chapter 8: Creating User Accounts, Custom Roles & Security Controls
+### Chapter 8: User Accounts, Roles, Two-Step Login (2FA) & Safety
 
-Open **Settings → Users & Roles** *(visible only to Administrators and users with System Manage permission)*.
+Open **Settings → Users, Roles & Security** *(visible to Admins and authorized managers)*.
 
-#### 8.1 Built-in & Custom Roles (`Roles & Permissions`)
-- Built-in roles include **Admin**, **HR**, and **Accounts**.
-- To create a specialized role (e.g., `Floor Supervisor`, `Compliance Auditor`), click **Create Role**, enter a name, and set **None**, **View**, or **Manage** for each of the 9 modules:
-  `Dashboard`, `Employees`, `Attendance`, `Overtime`, `Bonus`, `Payroll`, `Reports`, `Organization`, `System`.
-- *Privacy Protection:* Limited roles automatically mask sensitive fields like employee NID, phone numbers, and bank account details where appropriate.
+#### 8.1 Roles & Permissions
+- Start with **Admin**, **HR**, and **Accounts**, or click **Create Role** to make custom roles (such as `Floor Supervisor`).
+- Choose **None**, **View**, or **Manage** for each of the **15 sections**:
+  `Dashboard`, `Employees`, `Attendance`, `Leaves`, `Overtime`, `Bonus`, `Loans`, `Increments`, `Settlements`, `Payroll`, `Reports`, `Organization`, `System`, `Users & Security`, `Backup`.
+- **Automatic Privacy:** If a role does not allow seeing personal or salary details, phone numbers, NID, e-TIN, bank numbers, and salary amounts are hidden automatically.
 
-#### 8.2 User Accounts (`User Accounts`)
+#### 8.2 Adding Team Members (`User Accounts`)
 1. Click **Add User**.
-2. Enter **Username**, **Display Name**, **Role**, and a strong initial **Password**.
-3. **Department Scope:** Leave unchecked for company-wide access, or select specific departments (e.g., only `Sewing` and `Finishing`) to restrict that user strictly to their assigned floors.
+2. Enter **Username**, **Display Name**, **Role**, and a strong starting **Password**.
+3. **Department Limit (Optional):** Tick specific departments (for example, only `Sewing`) to limit that user strictly to their own area, or leave blank for all departments.
 4. Click **Save User**.
 
-#### 8.3 Two-Factor Authentication (2FA), Re-Authentication & Session Security
-- **Optional 2FA for All Accounts:** Any database user (including Admin) can click the **Key icon** in the top header → **Two-Factor Auth (2FA)** tab to scan a QR code with Google Authenticator, Microsoft Authenticator, or Authy. After verifying your current password and 6-digit code, you receive **8 single-use backup recovery codes (`XXXX-XXXX`)** to copy or download as `.txt` for emergencies. You can also regenerate backup codes or disable 2FA from the same tab.
-- **Admin Reset 2FA:** If a user loses their phone and backup codes, open **Users Directory**, click **Reset 2FA** beside their account (`2FA On` indicator shown), and confirm.
-- **Sensitive Action Re-Authentication (`Confirm Your Identity`):** High-risk operations—locking/unlocking payroll months, Bank & MFS disbursements & Bank Advice, managing users/roles/2FA resets, and downloading backups, restoring data, or resetting the database—require confirming your current password (and 2FA code if active). Destructive restore/reset actions require a fresh verification each time.
-- **Account Lockout Protection:** Entering 5 wrong passwords or wrong 2FA codes locks an account for 15 minutes; an Admin can click **Unlock** anytime.
-- **Force Password Reset / Deactivate:** Require a staff member to pick a new password at next login, or deactivate accounts when staff leave.
-- **Active Sessions & Comprehensive Audit Trail:** View currently logged-in browsers/devices and click **Force Logout** to sign someone out remotely. Under **Sessions & Logs**, review sign-ins, failed attempts, 2FA setups/resets, idle auto-logouts, and re-authentication checks chronologically.
+#### 8.3 Two-Step Login (2FA) & Everyday Safety
+- **Turn On 2FA:** Click the **Key icon** in the top bar → **Two-Factor Auth (2FA)**. Scan the QR code with Google Authenticator, Microsoft Authenticator, or Authy, confirm with your password and 6-digit code, and **save your 8 emergency backup codes (`XXXX-XXXX`)** safely. Each 6-digit code can be used only once.
+- **Lost Phone:** If a user loses both their phone and backup codes, an Admin can open **User Accounts** and click **Reset 2FA** beside their name.
+- **Confirming Important Actions:** Before locking/unlocking a month, paying salaries, printing Bank Advice letters, editing users/roles/2FA, taking backups, restoring data, resetting data, or loading demo data, the screen asks for your current password (and 2FA code if enabled) to protect your company.
+- **Wrong Password Protection:** 5 wrong tries lock an account for 15 minutes. Admins can click **Unlock** anytime.
+- **Remote Logout & History:** Under **Sessions & Logs**, see who is currently logged in, force-logout any device if needed, and check the full log of logins and security events.
 
 ---
 
-## Part III — Daily Workforce, Attendance & Biometric Operations
+## Part III — Employees, Attendance & Biometric Machines
 
 <a id="chapter-9"></a>
-### Chapter 9: Employee Directory, Full Profiles, Banking Details & Excel Import
+### Chapter 9: Adding Employees, Profiles, Documents & Excel Upload
 
 Open **Employee Management** from the left menu.
 
-#### 9.1 Browsing & Filtering
-- Switch between **Table View** and **Card View** (with **25 rows per page** default pagination and quick `25 / 50 / 100 / All` page-size switching).
-- Filter by **Category** (`Worker` / `Staff` / `Officer`), **Department**, **Status** (`Active` / `Inactive`), **Shift**, or search by ID, Name, Phone, or Punch Card ID.
-- Click any employee name or ID to open their full **Profile Overlay** (including monthly salary history and attendance summary).
+#### 9.1 Finding Employees
+- Switch between **Table View** and **Card View** (25 rows per page by default; switchable to `50 / 100 / All`).
+- Filter by **Category** (`Worker` / `Staff` / `Officer`), **Department**, **Status** (`Active` / `Inactive`), **Shift**, or search by Name, ID, Phone, or Punch Card ID.
+- Click any employee's name or ID to open their full **Profile Window** (details, documents, attendance summary, and salary history).
 
-#### 9.2 Adding or Editing an Employee (`Add Employee`)
+#### 9.2 Adding or Editing One Employee
 1. Click **Add Employee**.
-2. **Identity & Job Info:**
-   - **Employee ID** (e.g., `EMP-1001`) and **Biometric Punch Card ID** (numeric ID matching their fingerprint/card machine ID, e.g., `1001`).
-   - Full Name, Father/Mother/Spouse Name, Mobile Number, NID, Date of Birth, Blood Group, Education, Joining Date, Address, Emergency Contact, and Nominee details.
-   - Upload an optional **Profile Photo** (`PNG`, `JPG`, `WebP`).
-   - Select **Category**, **Department**, **Designation**, **Default Shift**, **Weekly Off-Day**, and **Salary Grade** (auto-fills Basic + Allowances; you can fine-tune individual numbers if needed).
-3. **Banking & Payment Details:**
+2. **Personal & Job Info:**
+   - **Employee ID** (e.g., `EMP-1001`) and **Biometric Punch Card ID** (matching their ID on the fingerprint/card machine, e.g., `1001`).
+   - Full Name, Guardian Name, Mobile, NID, Date of Birth, Blood Group, Education, Joining Date, Address, Emergency Contact, and Nominee details.
+   - Optional **Profile Photo** (`PNG`, `JPG`, or `WebP`).
+   - Choose **Category**, **Department**, **Designation**, **Default Shift**, **Weekly Off**, **Salary Grade** (auto-fills Basic & Allowances), and optional **PF**, **Tax/e-TIN**, and **OT eligibility** settings.
+3. **Payment Details:**
    - Choose **Payment Method** (`Bank Transfer`, `bKash`, `Nagad`, `Rocket`, `Cash in Hand`, or a custom method).
-   - Fill in **Bank / Provider Name**, **Branch**, **Account Holder Name**, **Account / Wallet Number**, and **Routing Number** (click the eye icon in tables to unmask/mask account numbers safely).
+   - Enter **Bank / Provider**, **Branch**, **Account Holder**, **Account / Wallet Number**, and **Routing Number**. Click the eye icon in tables to show or hide account numbers.
 4. Click **Save Employee**.
 
-#### 9.3 Bulk Import & Bulk Assignment
-- **Import Excel:** Click **Import Excel** → **Download Sample Template**, fill in employee rows in Excel, upload the `.xlsx` / `.xls` / `.csv` file (up to 15 MB), inspect the validation preview, and confirm import.
-- **Bulk Actions:** Select checkboxes next to multiple employees to change **Default Shift** or **Weekly Off-Day** all at once, or click **Export Excel** to download the current filtered directory.
+#### 9.3 Uploading Employee Documents
+- Open any employee's **Profile Window** → **Documents** tab.
+- Upload appointment letters, NID scans, contracts, or certificates (**PDF, JPG, PNG, or WebP**, up to **5 MB** per file).
+- Preview documents right on screen or download them anytime. *(All uploaded documents are included automatically inside your backups.)*
+
+#### 9.4 Bulk Excel Upload & Bulk Changes
+- **Import Excel:** Click **Import Excel** → **Download Sample Template**, fill in employee rows, upload the file (up to 15 MB), check the preview, and confirm.
+- **Bulk Updates:** Tick multiple employees to change their **Default Shift** or **Weekly Off-Day** all at once. Click **Export Excel** to download your filtered list.
 
 ---
 
 <a id="chapter-10"></a>
-### Chapter 10: Daily Attendance Matrix, Status Codes & Bulk Marking
+### Chapter 10: Daily Attendance Sheet & Simple Attendance Codes
 
-Open **Attendance → Daily Attendance** to manage day-by-day attendance for the selected month.
+Open **Attendance → Daily Attendance**:
 
-#### 10.1 Understanding Attendance Codes
-- **`P`** — **Present:** Normal working day (shows green).
-- **`A`** — **Absent:** Unexcused absence (deducted according to your Attendance Deduction rule).
-- **`H`** — **Half Day:** Counts as `0.5` effective present day.
-- **`W`** — **Weekly Off:** Scheduled weekend/rest day.
-- **`L`** — **Paid Leave:** Approved leave with full pay.
-- **`G`** — **Public / Govt Holiday:** National or festival holiday (working on a `G` day earns Holiday OT).
-
-#### 10.2 Editing Any Single Cell
-1. Switch between **Detailed** and **Compact** matrix view, and filter by Department, Category, Shift, or exceptions (e.g., *Late*, *Has OT*, *Missing IN/OUT Time*).
-2. Click any employee's day cell to open the **Edit Attendance, IN/OUT Time & OT** dialog:
+1. **The 6 Attendance Codes:**
+   - **`P`** — **Present** (normal working day)
+   - **`A`** — **Absent** (deducted per your absence rule)
+   - **`H`** — **Half Day** (counts as `0.5` day)
+   - **`W`** — **Weekly Off** (scheduled weekend/rest day)
+   - **`L`** — **Paid Leave** (approved leave with pay)
+   - **`G`** — **Government / Public Holiday** (working on this day earns Holiday OT)
+2. **Editing One Cell:**
+   - Click any day box for an employee.
    - Choose the status code (`P`, `A`, `H`, `W`, `L`, `G`).
-   - Enter or click **Fill Shift Time** to populate **IN Time** and **OUT Time**.
-   - Review automatically calculated **Late Minutes**, **Net Worked Hours**, and click **Auto Calculate** beside **Regular OT (hrs)** or enter **Holiday OT (hrs)** manually.
-3. Click **Save**.
-
-#### 10.3 Fast Bulk Actions & Cleaning Advance Entries
-- Click **All P** in a row's Quick column (or use the header bulk tools) to mark present days quickly without typing cell-by-cell.
-- Accidentally recorded attendance for upcoming future dates? Click **Clear Future Attendance** and pick the cut-off date to remove premature future rows safely.
+   - Enter **IN Time** and **OUT Time** (or click **Fill Shift Time**).
+   - Check automatically calculated **Late Minutes**, **Worked Hours**, and click **Auto Calculate** for **Regular OT**, or type **Holiday OT** manually.
+   - Click **Save**.
+3. **Quick Filling & Cleaning Future Dates:**
+   - Use **All P** (or header bulk buttons) to mark days quickly without clicking each cell.
+   - Marked future dates by mistake? Click **Clear Future Attendance**, pick a date, and remove extra upcoming rows safely.
 
 ---
 
 <a id="chapter-11"></a>
-### Chapter 11: In-Out Sheet, Shift Roster Chart & Automatic Night Allowance Sync
+### Chapter 11: In-Out Sheet, Shift Roster & Night Allowance
 
-Inside **Attendance**, explore the other three specialized sub-tabs:
+Inside **Attendance**, use these three extra tabs:
 
-1. **In-Out Sheet:**
-   - Focuses on exact **Clock-In** and **Clock-Out** timestamps, late arrivals, early-outs, and worked hours for any single chosen day—ideal for daily gate/timekeeper verification and printing.
-2. **Roster Chart:**
-   - Assigns or overrides daily shifts (`D`, `E`, `N`, or `OFF` Weekly Off) per employee across the entire month.
-   - Click **Sync from Roster** whenever roster assignments are updated:
-     - Updates Weekly Off (`W`) slots cleanly while preserving `G` (Govt Holidays) and `L` (Approved Leaves).
-     - Counts every night an employee worked on a shift marked **Night Shift** and automatically populates their **Night Allowance** in Bonus Management.
-3. **Staff Attendance List:**
-   - Displays a summary row per employee showing total Present, Absent, Half-Day, Leave, Holiday, Weekly Off, Late Minutes, Night Shifts, OT Hours, and Effective Payable Days—great for quick month-end auditing.
+1. **In-Out Sheet:** View exact **Clock-In**, **Clock-Out**, late minutes, early-outs, and total hours for any single day—great for daily gate checks and printing.
+2. **Roster Chart:** Assign or change daily shifts (`D`, `E`, `N`, or `OFF`) across the whole month. Click **Sync from Roster** whenever you update shifts to:
+   - Refresh Weekly Off (`W`) days cleanly while keeping Holidays (`G`) and Approved Leaves (`L`) intact.
+   - Automatically count night shifts worked and update **Night Allowance** in **Bonus Management**.
+3. **Staff Attendance List:** See one clean summary row per employee (Present, Absent, Half-Day, Leave, Holiday, Weekly Off, Late Minutes, Night Shifts, OT Hours, and Payable Days).
 
 ---
 
 <a id="chapter-12"></a>
-### Chapter 12: Importing Biometric Machine Logs (`ZKTeco`, `AttendGate`, `Excel`)
+### Chapter 12: Uploading Biometric Machine Logs (`ZKTeco`, `AttendGate`, `Excel`)
 
-Save hours of manual typing by uploading punch data straight from your attendance devices:
+Save hours of typing by importing punch files directly from your attendance machine:
 
-1. Go to **Attendance** and click **Punch Import (ZKTeco / Biometric)** *(or **Import Attendance Excel** if you already have a pre-summarized attendance spreadsheet)*.
+1. Go to **Attendance** and click **Punch Import (ZKTeco / Biometric)** *(or **Import Attendance Excel** for a pre-made spreadsheet)*.
 2. Choose your file (up to **15 MB**):
    - **ZKTeco USB logs:** `1_attlog.dat`, `.txt`, or `.log`
-   - **AttendGate CSV:** Daily or ERP punch exports *(superseded/ineffective entries are automatically filtered out)*
-   - **Spreadsheets:** ZKBioTime / ZKTime.Net / Excel (`.xlsx`, `.xls`, `.csv`)
-3. **What the Importer Automatically Calculates:**
-   - Matches each punch to an employee using their **Biometric Punch Card ID**.
-   - Recognizes **Overnight / Night Shift punches** (pairing late-night `IN` with the next morning's `OUT`).
-   - Calculates **Late Minutes** after deducting the shift's **Grace Minutes**.
-   - Computes **Regular OT** and **Holiday OT** (on `W` or `G` days).
-4. Review the preview summary (matched staff, unmatched IDs if any, total records) and click **Confirm Import** to save all records into the active month.
-5. *(To test this right away without a machine, try uploading the included sample file `samples/1_attlog.dat`!)*
+   - **AttendGate CSV:** Daily or ERP exports
+   - **Excel / ZKBioTime sheets:** `.xlsx`, `.xls`, or `.csv`
+3. **Calculated Automatically:**
+   - Matches each punch using the employee's **Biometric Punch Card ID**.
+   - Pairs **Night Shift** punches across midnight (late-night `IN` + next morning `OUT`).
+   - Calculates **Late Minutes** (after subtracting Grace Minutes), **Regular OT**, and **Holiday OT**.
+4. Check the preview summary (matched vs. unmatched IDs) and click **Confirm Import**.
+5. *(Want to practice? Upload the sample file `samples/1_attlog.dat`.)*
 
 ---
 
-## Part IV — Overtime, Bonuses, Salary Calculation & Payslips
+## Part IV — Overtime, Leaves, Bonuses, Loans & Changes
 
 <a id="chapter-13"></a>
-### Chapter 13: Overtime Review, Extra OT Adjustments & Double-OT Alerts
+### Chapter 13: Overtime (OT) Review & Extra Hours
 
-1. Open **OT Management** from the left menu.
-2. Review every employee's row:
-   - Attendance-based **Regular OT Hours** & **Holiday OT Hours**
-   - Calculated **OT Rate per Hour**
-   - Total Overtime Earnings
-3. **Adding Extra / Manual OT Hours:**
-   - Enter additional approved hours in **Extra Regular OT** or **Extra Holiday OT** directly on the row and save (negative adjustments are also supported if needed).
-   - Or click **Import Excel** to upload bulk extra OT adjustments from a spreadsheet.
-4. **Compliance Monitoring & Exports:** Filter to highlight high/double-OT risk employees and export via **Print / PDF**, **Excel**, or **CSV**.
+1. Open **OT Management**.
+2. Check each employee's attendance-based **Regular OT Hours**, **Holiday OT Hours**, **Hourly OT Rate**, and total OT pay.
+3. **Adding Manual / Extra Hours:** Type extra approved hours in **Extra Regular OT** or **Extra Holiday OT** right on the row and save—or click **Import Excel** to upload adjustments for many staff at once.
+4. **Alerts & Exports:** Use filters to spot employees with very high overtime hours, then export via **Print / PDF**, **Excel**, or **CSV**.
 
 ---
 
 <a id="chapter-14"></a>
-### Chapter 14: Bonuses, Attendance Bonus Overrides, Allowances & Deductions
+### Chapter 14: Leave Management
 
-1. Open **Bonus Management** from the left menu.
-2. Each employee row manages:
-   - **Attendance Bonus** *(auto-awarded if eligible; enter a custom amount in **Override** if you want to grant/waive it manually for one person)*
-   - **Night Allowance** *(auto-synced from Night Shifts, or editable)*
-   - **Festival Bonus** (e.g., Eid / Puja bonus)
-   - **Production / Performance Bonus**
-   - **Other Bonus**
-   - **Other Deduction** + **Deduction Note** *(use this for salary advances, loan installments, canteen bills, or penalties—the Note prints on Payslips and Deduction Reports)*
-3. **Applying a Bonus to Many Employees at Once (`Bulk Apply Bar`):**
-   - Filter by Department or Category (e.g., all `Workers`).
-   - In the top bulk bar, choose the field (e.g., `Festival Bonus`), pick **`Set`** (replace value) or **`Add`** (add on top), type the amount, and click **Apply to Filtered**.
-4. You can also click **Import Excel** to upload monthly bonuses or advance deductions in bulk.
+Open **Leave Management** to handle employee leaves cleanly without losing track of balances:
+
+1. **Leave Types & Yearly Quotas:** Use built-in leaves (Annual, Casual, Sick, Maternity, Comp-Off, Unpaid) or add custom types (such as Paternity Leave). Set yearly leave quotas and extra credit days when needed.
+2. **Adding a Leave Request:**
+   - Pick the employee, leave type, start date, and end date (half-day supported where allowed).
+   - Check the **day-count preview**—weekends and public holidays can be excluded automatically.
+   - Save the request as **Pending** or **Approve** it right away.
+3. **Syncing With Attendance:** Approved paid leaves automatically mark **`L`** on the attendance calendar so absences are not wrongly deducted.
+4. **Leave History:** Filter by status (`Pending`, `Approved`, `Rejected`), department, or employee, and check remaining balances anytime.
 
 ---
 
 <a id="chapter-15"></a>
-### Chapter 15: Reviewing & Verifying the Monthly Salary Sheet
+### Chapter 15: Bonuses, Allowances & Other Deductions
 
-1. Open **Salary Sheet** from the left menu.
-2. Confirm the top bar shows the intended Month & Year.
-3. Review every column: Basic, House Rent, Medical, Transport, Other Allowances, **Gross Salary**, Payable Days / Absent Deduction, Regular & Holiday OT Pay, Total Bonus, Other Deductions, and **Net Payable Salary**.
-4. Toggle **Compact** or sticky headers when checking large workforces, and filter by Department, Category, or search name/ID.
-5. Click the **Payslip icon** on any row to jump directly to that employee's payslip, or export the full sheet as **Print / PDF**, **Excel (`.xlsx`)**, or **CSV**.
+Open **Bonus Management**:
+
+1. Review or edit **Attendance Bonus** (automatic or manual override), **Night Allowance**, **Festival / Production / Other Bonuses**, and **Other Deductions** (add a short reason note so it appears clearly on the payslip).
+2. **Quick Batch Updates:** Use the **Bulk Apply** bar to set or add an amount across many filtered employees in one step, or click **Import Excel** to upload a bonus/deduction sheet.
+3. **Recurring Allowances & Deductions:** For fixed monthly items (such as a recurring meal/canteen deduction, bus fee, or monthly skill allowance), set them once with a start and optional end month so they apply automatically every month without retyping.
 
 ---
 
 <a id="chapter-16"></a>
-### Chapter 16: Printing Individual & Batch Salary Slips (Payslips)
+### Chapter 16: Advances & Loans (Monthly Installments)
 
-1. Open **Salary Slip** from the left menu.
-2. Choose **Single Employee** mode (with **Prev / Next** arrows to step through staff quickly) or **All / Filtered Employees** mode to prepare a batch print packet.
-3. Every Payslip includes:
-   - Company name, address, and uploaded **Company Logo**
-   - Employee ID, Name, Department, Designation, Grade, Payment Method, and Attendance summary
-   - Itemized Earnings vs. Itemized Deductions and **Net Payable** in numbers and words
-   - Live **Disbursement Status** (`Paid` or `Unpaid`, payment date, and transaction reference when paid)
-   - Signature lines for Employee & Authorized Signatory
-4. Click **Print / Download PDF** to print on paper or save cleanly as PDF.
+Open **Advance & Loans**:
+
+1. Click **Add Loan / Advance**, pick the employee, choose **Advance** or **Loan**, and enter:
+   - Total Amount (Principal)
+   - Monthly Installment (EMI)
+   - Starting Month (`YYYY-MM`)
+   - Short Reason / Note
+2. **Automatic Salary Deduction:** Active monthly installments automatically deduct on each month's **Salary Sheet** and appear clearly on the employee's payslip.
+3. **Flexible Controls:** Pause or resume a loan for a month, record a **manual cash/direct repayment**, or mark it closed once fully paid.
 
 ---
 
-## Part V — Salary Payment, Bank Advice & Reporting
-
 <a id="chapter-17"></a>
-### Chapter 17: Step-by-Step Salary Disbursement (`Bank & MFS Disbursement`)
+### Chapter 17: Increments, Promotions & Salary Arrears
 
-Once salary numbers are verified, pay employees and track who has received money:
+Open **Increments & Promotions**:
 
-1. Open **Reports** → click the **Bank & MFS Disbursement** tab.
-   *(If you haven't added a company bank/MFS source account yet, follow the banner link to **Settings → Banking & Payment** first.)*
-2. Use the filter pills to view everyone or narrow down by:
-   - **Payment Channel:** `All`, `Bank Transfer`, `bKash`, `Nagad`, `Rocket`, custom methods (like `Upay Payroll`), or `Cash in Hand`
-   - **Disbursement Status:** `All`, `Paid`, or `Unpaid`
-3. Check the KPI summary cards at the top: **Total Net Payable**, **Already Paid**, and **Remaining Unpaid**.
-4. After sending money via your bank portal, MFS bulk sheet, or cash counter:
-   - Click **Mark Paid** on a single row—OR tick multiple employees and click **Mark Paid (N)** at the top.
-   - In the confirmation window, choose the **Company Source Account**, set the **Payment Date**, and enter the **BEFTN / EFT / Transaction Reference Number** (optional note supported).
-   - Click **Confirm Paid** and complete the **Identity Verification** prompt (password + 2FA code if active).
-5. Made a mistake on someone's status? Click **Revert** / **Revert Unpaid** on that employee or selection to switch them back to `Unpaid` cleanly.
+1. **Recording a Salary Increase or Promotion:**
+   - Choose the employee, change type (`Increment`, `Promotion`, or `Both`), effective date, new salary amounts, and/or new Designation, Department, or Grade.
+   - Apply it **immediately**, or **schedule it for a future date**—scheduled changes apply automatically once that date arrives.
+2. **Reverting Safely:** If an increment was entered by mistake, use the revert option to restore the previous salary cleanly.
+3. **Salary Arrears:** When a raise applies from an earlier month, record the **Arrear** amount and target payout month—it will be added cleanly to that month's salary sheet.
 
 ---
 
 <a id="chapter-18"></a>
-### Chapter 18: Generating Official A4 Bank Advice Letters (PDF) & Bank Excel
+### Chapter 18: Full & Final Settlement (When an Employee Leaves)
 
-1. Inside **Reports → Bank & MFS Disbursement**, select the payment channel you are sending to the bank (for example, **Bank Transfer**).
-2. **Download Spreadsheet for Bank Portal:** Click **Excel** to export a clean table of Employee ID, Name, Department, Account Holder, Account Number, Routing Number, and Net Payable amount.
-3. **Print Official Bank Advice Letter:** Click **Bank Advice (PDF)** and confirm your identity when prompted:
-   - Pick which **Company Payroll Account** the bank should debit.
-   - Review or edit the **Letter Subject**, **Body / Instruction**, and **Footer Note** right inside the preview modal.
-   - Check the automatically calculated **Grand Total in Words** (e.g., *Taka One Million ... Only*) and the **Prepared By / Checked By / Authorized By** signature blocks at the bottom.
-   - Click **Print / Save A4 PDF** to print on company letterhead or save as PDF for bank submission.
+Open **Full & Final Settlement**:
+
+1. Click **New Settlement**, pick the employee, choose the reason (`Resigned`, `Terminated`, `Retired`, or `Other`), and enter their **Last Working Day**.
+2. Review the automatic preview of:
+   - Pro-rata unpaid salary for the final month
+   - Overtime and bonuses due
+   - **Leave Encashment** (unused leave days × daily rate)
+   - **Service Benefit / Gratuity** and **Provident Fund (PF) payout**
+   - Deductions such as absence or remaining **Loan recovery**
+3. Save as a draft first if you need review, or **Finalize Settlement** to record the final payout, close open loans/PF if checked, and mark the employee **Inactive**.
 
 ---
+
+## Part V — Salary Sheet, Payslips, Payments & Reports
 
 <a id="chapter-19"></a>
-### Chapter 19: Complete Guide to All 14 Reports & Multi-Sheet Exports
+### Chapter 19: Checking the Monthly Salary Sheet
 
-Open **Reports** to access 14 specialized business reports *(visible based on your role permissions)*:
-
-1. **Executive Top Sheet** — One-page financial overview by department/category for senior management.
-2. **Monthly Salary** — Full itemized monthly salary register.
-3. **Bank & MFS Disbursement** — Payment tracking workbench & A4 Bank Advice generator.
-4. **By Category** — Cost breakdown comparing `Workers`, `Staff`, and `Officers`.
-5. **By Department** — Payroll cost and headcount totals per department.
-6. **Line, Shift & Grade** — Flexible grouping by section/line, shift, or salary grade.
-7. **Attendance Report** — Switch between full **Month**, **Custom Date Range**, or **Single Day** (with Absent/Late/Leave filters).
-8. **Overtime (OT)** — Detailed Regular OT, Holiday OT, Extra OT, and total OT cost per employee.
-9. **Bonus Report** — Breakdown of Attendance, Festival, Production, Night Allowance, and Other bonuses.
-10. **Deduction Report** — Absence deductions, Other deductions, and Deduction Notes.
-11. **Compliance Audit** — Automated audit highlighting underage risks (<18), missing NID/Nominee/Emergency Contact, high absence, and excessive monthly OT (52+ hrs).
-12. **Multi-Month Comparison** — Side-by-side payroll and headcount trends across multiple months.
-13. **Salary History** — Multi-month salary statement for any individual employee.
-14. **Employee Directory** — Complete master contact, job, and payment directory.
-
-**Exporting Options:**
-- On any report tab, click **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**.
-- Click **Export All Reports** to download a single **Multi-Sheet Excel Workbook** containing every unlocked report on its own formatted worksheet.
+1. Open **Salary Sheet**.
+2. Confirm the right **Month & Year** is selected at the top.
+3. Review every column: Basic, House Rent, Medical, Transport, Other Allowances, **Gross Salary**, **Recurring Allowances & Arrears**, Payable Days, Absence & **Late Penalty** deductions, Regular & Holiday OT, Bonuses, **Loan EMI**, **PF**, **TDS Tax**, Other Deductions, and **Net Payable**.
+4. Use **Compact View** or filters by Department/Category when checking large lists.
+5. Click the **Payslip icon** on any row to view that person's payslip, or export the full sheet as **Print / PDF**, **Excel (`.xlsx`)**, or **CSV**.
 
 ---
 
-## Part VI — Backups, Data Reset, Monthly Closing & FAQ
-
 <a id="chapter-20"></a>
-### Chapter 20: Backups (`.db` / `.json`), Restoring Data, `demo.db` & Selective Reset
+### Chapter 20: Printing Individual & Group Salary Slips
 
-Open **Backup & Restore** from the left menu. Your records are stored permanently on the server—not in temporary browser storage. Downloading backups, restoring snapshots, and running resets require confirming your identity (password + 2FA code if enabled), with a fresh single-use check for destructive restore/reset operations.
-
-#### 20.1 Downloading Backups
-- **Download Database (`.db`):** Downloads an exact live copy of your server database file (recommended for full archival and server migration).
-- **Export JSON (`.json`):** Downloads a human-readable portable backup file.
-
-#### 20.2 Restoring From a Backup
-Click **Select Backup (`.db` / `.json`)**, choose your file, and select how to restore:
-- **Full Replace (Recommended):** Replaces current payroll records completely with the backup snapshot.
-- **Replace & Merge:** Updates matching records from the backup while keeping newer employees/data added afterward.
-*(In both modes, your current login accounts, passwords, 2FA settings, and active sessions remain untouched.)*
-
-#### 20.3 Loading Demo Showcase (`demo.db`) or Returning to Clean Defaults
-- **Load Demo Showcase (`demo.db`):** Click **Load Demo Data (`demo.db`)** anytime to test or showcase the system with 100 sample employees and 2 months of payroll/disbursement data.
-- **Reset to Clean Defaults:** Ready to enter real company records after testing? Click **Reset to Clean Defaults** to clear all demo employees, attendance, company bank accounts, and payroll logs back to zero while restoring clean default departments, grades, and shifts.
-
-#### 20.4 Custom Data Reset (Selective Wipe with Automatic Safety Backup)
-Need to wipe only one month's attendance or clear a single module without erasing everything?
-1. Scroll to **Custom Data Reset**.
-2. Optionally set **Reset Scope** to **one specific month** (or leave on **All Months**).
-3. Check the categories you want cleared (e.g., *Attendance Logs & Shift Rosters*, or *OT, Bonus & Deduction Adjustments*).
-4. Click **Backup & Reset Selected**:
-   - **Built-in Safety Guarantee:** The system automatically downloads and verifies a complete **`.db`** backup file to your computer *before* erasing a single selected row.
-5. Check the **Audit Logs** table at the bottom anytime to see who ran locks, restores, or resets and when.
+1. Open **Salary Slip**.
+2. Pick **Single Employee** (use **Prev / Next** buttons to move through staff) or **All / Filtered Employees** to print everyone together.
+3. Each payslip cleanly shows:
+   - Company name, address, and logo
+   - Employee ID, Name, Department, Designation, Grade, Payment Method, and Attendance summary
+   - Earnings vs. Deductions and **Net Payable** (in numbers and words)
+   - Current **Paid / Unpaid** status (with payment date and reference number when paid)
+   - Signature lines for Employee & Authorized Signatory
+4. Click **Print / Download PDF** to print on paper or save as a PDF file.
 
 ---
 
 <a id="chapter-21"></a>
-### Chapter 21: Monthly Payroll Closing Checklist (Standard Routine)
+### Chapter 21: Paying Salaries (`Bank & MFS Disbursement`)
 
-Follow these 7 steps at the end of every month to close payroll without errors:
-
-1. **Confirm Workforce Changes:** Check **Employee Management** to ensure new joiners have Grade, Shift, Punch ID, and Bank/MFS details, and separated staff are marked `Inactive`.
-2. **Finalize Attendance & Leaves:** Verify all **Attendance** codes (`P`, `A`, `H`, `W`, `L`, `G`), import final **ZKTeco / AttendGate / Excel** punch logs, and ensure `G` holidays are marked.
-3. **Sync Shift Roster & Night Allowance:** Open **Attendance → Roster Chart** and click **Sync from Roster** so overnight shift counts match Night Allowances.
-4. **Apply OT, Bonuses & Deductions:** Enter any manual extra OT in **OT Management**, and confirm Attendance Bonus overrides, Festival/Production bonuses, and advance deductions (+ Notes) in **Bonus Management**.
-5. **Audit & Verify:** Inspect **Salary Sheet**, check **Reports → Compliance Audit** for missing info or OT alerts, and spot-check **Salary Slips**.
-6. **Lock Month:** Open **Settings → Monthly Payroll & Holidays** and click **Lock Month** so finalized calculations cannot be altered accidentally.
-7. **Pay & Archive:** Open **Reports → Bank & MFS Disbursement**, print **Bank Advice (PDF)** / download bank Excel, transfer funds, mark employees **Paid** with transaction references, and download a fresh **`.db` Backup** in **Backup & Restore**.
+1. Open **Reports → Bank & MFS Disbursement**.
+   *(If you haven't added a company Bank or MFS account yet, add one first under **Settings → Banking & Payment**.)*
+2. Filter by **Payment Method** (`All`, `Bank Transfer`, `bKash`, `Nagad`, `Rocket`, custom methods, or `Cash in Hand`) and **Status** (`All`, `Paid`, `Unpaid`).
+3. Watch the live summary cards at the top: **Total Payable**, **Already Paid**, and **Remaining Unpaid**.
+4. After sending money through your bank, MFS portal, or cash counter:
+   - Click **Mark Paid** on one row—or tick several employees and click **Mark Paid (N)** at the top.
+   - Pick the **Company Source Account**, enter the **Payment Date**, and type the **BEFTN / Transaction Reference Number**.
+   - Click **Confirm Paid** and enter your password (and 2FA code if enabled).
+5. Need to undo a mistake? Click **Revert / Revert Unpaid** to switch the status back to `Unpaid`.
 
 ---
 
 <a id="chapter-22"></a>
-### Chapter 22: Frequently Asked Questions (FAQ) & Quick Fixes
+### Chapter 22: Printing Official A4 Bank Advice Letters & Bank Excel
 
-- **Q: Can we mark employees `Paid` after locking the month?**  
-  **A:** Yes! Locking a month protects attendance, OT, bonuses, and salary calculations from accidental edits, while still allowing Accounts to print Bank Advice letters and update **Paid / Unpaid** disbursement status and reference numbers.
+1. Inside **Reports → Bank & MFS Disbursement**, choose the payment method you are submitting (for example, **Bank Transfer**).
+2. **Download Bank Excel:** Click **Excel** for a clean upload sheet with Employee ID, Name, Department, Account Holder, Account Number, Routing Number, and Net Payable.
+3. **Print Official Bank Advice Letter:** Click **Bank Advice (PDF)** and confirm your password (and 2FA code if enabled):
+   - Select which **Company Payroll Account** the bank should debit.
+   - Check or edit the **Subject**, **Letter Body**, and **Footer Note** right inside the preview.
+   - Verify the **Grand Total in Words** and the **Prepared By / Checked By / Authorized By** signature lines.
+   - Click **Print / Save A4 PDF** to print on letterhead or save as PDF.
+
+---
+
+<a id="chapter-23"></a>
+### Chapter 23: Complete List of All 27 Reports & Exports
+
+Open **Reports** to browse all **27 reports** organized into 4 simple groups *(shown based on your role permissions)*:
+
+**Payroll (11)**
+1. **Executive Top Sheet** — One-page summary for management.
+2. **Monthly Salary** — Full itemized salary register.
+3. **Bank & MFS Disbursement** — Payment tracking & A4 Bank Advice generator.
+4. **Disbursement & Unpaid Recon** — Paid vs. unpaid reconciliation summary.
+5. **By Category** — Cost comparison across `Workers`, `Staff`, and `Officers`.
+6. **By Department** — Headcount and payroll totals per department.
+7. **Line, Shift & Grade** — Grouping by section/line, shift, or salary grade.
+8. **Work Location & Manager Costing** — Cost breakdown by branch and reporting manager.
+9. **Recurring Items & Salary Arrears** — Active recurring allowances/deductions and arrears.
+10. **Multi-Month Comparison** — Side-by-side payroll trends across months.
+11. **Salary History** — Multi-month salary statement for one employee.
+
+**Attendance, OT & Leave (5)**
+12. **Attendance Report** — Full month, custom date range, or single day (with Absent/Late/Leave filters).
+13. **Overtime (OT)** — Regular, holiday, and extra OT hours and cost.
+14. **OT Eligibility, Night & Late Audit** — Eligibility check, night-shift count, and late penalties.
+15. **Bonus Report** — Attendance, festival, production, night, and other bonuses.
+16. **Leave Register** — Leave requests, balances, and usage summary.
+
+**Tax, PF & Deductions (4)**
+17. **Deduction Report** — Absence, late penalty, recurring, and other deductions with notes.
+18. **PF Statement & Ledger** — Employee and company Provident Fund contributions & balances.
+19. **TDS & e-TIN Statement** — Monthly tax deductions and e-TIN records.
+20. **Loan & Advance Ledger** — Loan totals, monthly deductions, repayments, and remaining balances.
+
+**HR, Documents & Checks (7)**
+21. **Increment & Promotion History** — Applied and scheduled raises & role changes.
+22. **Full & Final Settlements** — Completed separation calculations and payouts.
+23. **Probation & Contract Tracker** — Upcoming probation reviews and contract end dates.
+24. **Document & Onboarding Audit** — Missing uploaded documents and incomplete employee details.
+25. **Headcount & Turnover** — Monthly joiners, exits, and retention summary.
+26. **Compliance Audit** — Alerts for underage (<18), missing NID/nominee/emergency contact, high absence, and excessive monthly OT (52+ hrs).
+27. **Employee Directory** — Master contact, job, and payment list.
+
+**Downloading:** Every report has **Excel (`.xlsx`)**, **CSV**, and **Print / PDF** buttons. Click **Export All Reports** to download every unlocked report together inside one Excel workbook (each report on its own tab).
+
+---
+
+## Part VI — Backups, Monthly Closing & Help
+
+<a id="chapter-24"></a>
+### Chapter 24: Backups, Restoring Data, Demo Data & Clearing Old Data
+
+Open **Backup & Restore**. All records are stored safely on your computer/server—not just in your browser. Downloading backups, restoring, resetting, or loading demo data asks for your password (and 2FA code if enabled) for safety.
+
+1. **Download a Backup (Includes Employee Documents):**
+   - **Download Database (`.db`):** Best full backup—saves all records **plus all uploaded employee documents** in one file.
+   - **Export JSON (`.json`):** Alternative portable backup file that also includes all uploaded employee documents.
+2. **Restore From a Backup:**
+   - Upload your `.db` or `.json` file and choose:
+     - **Full Replace (Recommended):** Returns completely to the saved backup snapshot.
+     - **Replace & Merge:** Updates matching records while keeping newer items you added later.
+   - *Your login accounts, passwords, and 2FA settings stay safe in both modes.*
+3. **Demo Data or Fresh Start:**
+   - **Load Demo Data (`demo.db`):** Load the 100-employee sample company anytime for testing or training.
+   - **Reset to Clean Defaults:** Clear sample records back to zero while keeping clean default departments, grades, and shifts (and keeping your login account).
+4. **Custom Data Reset (Erase Only What You Pick):**
+   - Choose a specific **Month** (or All Months), tick only the item you want cleared (for example, *Attendance Logs & Shift Rosters*), and click **Backup & Reset Selected**.
+   - **Safety First:** A full `.db` backup downloads automatically to your computer *before* anything is erased.
+5. **Activity History (`Audit Logs`):** Scroll down to see who locked months, restored backups, or ran resets and when.
+
+---
+
+<a id="chapter-25"></a>
+### Chapter 25: Monthly Payroll Closing Checklist
+
+Follow these 7 simple steps at the end of each month:
+
+1. **Check Staff Changes:** Add new joiners (with Grade, Shift, Punch ID, and Bank/MFS info) and mark leaving staff as `Inactive` (complete their **Full & Final Settlement** if needed).
+2. **Finish Attendance & Leaves:** Upload final **ZKTeco / AttendGate / Excel** logs, approve pending **Leaves**, and confirm all Government Holidays (`G`).
+3. **Sync Shift Roster:** Open **Attendance → Roster Chart** and click **Sync from Roster** so Night Allowances are accurate.
+4. **Add OT, Bonuses & Deductions:** Confirm extra OT, Attendance/Festival/Production bonuses, loan installments, and any manual deductions (+ short notes).
+5. **Double-Check Numbers:** Review **Salary Sheet**, check **Reports → Compliance Audit** for warnings, and spot-check a few **Salary Slips**.
+6. **Lock the Month:** Open **Settings → Monthly Payroll & Holidays** and click **Lock Month**.
+7. **Pay & Back Up:** In **Reports → Bank & MFS Disbursement**, print **Bank Advice (PDF)** / download Excel, send salaries, mark employees **Paid** with reference numbers, and save a fresh **`.db` Backup** in **Backup & Restore**.
+
+---
+
+<a id="chapter-26"></a>
+### Chapter 26: Common Questions & Quick Answers
+
+- **Q: Can we mark salaries `Paid` after locking the month?**  
+  **A:** Yes! Locking protects attendance, OT, bonuses, and salary numbers from accidental edits. Accounts can still print Bank Advice letters and update **Paid / Unpaid** status and reference numbers.
 - **Q: Why won't my company logo or employee photo upload?**  
-  **A:** Only standard raster image formats (**PNG, JPG, WebP, GIF**) are accepted. If your logo is an `.svg` file, export it as `.png` first and upload again.
-- **Q: My biometric Excel file won't upload—why?**  
-  **A:** Individual upload files are limited to **15 MB**. If your export covers many months, split it to upload one month or department at a time.
-- **Q: I started with `demo.db`—how do I start using my real company data safely?**  
-  **A:** Open **Backup & Restore**, click **Reset to Clean Defaults** (it leaves your admin login intact and zeroes all sample records), then configure **Settings** for your real company.
-- **Q: How do I reset only one month's attendance without deleting employees?**  
-  **A:** Go to **Backup & Restore → Custom Data Reset**, pick that month in **Reset Scope**, select **Attendance Logs & Shift Rosters**, and click **Backup & Reset Selected**. A full safety backup downloads automatically first.
-- **Q: A staff member forgot their password or locked their account after 5 wrong tries—what should I do?**  
-  **A:** An Administrator can open **Settings → Users & Roles**, click **Unlock** (if locked), and use **Reset** (Force Password Reset) or set a new temporary password.
-- **Q: A user lost their phone and cannot enter their 2FA code—how do they log back in?**  
-  **A:** First, they can use one of their 8 saved **Backup Recovery Codes** (`XXXX-XXXX`). If none remain, an Administrator can click **Reset 2FA** next to that account under **Settings → Users & Roles**.
-- **Q: Why does the system ask for my password again when locking a month, paying salaries, or downloading a backup?**  
-  **A:** That is **Sensitive Action Re-Authentication**—a security safeguard ensuring that even if someone leaves a logged-in screen unattended briefly, critical payroll, banking, user, and backup actions remain protected.
-- **Q: Why do tables show 25 rows by default—do Excel exports or Bulk Apply only include those 25 rows?**  
-  **A:** No! Only the on-screen view is paginated (switchable to `25 / 50 / 100 / All`). Every **Excel/CSV/PDF export** and **Bulk Apply** tool automatically processes **all matching employees** across every page.
+  **A:** Please use **PNG, JPG, or WebP** images (SVG vector files are not accepted).
+- **Q: Why won't an employee document upload?**  
+  **A:** Only **PDF, JPG, PNG, or WebP** files up to **5 MB** are accepted. If a scan is too large, make it smaller and try again.
+- **Q: My biometric or Excel file won't upload—why?**  
+  **A:** Files can be up to **15 MB**. If your file covers many months, split it into one month or one department at a time.
+- **Q: I tried the demo data—how do I switch to my real company?**  
+  **A:** Go to **Backup & Restore** and click **Reset to Clean Defaults**. Your login stays safe, all sample data clears out, and you can enter your real company under **Settings**.
+- **Q: How do I clear just one month's attendance without deleting employees?**  
+  **A:** Open **Backup & Restore → Custom Data Reset**, pick that month, tick **Attendance Logs & Shift Rosters**, and click **Backup & Reset Selected**. A full safety backup downloads automatically first.
+- **Q: Someone forgot their password or got locked out after 5 wrong tries—what now?**  
+  **A:** An Admin can open **Settings → Users, Roles & Security**, click **Unlock**, and set a temporary password or require a password reset.
+- **Q: Someone lost their phone and can't enter their 2FA code—how do they log in?**  
+  **A:** Use one of their 8 saved backup recovery codes (`XXXX-XXXX`). If none are left, an Admin can click **Reset 2FA** next to that user under **Settings → Users, Roles & Security**.
+- **Q: Are uploaded employee documents saved inside backups?**  
+  **A:** Yes! Both `.db` and `.json` backups automatically include every uploaded employee document and restore them cleanly.
+- **Q: Why did the app reject a 2FA code I just used?**  
+  **A:** For safety, each 6-digit code works only once. Wait a few seconds for the next code in your app and enter it.
+- **Q: Why does the software ask for my password again for certain actions?**  
+  **A:** That extra check protects important steps like locking months, paying salaries, printing Bank Advice letters, changing users, taking backups, restoring data, resetting, or loading demo data—especially on shared office computers.
+- **Q: Tables show 25 rows—do Excel exports only download those 25 rows?**  
+  **A:** No! Only the screen view is split into pages (`25 / 50 / 100 / All`). Every Excel, CSV, PDF export, and Bulk Apply button always includes **all matching employees**.

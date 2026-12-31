@@ -1,12 +1,14 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import express, {type NextFunction, type Response} from 'express';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer as createViteServer} from 'vite';
 import {
   buildOtpAuthUri,
+  clearSessionCookie,
   decryptTotpSecret,
   encryptTotpSecret,
   extractClientMeta,
@@ -26,6 +28,7 @@ import {
   requireAnyPermission,
   requireAuth,
   requireReauth,
+  setSessionCookie,
   signLoginChallengeToken,
   signPasswordResetToken,
   signReauthToken,
@@ -41,6 +44,17 @@ import {
   type AuthenticatedRequest,
 } from './server/auth.ts';
 import {
+  createDailyThrottledRunner,
+  createGzipMiddleware,
+  getEmployeeVisibilityForUser,
+  isValidMonthKey,
+  isValidUsername,
+  normalizeRoleSlug,
+  redactEmployeeByPermissions,
+  sanitizeImageDataUrl,
+  sanitizeString,
+} from './server/httpHelpers.ts';
+import {
   addAuditLog,
   addLeaveCredit,
   addManualPfEntry,
@@ -51,6 +65,8 @@ import {
   bulkAssignDefaultShiftAndOffDays,
   bumpDataRevision,
   clearFutureAttendance,
+  clearMonthPayrollSnapshots,
+  collectEmployeeDocumentBlobs,
   computeEmployeeLeaveBalances,
   computeMonthDataHash,
   computeSettlementPreview,
@@ -75,11 +91,14 @@ import {
   deleteRecurringItem,
   deleteSalaryArrear,
   deleteSettlement,
+  detectAllowedDocumentType,
   EMPLOYEE_DOCS_DIR,
+  MAX_EMPLOYEE_DOC_BYTES,
   ensureDepartmentsInitialized,
   ensureDesignationsInitialized,
   ensureSalaryGradesInitialized,
   ensureShiftsInitialized,
+  executeAnnualLeaveCarryForward,
   executeCustomReset,
   exportDatabaseSnapshotBuffer,
   findActiveLoginChallenge,
@@ -87,8 +106,10 @@ import {
   findRoleBySlug,
   findUserById,
   findUserByUsername,
+  freezeMonthPayrollSnapshots,
   getDatabaseResetSummary,
   getEmployeeDocumentById,
+  getEmployeePayrollSnapshotMap,
   getLeaveCreditById,
   getLeaveQuotaConfig,
   getLeaveRequestById,
@@ -97,6 +118,7 @@ import {
   getMonthAttendance,
   getMonthDisbursements,
   getMonthLoanDeductionsMap,
+  getMonthPayrollSnapshotMap,
   getMonthRosterEntries,
   getOnboardingStatus,
   getOrCreateMonthConfig,
@@ -122,6 +144,9 @@ import {
   listLoans,
   listLoginHistory,
   listPaymentMethods,
+  deleteTdsChallan,
+  distributePfProfit,
+  getTdsChallanById,
   listPfLedger,
   listRecurringItems,
   listRoles,
@@ -130,8 +155,11 @@ import {
   listSecurityAuditLogs,
   listSettlements,
   listShifts,
+  listTdsChallans,
   listUsers,
   loadDemoDatabase,
+  recordPfWithdrawal,
+  saveTdsChallan,
   rollbackMonthPayrollAdjustmentsTx,
   LOG_DISPLAY_LIMITS,
   markOnboardingChoice,
@@ -144,6 +172,7 @@ import {
   parseAllowedDepartments,
   parseDefaultOffDays,
   postPendingArrearsForMonth,
+  previewAnnualLeaveCarryForward,
   previewLeaveRequestDays,
   readValidatedSqliteBackup,
   recordLoanRepayment,
@@ -201,6 +230,7 @@ import {
   type AttendanceReportDateColumn,
   type AttendanceStatus,
   type AuthUser,
+  type CalculatedSalaryRow,
   type BankAdviceSettings,
   type Department,
   type Designation,
@@ -228,6 +258,8 @@ import {
   type ShiftDefinition,
   type SingleDayAttendanceReportRow,
   type StaffCategory,
+  type TdsYtdEmployeeSummary,
+  type TdsYtdMonthItem,
 } from './src/shared/payrollEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -244,23 +276,16 @@ app.use((_req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   next();
 });
-app.use(express.json({limit: '10mb'}));
-
-const SAFE_RASTER_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
-function sanitizeImageDataUrl(val: unknown, maxLen = 2_500_000): string {
-  if (typeof val !== 'string') return '';
-  const trimmed = val.trim();
-  if (!trimmed || trimmed.length > maxLen) return '';
-  return SAFE_RASTER_DATA_URL_RE.test(trimmed) ? trimmed : '';
-}
-
-function isValidMonthKey(val: string): boolean {
-  const m = /^(\d{4})-(\d{2})$/.exec(val);
-  if (!m) return false;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  return year >= 2000 && year <= 2100 && month >= 1 && month <= 12;
-}
+// Lightweight gzip compression for JSON/text responses (zero extra dependencies)
+app.use(createGzipMiddleware());
+const defaultJsonParser = express.json({limit: '10mb'});
+app.use((req, res, next) => {
+  if (req.path === '/api/restore' || req.path === '/api/restore/db') {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
 const AUTH_MAX_FAILED_PER_IP = 20;
@@ -345,10 +370,7 @@ function sanitizeOptionalTimeHHMM(val: unknown, fieldName: string): string {
   return normalized;
 }
 
-function sanitizeString(val: unknown, maxLen = 200): string {
-  if (typeof val !== 'string') return '';
-  return val.trim().slice(0, maxLen);
-}
+
 
 function checkMonthUnlocked(monthKey: string): {ok: boolean; message?: string} {
   const row = db
@@ -366,25 +388,18 @@ function checkMonthUnlocked(monthKey: string): {ok: boolean; message?: string} {
   return {ok: true};
 }
 
-function isValidUsername(username: string): boolean {
-  return /^[a-zA-Z0-9_.-]{3,40}$/.test(username);
-}
 
-function normalizeRoleSlug(val: unknown): string {
-  if (typeof val !== 'string') return '';
-  return val
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 40);
-}
 
 function filterEmployeesForUser(user: AuthUser | undefined, employees: Employee[]): Employee[] {
   const allowed = getAllowedDepartmentSet(user);
   if (!allowed) return employees;
   return employees.filter((e) => allowed.has(e.department.trim().toLowerCase()));
 }
+
+const runScheduledIncrementsThrottled = createDailyThrottledRunner(
+  () => applyDueScheduledIncrements(),
+  60_000
+);
 
 function getAllowedEmployeeIdSet(user: AuthUser | undefined): Set<string> | null {
   const allowedDepts = getAllowedDepartmentSet(user);
@@ -454,9 +469,22 @@ app.get('/api/auth/status', (_req, res) => {
 });
 
 app.post('/api/auth/setup-admin', (req, res) => {
+  const meta = extractClientMeta(req);
+  const rateKey = `setup:${meta.ipAddress || 'unknown'}`;
+  const rateStatus = isAuthRateLimited(rateKey);
+  if (rateStatus.limited) {
+    res.status(429).json({
+      error: msg(
+        `অতিরিক্ত চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। ${rateStatus.remainingMins} মিনিট পর আবার চেষ্টা করুন।`,
+        `Too many attempts. Please wait ${rateStatus.remainingMins} minute(s) and try again.`
+      ),
+    });
+    return;
+  }
   try {
     const envPasscode = getConfiguredAdminPasscode();
     if (envPasscode) {
+      recordAuthFailure(rateKey);
       res.status(409).json({
         error: msg(
           'সার্ভার কনফিগারেশনে ইতিমধ্যেই অ্যাডমিন পাসকোড নির্ধারিত আছে। সাইন ইন করুন।',
@@ -542,7 +570,6 @@ app.post('/api/auth/setup-admin', (req, res) => {
       req,
       isEnvAdmin: false,
     });
-    const meta = extractClientMeta(req);
     recordLoginHistory({
       userId: authUser.id,
       username: authUser.username,
@@ -551,10 +578,14 @@ app.post('/api/auth/setup-admin', (req, res) => {
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
+    clearAuthFailures(rateKey);
+    setSessionCookie(res, token);
     res.status(201).json({token, user: authUser});
   } catch (err) {
+    recordAuthFailure(rateKey);
+    console.error('Admin setup error:', err);
     res.status(400).json({
-      error: err instanceof Error ? err.message : msg('অ্যাডমিন সেটআপ ব্যর্থ হয়েছে।', 'Admin setup failed.'),
+      error: msg('অ্যাডমিন সেটআপ ব্যর্থ হয়েছে।', 'Admin setup failed.'),
     });
   }
 });
@@ -669,6 +700,7 @@ app.post('/api/auth/login', (req, res) => {
           ipAddress: meta.ipAddress,
           userAgent: meta.userAgent,
         });
+        setSessionCookie(res, token);
         res.json({token, user: authUser});
         return;
       }
@@ -841,6 +873,7 @@ app.post('/api/auth/login', (req, res) => {
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
+    setSessionCookie(res, token);
     res.json({token, user: authUser});
   } catch {
     res.status(500).json({error: msg('লগইন করা যায়নি।', 'Failed to sign in.')});
@@ -1027,6 +1060,7 @@ app.post('/api/auth/login/2fa', (req, res) => {
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
+    setSessionCookie(res, token);
     res.json({token, user: authUser, usedRecoveryCode: verifiedViaBackup});
   } catch {
     res.status(500).json({error: msg('২-ধাপের যাচাই সম্পন্ন করা যায়নি।', 'Failed to complete 2FA verification.')});
@@ -1409,6 +1443,15 @@ function getRequiredChecksForRoute(
   if (p === '/recurring-items' || p.startsWith('/recurring-items/') || p === '/arrears' || p.startsWith('/arrears/') || p === '/pf-ledger' || p.startsWith('/pf-ledger/')) {
     return [{module: 'payroll', level: 'manage'}];
   }
+  if ((p === '/tds-challans' || p.startsWith('/tds-challans/')) && m === 'GET') {
+    return [
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/tds-challans' || p.startsWith('/tds-challans/')) {
+    return [{module: 'payroll', level: 'manage'}];
+  }
 
   if (p === '/employees' && m === 'GET') {
     return [
@@ -1529,7 +1572,7 @@ function getRequiredChecksForRoute(
       {module: 'attendance', level: 'view'},
     ];
   }
-  if (p === '/reports/multi-month-summary') {
+  if (p === '/reports/multi-month-summary' || p === '/reports/tds-ytd') {
     return [
       {module: 'reports', level: 'view'},
       {module: 'payroll', level: 'view'},
@@ -1618,8 +1661,10 @@ app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
         userAgent: meta.userAgent,
       });
     }
+    clearSessionCookie(res);
     res.json({success: true});
   } catch {
+    clearSessionCookie(res);
     res.json({success: true});
   }
 });
@@ -2083,6 +2128,7 @@ app.post('/api/auth/change-password', (req: AuthenticatedRequest, res) => {
       userRow.username
     );
 
+    setSessionCookie(res, token);
     res.json({success: true, token, user: nextAuthUser});
   } catch {
     res.status(500).json({error: msg('পাসওয়ার্ড পরিবর্তন করা যায়নি।', 'Failed to update password.')});
@@ -2806,11 +2852,7 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
 
     const isAdmin = req.authUser?.role === 'admin';
     const perms = req.authUser?.permissions;
-    const canSeePii =
-      isAdmin ||
-      hasModulePermission(perms, 'employees', 'view') ||
-      hasModulePermission(perms, 'payroll', 'view') ||
-      hasModulePermission(perms, 'reports', 'view');
+    const empVisibility = getEmployeeVisibilityForUser(req.authUser);
     const canSeePayrollOrReports =
       isAdmin ||
       hasModulePermission(perms, 'payroll', 'view') ||
@@ -2832,35 +2874,18 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
       hasModulePermission(perms, 'reports', 'view') ||
       hasModulePermission(perms, 'dashboard', 'view');
 
-    applyDueScheduledIncrements();
+    runScheduledIncrementsThrottled();
 
     const settings = getSettings();
     const departments = listDepartments();
     const designations = listDesignations();
-    const salaryGrades = listSalaryGrades();
+    const salaryGrades = empVisibility.canSeeSalary ? listSalaryGrades() : [];
     const shifts = listShifts();
     const paymentMethods = listPaymentMethods();
     const companyPaymentAccounts = canSeePayrollOrReports ? listCompanyPaymentAccounts() : [];
     const allEmployees = listEmployees();
     const scopedEmployees = filterEmployeesForUser(req.authUser, allEmployees);
-    const employees = canSeePii
-      ? scopedEmployees
-      : scopedEmployees.map((e) => ({
-          ...e,
-          mobile: '',
-          nidNumber: '',
-          presentAddress: '',
-          permanentAddress: '',
-          bankInfo: '',
-          bankName: '',
-          branchName: '',
-          accountHolderName: '',
-          accountNumber: '',
-          routingNumber: '',
-          emergencyContactMobile: '',
-          nomineeMobile: '',
-          nomineeNid: '',
-        }));
+    const employees = scopedEmployees.map((e) => redactEmployeeByPermissions(e, empVisibility));
     const allowedDepts = getAllowedDepartmentSet(req.authUser);
     const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : null;
 
@@ -2903,6 +2928,14 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
     const rawRecurringItems = canSeePayrollOrReports ? listRecurringItems() : [];
     const rawSalaryArrears = canSeePayrollOrReports ? listSalaryArrears() : [];
     const rawPfLedger = canSeePayrollOrReports || canSeeSettlements ? listPfLedger() : [];
+    const tdsChallans = canSeePayrollOrReports && !allowedDepts ? listTdsChallans() : [];
+    const frozenSalaryRows =
+      monthConfig.isLocked && canSeePayrollOrReports && empVisibility.canSeeSalary
+        ? Array.from(getMonthPayrollSnapshotMap(monthKey).values())
+            .map((s) => s.snapshot)
+            .filter((row) => !allowedEmpIds || allowedEmpIds.has(row.employee.employeeId))
+            .sort((a, b) => a.serial - b.serial)
+        : undefined;
 
     const canSeeEmpDocs =
       isAdmin ||
@@ -3004,6 +3037,8 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
       recurringItems,
       salaryArrears,
       pfLedger,
+      tdsChallans,
+      frozenSalaryRows,
       employeeDocumentSummary,
       auditLogs,
     });
@@ -3016,30 +3051,9 @@ app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
 // 2. Employees CRUD
 app.get('/api/employees', (req: AuthenticatedRequest, res) => {
   try {
-    const canSeePii =
-      req.authUser?.role === 'admin' ||
-      hasModulePermission(req.authUser?.permissions, 'employees', 'view') ||
-      hasModulePermission(req.authUser?.permissions, 'payroll', 'view') ||
-      hasModulePermission(req.authUser?.permissions, 'reports', 'view');
+    const empVisibility = getEmployeeVisibilityForUser(req.authUser);
     const scoped = filterEmployeesForUser(req.authUser, listEmployees());
-    const employees = canSeePii
-      ? scoped
-      : scoped.map((e) => ({
-          ...e,
-          mobile: '',
-          nidNumber: '',
-          presentAddress: '',
-          permanentAddress: '',
-          bankInfo: '',
-          bankName: '',
-          branchName: '',
-          accountHolderName: '',
-          accountNumber: '',
-          routingNumber: '',
-          emergencyContactMobile: '',
-          nomineeMobile: '',
-          nomineeNid: '',
-        }));
+    const employees = scoped.map((e) => redactEmployeeByPermissions(e, empVisibility));
     res.json({employees});
   } catch {
     res.status(500).json({error: msg('শ্রমিক তালিকা লোড করা যায়নি।', 'Failed to load employee list.')});
@@ -3730,7 +3744,6 @@ app.delete('/api/employees/:id', (req: AuthenticatedRequest, res) => {
 });
 
 // 2A-Docs. Secure Employee Document Uploads (Confined Disk Storage + Magic-Byte Check + RBAC)
-const MAX_EMPLOYEE_DOC_BYTES = 5 * 1024 * 1024;
 const ALLOWED_EMPLOYEE_DOC_TYPES: EmployeeDocumentType[] = [
   'nid',
   'passport',
@@ -3740,36 +3753,6 @@ const ALLOWED_EMPLOYEE_DOC_TYPES: EmployeeDocumentType[] = [
   'medical_cert',
   'other',
 ];
-
-function detectAllowedDocumentType(buf: Buffer): {mimeType: string; ext: string} | null {
-  if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
-    return {mimeType: 'application/pdf', ext: '.pdf'};
-  }
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return {mimeType: 'image/jpeg', ext: '.jpg'};
-  }
-  if (
-    buf.length >= 8 &&
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47 &&
-    buf[4] === 0x0d &&
-    buf[5] === 0x0a &&
-    buf[6] === 0x1a &&
-    buf[7] === 0x0a
-  ) {
-    return {mimeType: 'image/png', ext: '.png'};
-  }
-  if (
-    buf.length >= 12 &&
-    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buf.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return {mimeType: 'image/webp', ext: '.webp'};
-  }
-  return null;
-}
 
 function sanitizeDownloadFilename(rawName: string, fallbackExt: string): string {
   const base = path.basename(String(rawName || 'document')).replace(/[\r\n"\\/:*?<>|]+/g, '_').trim();
@@ -3871,16 +3854,22 @@ app.post('/api/employee-documents', (req: AuthenticatedRequest, res) => {
     }
     fs.writeFileSync(targetPath, buffer, {flag: 'wx'});
 
-    const doc = saveEmployeeDocument({
-      employeeId: emp.employeeId,
-      docType,
-      title,
-      originalFilename,
-      storedFilename,
-      mimeType: detected.mimeType,
-      sizeBytes: buffer.length,
-      uploadedBy: req.authUser?.username || '',
-    });
+    let doc;
+    try {
+      doc = saveEmployeeDocument({
+        employeeId: emp.employeeId,
+        docType,
+        title,
+        originalFilename,
+        storedFilename,
+        mimeType: detected.mimeType,
+        sizeBytes: buffer.length,
+        uploadedBy: req.authUser?.username || '',
+      });
+    } catch (dbErr) {
+      fs.rmSync(targetPath, {force: true});
+      throw dbErr;
+    }
 
     addAuditLog(
       getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
@@ -5745,13 +5734,17 @@ app.put('/api/disbursements/batch', requireReauth(), (req: AuthenticatedRequest,
       res.status(403).json({error: msg('নির্বাচিত কর্মীদের পেমেন্ট আপডেট করার অনুমতি নেই।', 'No permitted employees found in selection.')});
       return;
     }
+    if (status === 'paid' && entries.some((e) => e.paidAmount <= 0)) {
+      res.status(400).json({error: msg('পরিশোধিত টাকার পরিমাণ শূন্যের বেশি হতে হবে।', 'Paid amount must be greater than zero.')});
+      return;
+    }
 
     const count = upsertDisbursementsBatch(entries);
     addAuditLog(
       monthKey,
       status === 'paid' ? 'DISBURSEMENT_MARK_PAID' : 'DISBURSEMENT_MARK_UNPAID',
       status === 'paid'
-        ? `Marked ${count} employee(s) as Paid${referenceNo ? ` (Ref: ${referenceNo})` : ''}`
+        ? `Marked ${count} employee(s) as Paid (Total: ${round2(entries.reduce((s, e) => s + e.paidAmount, 0))})${referenceNo ? ` (Ref: ${referenceNo})` : ''}`
         : `Reverted ${count} employee(s) to Unpaid${note ? ` (Note: ${note})` : ''}`,
       req.authUser?.username || ''
     );
@@ -5920,6 +5913,9 @@ app.post('/api/month-config/toggle-lock', requireReauth(), (req: AuthenticatedRe
             req.authUser?.username || ''
           );
         }
+        freezeMonthPayrollSnapshots(monthKey, actor, true);
+      } else {
+        clearMonthPayrollSnapshots(monthKey);
       }
 
       const hash = computeMonthDataHash(monthKey);
@@ -7150,48 +7146,79 @@ app.get('/api/employee-history/:employeeId', (req: AuthenticatedRequest, res) =>
       .prepare('SELECT year, month FROM month_configs ORDER BY year DESC, month DESC')
       .all() as {year: number; month: number}[];
     const shifts = listShifts();
+    const snapMap = getEmployeePayrollSnapshotMap(employeeId);
 
     const history = monthRows.map(({year, month}, idx) => {
       const monthKey = getMonthKey(year, month);
       const cfg = getOrCreateMonthConfig(year, month);
-      const att = db
-        .prepare(
-          `SELECT
-             monthKey, employeeId, day, status, regularOtHours, holidayOtHours,
-             COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes
-           FROM attendance WHERE monthKey = ? AND employeeId = ?`
-        )
-        .all(monthKey, employeeId) as unknown as ReturnType<typeof getMonthAttendance>;
-      const rosterEntries = getMonthRosterEntries(monthKey);
-      const adj = db
-        .prepare('SELECT * FROM monthly_adjustments WHERE monthKey = ? AND employeeId = ?')
-        .get(monthKey, employeeId) as unknown as MonthlyAdjustment | undefined;
-      const loanDedMap = getMonthLoanDeductionsMap(monthKey);
-      const loanDeduction = loanDedMap.get(employeeId) ?? 0;
-      const appSettings = getSettings();
-      const recItems = listRecurringItems(employeeId);
-      const recTotals = computeRecurringTotalsForMonth(recItems, employee, monthKey);
-      const empArrears = listSalaryArrears({employeeId}).filter(
-        (a) => (a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey)
-      );
-      const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+      const frozenSnap = snapMap.get(monthKey);
+      let calc: CalculatedSalaryRow;
+      let isSnapshotFrozen = false;
 
-      const calc = calculateEmployeeSalary(idx + 1, employee, cfg, att, adj, {
-        rosterEntries,
-        shifts,
-        loanDeduction,
-        recurringAllowance: recTotals.recurringAllowance,
-        recurringDeduction: recTotals.recurringDeduction,
-        arrearAmount,
-        taxConfig: appSettings.taxConfig,
-        pfConfig: appSettings.pfConfig,
-        latePolicyConfig: appSettings.latePolicyConfig,
-      });
+      if (frozenSnap) {
+        calc = frozenSnap.snapshot;
+        isSnapshotFrozen = true;
+      } else {
+        const att = db
+          .prepare(
+            `SELECT
+               monthKey, employeeId, day, status, regularOtHours, holidayOtHours,
+               COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes
+             FROM attendance WHERE monthKey = ? AND employeeId = ?`
+          )
+          .all(monthKey, employeeId) as unknown as ReturnType<typeof getMonthAttendance>;
+        const rosterEntries = getMonthRosterEntries(monthKey);
+        const adj = db
+          .prepare('SELECT * FROM monthly_adjustments WHERE monthKey = ? AND employeeId = ?')
+          .get(monthKey, employeeId) as unknown as MonthlyAdjustment | undefined;
+        const loanDedMap = getMonthLoanDeductionsMap(monthKey);
+        const loanDeduction = loanDedMap.get(employeeId) ?? 0;
+        const appSettings = getSettings();
+        const recItems = listRecurringItems(employeeId);
+        const recTotals = computeRecurringTotalsForMonth(recItems, employee, monthKey);
+        const empArrears = listSalaryArrears({employeeId}).filter(
+          (a) => (a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey)
+        );
+        const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+
+        calc = calculateEmployeeSalary(idx + 1, employee, cfg, att, adj, {
+          rosterEntries,
+          shifts,
+          loanDeduction,
+          recurringAllowance: recTotals.recurringAllowance,
+          recurringDeduction: recTotals.recurringDeduction,
+          arrearAmount,
+          taxConfig: appSettings.taxConfig,
+          pfConfig: appSettings.pfConfig,
+          latePolicyConfig: appSettings.latePolicyConfig,
+        });
+      }
+
+      const disbRow = db
+        .prepare(
+          `SELECT d.status, d.paidAmount, d.paymentDate, d.referenceNo, COALESCE(a.label, '') as companyAccountLabel
+           FROM salary_disbursements d
+           LEFT JOIN company_payment_accounts a ON a.id = d.companyAccountId
+           WHERE d.monthKey = ? AND d.employeeId = ?`
+        )
+        .get(monthKey, employeeId) as
+        | {status: string; paidAmount: number; paymentDate: string; referenceNo: string; companyAccountLabel: string}
+        | undefined;
       return {
         monthKey,
         year,
         month,
         isLocked: cfg.isLocked,
+        isSnapshotFrozen,
+        disbursement: disbRow
+          ? {
+              status: disbRow.status === 'paid' ? 'paid' : 'unpaid',
+              paidAmount: round2(Number(disbRow.paidAmount) || 0),
+              paymentDate: disbRow.paymentDate || '',
+              referenceNo: disbRow.referenceNo || '',
+              companyAccountLabel: disbRow.companyAccountLabel || '',
+            }
+          : null,
         ...calc,
       };
     });
@@ -7879,6 +7906,60 @@ app.put('/api/leaves/quotas', (req: AuthenticatedRequest, res) => {
   }
 });
 
+app.get('/api/leaves/carry-forward/preview', (req: AuthenticatedRequest, res) => {
+  try {
+    const rawTarget = Number(req.query.targetYear) || new Date().getFullYear();
+    const rawSource = Number(req.query.sourceYear) || rawTarget - 1;
+    const rawMax = req.query.maxCarryDays !== undefined ? Number(req.query.maxCarryDays) : 0;
+    const maxCarryDays = Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : 0;
+
+    const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : undefined;
+
+    const preview = previewAnnualLeaveCarryForward(rawSource, rawTarget, maxCarryDays, allowedEmpIds);
+    res.json({preview});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ক্যারি-ফরওয়ার্ড হিসাব করা যায়নি।', 'Failed to preview leave carry-forward.')});
+  }
+});
+
+app.post('/api/leaves/carry-forward', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const targetYear = Number(body.targetYear) || new Date().getFullYear();
+    const sourceYear = Number(body.sourceYear) || targetYear - 1;
+    const maxCarryDays =
+      body.maxCarryDays !== undefined && body.maxCarryDays !== ''
+        ? assertNonNegativeNumber(body.maxCarryDays, 'Max Carry-Forward Days')
+        : 0;
+
+    const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : undefined;
+
+    const result = executeAnnualLeaveCarryForward({
+      sourceYear,
+      targetYear,
+      maxCarryDays,
+      grantedBy: req.authUser?.username || '',
+      allowedEmployeeIds: allowedEmpIds,
+    });
+
+    if (result.createdCount > 0) {
+      addAuditLog(
+        getMonthKey(targetYear, 1),
+        'LEAVE_CARRY_FORWARD',
+        `Carried forward ${result.totalDaysCredited} unused annual leave day(s) from ${sourceYear} to ${targetYear} for ${result.createdCount} employee(s) (cap=${maxCarryDays || 'unlimited'})`,
+        req.authUser?.username || ''
+      );
+    }
+    res.status(201).json({result});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : msg('ছুটি ক্যারি-ফরওয়ার্ড করা যায়নি।', 'Failed to execute leave carry-forward.')});
+  }
+});
+
 app.post('/api/leaves/preview-days', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body || {};
@@ -8278,6 +8359,7 @@ app.post(
         pfPayoutAmount: assertNonNegativeNumber(body.pfPayoutAmount ?? 0, 'PF Payout'),
         attendanceDeduction: assertNonNegativeNumber(body.attendanceDeduction ?? 0, 'Attendance Deduction'),
         loanRecoveryAmount: assertNonNegativeNumber(body.loanRecoveryAmount ?? 0, 'Loan Recovery'),
+        taxDeduction: assertNonNegativeNumber(body.taxDeduction ?? 0, 'Tax / TDS Deduction'),
         otherDeduction: assertNonNegativeNumber(body.otherDeduction ?? 0, 'Other Deduction'),
         note: String(body.note || ''),
         finalize: Boolean(body.finalize),
@@ -8671,6 +8753,89 @@ app.post('/api/pf-ledger/apply-month', (req: AuthenticatedRequest, res) => {
   }
 });
 
+app.post('/api/pf-ledger/distribute-profit', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const monthKey = String(body.monthKey || '').trim();
+    if (!isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস (YYYY-MM) নির্বাচন করুন।', 'Select a valid month (YYYY-MM).')});
+      return;
+    }
+    const lock = checkMonthUnlocked(monthKey);
+    if (!lock.ok) {
+      res.status(409).json({error: lock.message});
+      return;
+    }
+    const totalProfitAmount = Number(body.totalProfitAmount);
+    if (!Number.isFinite(totalProfitAmount) || totalProfitAmount <= 0) {
+      res.status(400).json({error: msg('মুনাফা/সুদের পরিমাণ অবশ্যই ০ এর বেশি হতে হবে।', 'Profit / interest amount must be greater than zero.')});
+      return;
+    }
+    const method = body.method === 'equal' ? 'equal' : 'proportional';
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const allowedEmpIds = allowedDepts
+      ? new Set(filterEmployeesForUser(req.authUser, listEmployees()).map((e) => e.employeeId))
+      : null;
+    const result = distributePfProfit({
+      monthKey,
+      totalProfitAmount,
+      method,
+      note: String(body.note || ''),
+      recordedBy: req.authUser?.username || '',
+      allowedEmployeeIds: allowedEmpIds,
+    });
+    addAuditLog(
+      monthKey,
+      'PF_PROFIT_DISTRIBUTED',
+      `Distributed PF profit (${method}) total=${result.totalDistributed} across ${result.distributedCount} member(s) (Emp: ${result.totalEmployeeProfit}, Er: ${result.totalEmployerProfit})`,
+      req.authUser?.username || ''
+    );
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to distribute PF profit.'});
+  }
+});
+
+app.post('/api/pf-ledger/withdraw', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = listEmployees().find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
+      return;
+    }
+    if (!assertDepartmentAccess(req, res, emp.department)) return;
+    const monthKey = String(body.monthKey || new Date().toISOString().slice(0, 7)).trim();
+    if (!isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস (YYYY-MM) নির্বাচন করুন।', 'Select a valid month (YYYY-MM).')});
+      return;
+    }
+    const lock = checkMonthUnlocked(monthKey);
+    if (!lock.ok) {
+      res.status(409).json({error: lock.message});
+      return;
+    }
+    const entry = recordPfWithdrawal({
+      monthKey,
+      employeeId,
+      employeeShare: Number(body.employeeShare) || 0,
+      employerShare: Number(body.employerShare) || 0,
+      note: String(body.note || ''),
+      recordedBy: req.authUser?.username || '',
+    });
+    addAuditLog(
+      entry.monthKey,
+      'PF_WITHDRAWAL_RECORDED',
+      `PF withdrawal for ${employeeId}: Emp=${entry.employeeShare}, Er=${entry.employerShare}`,
+      req.authUser?.username || ''
+    );
+    res.status(201).json({entry});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to record PF withdrawal.'});
+  }
+});
+
 app.delete('/api/pf-ledger/:id', (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
@@ -8692,9 +8857,133 @@ app.delete('/api/pf-ledger/:id', (req: AuthenticatedRequest, res) => {
       }
     }
     deletePfEntry(id);
+    addAuditLog(
+      existing.monthKey,
+      'PF_ENTRY_DELETED',
+      `Deleted PF entry #${id} (${existing.source}) for ${existing.employeeId}`,
+      req.authUser?.username || ''
+    );
     res.json({success: true});
   } catch (err) {
     res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete PF entry.'});
+  }
+});
+
+// =========================================================================
+// 7b-6. TDS Challans / Treasury Deposit Tracker
+// =========================================================================
+app.get('/api/tds-challans', (req: AuthenticatedRequest, res) => {
+  try {
+    if (getAllowedDepartmentSet(req.authUser)) {
+      res.json({challans: []});
+      return;
+    }
+    const monthKey = req.query.monthKey ? String(req.query.monthKey).trim() : undefined;
+    if (monthKey && !isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস (YYYY-MM) দিন।', 'Provide a valid month (YYYY-MM).')});
+      return;
+    }
+    res.json({challans: listTdsChallans({monthKey})});
+  } catch (err) {
+    res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load TDS challans.'});
+  }
+});
+
+app.post('/api/tds-challans', (req: AuthenticatedRequest, res) => {
+  try {
+    if (getAllowedDepartmentSet(req.authUser)) {
+      res.status(403).json({
+        error: msg(
+          'কোম্পানি-ভিত্তিক TDS চালান পরিচালনা করতে সম্পূর্ণ অ্যাক্সেস প্রয়োজন।',
+          'Full company access is required to manage treasury TDS challans.'
+        ),
+      });
+      return;
+    }
+    const body = req.body || {};
+    const monthKey = String(body.monthKey || '').trim();
+    if (!isValidMonthKey(monthKey)) {
+      res.status(400).json({error: msg('সঠিক মাস (YYYY-MM) নির্বাচন করুন।', 'Select a valid month (YYYY-MM).')});
+      return;
+    }
+    const depositDate = String(body.depositDate || '').trim();
+    if (depositDate && !/^\d{4}-\d{2}-\d{2}$/.test(depositDate)) {
+      res.status(400).json({error: msg('সঠিক জমার তারিখ (YYYY-MM-DD) দিন।', 'Provide a valid deposit date (YYYY-MM-DD).')});
+      return;
+    }
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      res.status(400).json({error: msg('সঠিক জমার পরিমাণ লিখুন।', 'Enter a valid non-negative deposit amount.')});
+      return;
+    }
+    const status = body.status === 'pending' ? 'pending' : 'deposited';
+    const id = body.id !== undefined && body.id !== null && body.id !== '' ? Number(body.id) : null;
+    if (id !== null && (!Number.isInteger(id) || id <= 0)) {
+      res.status(400).json({error: 'Invalid challan ID.'});
+      return;
+    }
+    if (status === 'deposited' && !String(body.challanNumber || '').trim()) {
+      res.status(400).json({
+        error: msg('জমা দেওয়া চালানের জন্য চালান নম্বর দিন।', 'Challan number is required when status is Deposited.'),
+      });
+      return;
+    }
+    const challan = saveTdsChallan({
+      id,
+      monthKey,
+      challanNumber: String(body.challanNumber || ''),
+      depositDate,
+      bankName: String(body.bankName || ''),
+      branchName: String(body.branchName || ''),
+      amount,
+      employeeCount: Number(body.employeeCount) || 0,
+      status,
+      note: String(body.note || ''),
+      recordedBy: req.authUser?.username || '',
+    });
+    addAuditLog(
+      challan.monthKey,
+      id ? 'TDS_CHALLAN_UPDATED' : 'TDS_CHALLAN_CREATED',
+      `${id ? 'Updated' : 'Recorded'} TDS challan ${challan.challanNumber || '(pending)'} amount=${challan.amount} (${challan.status})`,
+      req.authUser?.username || ''
+    );
+    res.status(id ? 200 : 201).json({challan});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save TDS challan.'});
+  }
+});
+
+app.delete('/api/tds-challans/:id', (req: AuthenticatedRequest, res) => {
+  try {
+    if (getAllowedDepartmentSet(req.authUser)) {
+      res.status(403).json({
+        error: msg(
+          'কোম্পানি-ভিত্তিক TDS চালান মুছতে সম্পূর্ণ অ্যাক্সেস প্রয়োজন।',
+          'Full company access is required to delete treasury TDS challans.'
+        ),
+      });
+      return;
+    }
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({error: 'Invalid ID.'});
+      return;
+    }
+    const existing = getTdsChallanById(id);
+    if (!existing) {
+      res.status(404).json({error: msg('TDS চালান রেকর্ড পাওয়া যায়নি।', 'TDS challan record not found.')});
+      return;
+    }
+    deleteTdsChallan(id);
+    addAuditLog(
+      existing.monthKey,
+      'TDS_CHALLAN_DELETED',
+      `Deleted TDS challan #${id} (${existing.challanNumber || 'pending'}) amount=${existing.amount}`,
+      req.authUser?.username || ''
+    );
+    res.json({success: true});
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete TDS challan.'});
   }
 });
 
@@ -8713,31 +9002,16 @@ app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => 
     const slicedMonths =
       monthRows.length > limit ? monthRows.slice(monthRows.length - limit) : monthRows;
 
-    const activeEmployees = filterEmployeesForUser(req.authUser, listEmployees()).filter(
-      (e) => e.status === 'Active'
-    );
+    const allScopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const activeEmployees = allScopedEmployees.filter((e) => e.status === 'Active');
     const shifts = listShifts();
 
     let prevNet: number | null = null;
     const chronological: MultiMonthPayrollSummaryItem[] = slicedMonths.map(({year, month}) => {
       const monthKey = getMonthKey(year, month);
       const cfg = getOrCreateMonthConfig(year, month);
-      const monthAtt = getMonthAttendance(monthKey);
-      const monthRoster = getMonthRosterEntries(monthKey);
-      const monthAdj = getMonthAdjustments(monthKey);
-      const monthLoanDedMap = getMonthLoanDeductionsMap(monthKey);
-
-      const attByEmp = new Map<string, AttendanceRecord[]>();
-      for (const rec of monthAtt) {
-        const list = attByEmp.get(rec.employeeId);
-        if (list) list.push(rec);
-        else attByEmp.set(rec.employeeId, [rec]);
-      }
-
-      const adjByEmp = new Map<string, MonthlyAdjustment>();
-      for (const adj of monthAdj) {
-        adjByEmp.set(adj.employeeId, adj);
-      }
+      const snapMap = getMonthPayrollSnapshotMap(monthKey);
 
       let totalBasic = 0;
       let totalGross = 0;
@@ -8747,45 +9021,82 @@ app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => 
       let totalBonus = 0;
       let totalDeduction = 0;
       let totalNetPayable = 0;
+      let workerCount = 0;
+      let isSnapshotFrozen = false;
 
-      const appSettings = getSettings();
-      const allRecurring = listRecurringItems();
-      const allArrears = listSalaryArrears();
-      activeEmployees.forEach((emp, idx) => {
-        const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
-        const empArrears = allArrears.filter(
-          (a) =>
-            a.employeeId === emp.employeeId &&
-            ((a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey))
-        );
-        const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
-        const calc = calculateEmployeeSalary(
-          idx + 1,
-          emp,
-          cfg,
-          attByEmp.get(emp.employeeId) || [],
-          adjByEmp.get(emp.employeeId),
-          {
-            rosterEntries: monthRoster,
-            shifts,
-            loanDeduction: monthLoanDedMap.get(emp.employeeId) || 0,
-            recurringAllowance: recTotals.recurringAllowance,
-            recurringDeduction: recTotals.recurringDeduction,
-            arrearAmount,
-            taxConfig: appSettings.taxConfig,
-            pfConfig: appSettings.pfConfig,
-            latePolicyConfig: appSettings.latePolicyConfig,
-          }
-        );
-        totalBasic += emp.basicSalary;
-        totalGross += calc.grossSalary;
-        totalRegularOtHours += calc.totalRegularOtHours;
-        totalHolidayOtHours += calc.totalHolidayOtHours;
-        totalOtAmount += calc.totalOtAmount;
-        totalBonus += calc.totalBonus;
-        totalDeduction += calc.totalDeduction;
-        totalNetPayable += calc.netSalary;
-      });
+      if (cfg.isLocked && snapMap.size > 0) {
+        isSnapshotFrozen = true;
+        for (const snap of snapMap.values()) {
+          const row = snap.snapshot;
+          if (allowedDepts && !allowedDepts.has(row.employee.department)) continue;
+          workerCount += 1;
+          totalBasic += row.employee.basicSalary;
+          totalGross += row.grossSalary;
+          totalRegularOtHours += row.totalRegularOtHours;
+          totalHolidayOtHours += row.totalHolidayOtHours;
+          totalOtAmount += row.totalOtAmount;
+          totalBonus += row.totalBonus;
+          totalDeduction += row.totalDeduction;
+          totalNetPayable += row.netSalary;
+        }
+      } else {
+        const monthAtt = getMonthAttendance(monthKey);
+        const monthRoster = getMonthRosterEntries(monthKey);
+        const monthAdj = getMonthAdjustments(monthKey);
+        const monthLoanDedMap = getMonthLoanDeductionsMap(monthKey);
+
+        const attByEmp = new Map<string, AttendanceRecord[]>();
+        for (const rec of monthAtt) {
+          const list = attByEmp.get(rec.employeeId);
+          if (list) list.push(rec);
+          else attByEmp.set(rec.employeeId, [rec]);
+        }
+
+        const adjByEmp = new Map<string, MonthlyAdjustment>();
+        for (const adj of monthAdj) {
+          adjByEmp.set(adj.employeeId, adj);
+        }
+
+        const appSettings = getSettings();
+        const allRecurring = listRecurringItems();
+        const allArrears = listSalaryArrears();
+        workerCount = activeEmployees.length;
+        activeEmployees.forEach((emp, idx) => {
+          const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
+          const empArrears = allArrears.filter(
+            (a) =>
+              a.employeeId === emp.employeeId &&
+              ((a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey))
+          );
+          const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+          const calc = calculateEmployeeSalary(
+            idx + 1,
+            emp,
+            cfg,
+            attByEmp.get(emp.employeeId) || [],
+            adjByEmp.get(emp.employeeId),
+            {
+              rosterEntries: monthRoster,
+              shifts,
+              loanDeduction: monthLoanDedMap.get(emp.employeeId) || 0,
+              recurringAllowance: recTotals.recurringAllowance,
+              recurringDeduction: recTotals.recurringDeduction,
+              arrearAmount,
+              taxConfig: appSettings.taxConfig,
+              pfConfig: appSettings.pfConfig,
+              latePolicyConfig: appSettings.latePolicyConfig,
+            }
+          );
+          totalBasic += emp.basicSalary;
+          totalGross += calc.grossSalary;
+          totalRegularOtHours += calc.totalRegularOtHours;
+          totalHolidayOtHours += calc.totalHolidayOtHours;
+          totalOtAmount += calc.totalOtAmount;
+          totalBonus += calc.totalBonus;
+          totalDeduction += calc.totalDeduction;
+          totalNetPayable += calc.netSalary;
+        });
+      }
 
       const roundedNet = round2(totalNetPayable);
       const netChangeFromPrev = prevNet !== null ? round2(roundedNet - prevNet) : null;
@@ -8796,7 +9107,8 @@ app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => 
         year,
         month,
         isLocked: cfg.isLocked,
-        activeWorkers: activeEmployees.length,
+        isSnapshotFrozen,
+        activeWorkers: workerCount,
         totalBasic: round2(totalBasic),
         totalGross: round2(totalGross),
         totalRegularOtHours: round2(totalRegularOtHours),
@@ -8814,6 +9126,191 @@ app.get('/api/reports/multi-month-summary', (req: AuthenticatedRequest, res) => 
   } catch (err) {
     console.error('Multi-month summary error:', err);
     res.status(500).json({error: msg('বহু-মাসের তুলনামূলক রিপোর্ট লোড করা যায়নি।', 'Failed to load multi-month comparison report.')});
+  }
+});
+
+// 7c-2. YTD / Fiscal Period Employee Tax (TDS) Summary & Certificate Data
+app.get('/api/reports/tds-ytd', (req: AuthenticatedRequest, res) => {
+  try {
+    const now = new Date();
+    const fallbackYear = now.getFullYear();
+    const rawFrom = sanitizeString(req.query.fromMonth, 10) || `${fallbackYear}-01`;
+    const rawTo = sanitizeString(req.query.toMonth, 10) || `${fallbackYear}-12`;
+    if (!isValidMonthKey(rawFrom) || !isValidMonthKey(rawTo) || rawFrom > rawTo) {
+      res.status(400).json({error: msg('সঠিক মাস-পরিসর (YYYY-MM) দিন।', 'Select a valid fromMonth and toMonth range (YYYY-MM).')});
+      return;
+    }
+
+    const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
+    const allowedDepts = getAllowedDepartmentSet(req.authUser);
+    const empById = new Map(scopedEmployees.map((e) => [e.employeeId, e]));
+    const activeEmployees = scopedEmployees.filter((e) => e.status === 'Active');
+
+    const monthRows = (db
+      .prepare('SELECT year, month, monthKey FROM month_configs WHERE monthKey >= ? AND monthKey <= ? ORDER BY year ASC, month ASC')
+      .all(rawFrom, rawTo) as Array<{year: number; month: number; monthKey: string}>);
+
+    const shifts = listShifts();
+    const appSettings = getSettings();
+    const allRecurring = listRecurringItems();
+    const allArrears = listSalaryArrears();
+
+    const byEmp = new Map<string, TdsYtdEmployeeSummary>();
+    const ensureEmpSummary = (emp: Employee) => {
+      let cur = byEmp.get(emp.employeeId);
+      if (!cur) {
+        cur = {
+          employeeId: emp.employeeId,
+          employeeName: emp.name,
+          department: emp.department,
+          designation: emp.designation,
+          joiningDate: emp.joiningDate,
+          tinNumber: emp.tinNumber || '',
+          taxZone: emp.taxZone || '',
+          totalGross: 0,
+          payrollTaxTotal: 0,
+          settlementTaxTotal: 0,
+          totalTaxDeducted: 0,
+          months: [],
+        };
+        byEmp.set(emp.employeeId, cur);
+      }
+      return cur;
+    };
+
+    const monthsIncluded: string[] = [];
+    for (const {year, month, monthKey} of monthRows) {
+      monthsIncluded.push(monthKey);
+      const cfg = getOrCreateMonthConfig(year, month);
+      const snapMap = getMonthPayrollSnapshotMap(monthKey);
+      if (snapMap.size > 0) {
+        for (const snap of snapMap.values()) {
+          const r = snap.snapshot;
+          if (allowedDepts && !allowedDepts.has(r.employee.department)) continue;
+          const summary = ensureEmpSummary(r.employee);
+          const tds = round2(r.taxDeduction || 0);
+          const gross = round2(r.grossSalary || 0);
+          const item: TdsYtdMonthItem = {
+            monthKey,
+            year,
+            month,
+            source: 'payroll',
+            grossAmount: gross,
+            taxDeduction: tds,
+            isSnapshotFrozen: true,
+          };
+          summary.months.push(item);
+          summary.totalGross = round2(summary.totalGross + gross);
+          summary.payrollTaxTotal = round2(summary.payrollTaxTotal + tds);
+          summary.totalTaxDeducted = round2(summary.totalTaxDeducted + tds);
+        }
+      } else {
+        const monthAtt = getMonthAttendance(monthKey);
+        const monthRoster = getMonthRosterEntries(monthKey);
+        const monthAdj = getMonthAdjustments(monthKey);
+        const monthLoanDedMap = getMonthLoanDeductionsMap(monthKey);
+        const attByEmp = new Map<string, AttendanceRecord[]>();
+        for (const rec of monthAtt) {
+          const list = attByEmp.get(rec.employeeId);
+          if (list) list.push(rec);
+          else attByEmp.set(rec.employeeId, [rec]);
+        }
+        const adjByEmp = new Map<string, MonthlyAdjustment>();
+        for (const adj of monthAdj) adjByEmp.set(adj.employeeId, adj);
+
+        activeEmployees.forEach((emp, idx) => {
+          const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
+          const empArrears = allArrears.filter(
+            (a) =>
+              a.employeeId === emp.employeeId &&
+              ((a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey))
+          );
+          const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+          const calc = calculateEmployeeSalary(
+            idx + 1,
+            emp,
+            cfg,
+            attByEmp.get(emp.employeeId) || [],
+            adjByEmp.get(emp.employeeId),
+            {
+              rosterEntries: monthRoster,
+              shifts,
+              loanDeduction: monthLoanDedMap.get(emp.employeeId) || 0,
+              recurringAllowance: recTotals.recurringAllowance,
+              recurringDeduction: recTotals.recurringDeduction,
+              arrearAmount,
+              taxConfig: appSettings.taxConfig,
+              pfConfig: appSettings.pfConfig,
+              latePolicyConfig: appSettings.latePolicyConfig,
+            }
+          );
+          const summary = ensureEmpSummary(emp);
+          const tds = round2(calc.taxDeduction || 0);
+          const gross = round2(calc.grossSalary || 0);
+          summary.months.push({
+            monthKey,
+            year,
+            month,
+            source: 'payroll',
+            grossAmount: gross,
+            taxDeduction: tds,
+            isSnapshotFrozen: false,
+          });
+          summary.totalGross = round2(summary.totalGross + gross);
+          summary.payrollTaxTotal = round2(summary.payrollTaxTotal + tds);
+          summary.totalTaxDeducted = round2(summary.totalTaxDeducted + tds);
+        });
+      }
+    }
+
+    // Include finalized Full & Final settlement TDS in range
+    const settlements = listSettlements().filter(
+      (st) =>
+        st.status === 'finalized' &&
+        st.settlementMonthKey >= rawFrom &&
+        st.settlementMonthKey <= rawTo &&
+        (st.taxDeduction || 0) > 0 &&
+        (!allowedDepts || allowedDepts.has(st.department))
+    );
+    for (const st of settlements) {
+      const emp = empById.get(st.employeeId);
+      if (!emp) continue;
+      const summary = ensureEmpSummary(emp);
+      const [yStr, mStr] = st.settlementMonthKey.split('-');
+      const tds = round2(st.taxDeduction || 0);
+      summary.months.push({
+        monthKey: st.settlementMonthKey,
+        year: Number(yStr) || fallbackYear,
+        month: Number(mStr) || 1,
+        source: 'settlement',
+        grossAmount: round2(st.proRataGross || 0),
+        taxDeduction: tds,
+      });
+      summary.settlementTaxTotal = round2(summary.settlementTaxTotal + tds);
+      summary.totalTaxDeducted = round2(summary.totalTaxDeducted + tds);
+    }
+
+    const employees = Array.from(byEmp.values())
+      .map((item) => ({
+        ...item,
+        months: item.months.sort((a, b) => a.monthKey.localeCompare(b.monthKey)),
+      }))
+      .sort((a, b) => b.totalTaxDeducted - a.totalTaxDeducted || a.employeeId.localeCompare(b.employeeId));
+
+    const challans = !allowedDepts
+      ? listTdsChallans().filter((tc) => tc.monthKey >= rawFrom && tc.monthKey <= rawTo)
+      : [];
+
+    res.json({
+      fromMonth: rawFrom,
+      toMonth: rawTo,
+      monthsIncluded,
+      employees,
+      challans,
+    });
+  } catch (err) {
+    console.error('TDS YTD summary error:', err);
+    res.status(500).json({error: msg('বাৎসরিক TDS রিপোর্ট লোড করা যায়নি।', 'Failed to load YTD TDS report.')});
   }
 });
 
@@ -9238,12 +9735,18 @@ app.get('/api/backup', requireReauth(), (_req, res) => {
     const recurringItems = db.prepare('SELECT * FROM employee_recurring_items ORDER BY id ASC').all();
     const salaryArrears = db.prepare('SELECT * FROM salary_arrears ORDER BY id ASC').all();
     const pfLedger = db.prepare('SELECT * FROM pf_ledger ORDER BY id ASC').all();
+    const tdsChallans = db.prepare('SELECT * FROM tds_challans ORDER BY id ASC').all();
+    const monthlyPayrollSnapshots = db.prepare('SELECT * FROM monthly_payroll_snapshots ORDER BY id ASC').all();
     const employeeDocuments = db.prepare('SELECT * FROM employee_documents ORDER BY id ASC').all();
+    const employeeDocumentBlobs = collectEmployeeDocumentBlobs().map((b) => ({
+      storedFilename: b.storedFilename,
+      contentBase64: b.content.toString('base64'),
+    }));
     const auditLogs = db.prepare('SELECT * FROM audit_logs').all();
 
     res.json({
       app: 'Garments Payroll Management System BD',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       data: {
         settings,
@@ -9270,7 +9773,10 @@ app.get('/api/backup', requireReauth(), (_req, res) => {
         recurringItems,
         salaryArrears,
         pfLedger,
+        tdsChallans,
+        monthlyPayrollSnapshots,
         employeeDocuments,
+        employeeDocumentBlobs,
         auditLogs,
       },
     });
@@ -9358,6 +9864,7 @@ app.post(
 app.post(
   '/api/restore',
   requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
+  express.json({limit: '100mb'}),
   (req: AuthenticatedRequest, res) => {
     try {
       const payload = req.body as {
@@ -9431,28 +9938,32 @@ app.post(
 );
 
 // 8B-2. Clean Install Onboarding & Standalone demo.db Showcase Loader
-app.post('/api/system/onboarding/load-demo', (req: AuthenticatedRequest, res) => {
-  try {
-    const result = loadDemoDatabase(req.authUser?.username || '');
-    res.json({
-      success: true,
-      restoredEmployees: result.restoredEmployees,
-      summary: getDatabaseResetSummary(),
-      message: msg(
-        `demo.db থেকে ${result.restoredEmployees} জন কর্মী ও সম্পূর্ণ ডেমো ডাটা সফলভাবে লোড হয়েছে।`,
-        `Loaded ${result.restoredEmployees} employees & complete demo showcase from demo.db (user accounts preserved).`
-      ),
-    });
-  } catch (err) {
-    console.error('Load demo.db error:', err);
-    res.status(500).json({
-      error:
-        err instanceof Error
-          ? err.message
-          : msg('demo.db থেকে ডেমো ডাটা লোড করতে ব্যর্থ হয়েছে।', 'Failed to load demo showcase from demo.db.'),
-    });
+app.post(
+  '/api/system/onboarding/load-demo',
+  requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
+  (req: AuthenticatedRequest, res) => {
+    try {
+      const result = loadDemoDatabase(req.authUser?.username || '');
+      res.json({
+        success: true,
+        restoredEmployees: result.restoredEmployees,
+        summary: getDatabaseResetSummary(),
+        message: msg(
+          `demo.db থেকে ${result.restoredEmployees} জন কর্মী ও সম্পূর্ণ ডেমো ডাটা সফলভাবে লোড হয়েছে।`,
+          `Loaded ${result.restoredEmployees} employees & complete demo showcase from demo.db (user accounts preserved).`
+        ),
+      });
+    } catch (err) {
+      console.error('Load demo.db error:', err);
+      res.status(500).json({
+        error: msg(
+          'demo.db থেকে ডেমো ডাটা লোড করতে ব্যর্থ হয়েছে।',
+          'Failed to load demo showcase from demo.db.'
+        ),
+      });
+    }
   }
-});
+);
 
 app.post('/api/system/onboarding/skip', (req: AuthenticatedRequest, res) => {
   try {
@@ -9552,13 +10063,13 @@ app.post('/api/attendance/import-punch', (req: AuthenticatedRequest, res) => {
       return;
     }
 
-    const [yStr, mStr] = monthKey.split('-');
-    const year = Number(yStr);
-    const month = Number(mStr);
-    if (!Number.isInteger(year) || !Number.isInteger(month)) {
+    if (!isValidMonthKey(monthKey)) {
       res.status(400).json({error: msg('অবৈধ মাস কী।', 'Invalid month key.')});
       return;
     }
+    const [yStr, mStr] = monthKey.split('-');
+    const year = Number(yStr);
+    const month = Number(mStr);
 
     const cfg = getOrCreateMonthConfig(year, month);
     const totalDays = getDaysInMonth(year, month);
@@ -9816,6 +10327,65 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    // Serve gzip-compressed static JS/CSS/HTML/SVG when client accepts gzip
+    app.use((req, res, next) => {
+      if (
+        (req.method !== 'GET' && req.method !== 'HEAD') ||
+        req.path.startsWith('/api/') ||
+        !/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
+      ) {
+        next();
+        return;
+      }
+      const ext = path.extname(req.path).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        '.js': 'application/javascript; charset=utf-8',
+        '.css': 'text/css; charset=utf-8',
+        '.html': 'text/html; charset=utf-8',
+        '.svg': 'image/svg+xml; charset=utf-8',
+        '.json': 'application/json; charset=utf-8',
+      };
+      const mime = mimeMap[ext];
+      if (!mime) {
+        next();
+        return;
+      }
+      const candidate = path.resolve(distPath, `.${req.path}`);
+      if (!candidate.startsWith(distPath + path.sep)) {
+        next();
+        return;
+      }
+      try {
+        const stat = fs.statSync(candidate);
+        if (!stat.isFile() || stat.size < 1024) {
+          next();
+          return;
+        }
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        if (req.path.startsWith('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+        const readStream = fs.createReadStream(candidate);
+        const gzipStream = zlib.createGzip({level: 6});
+        const onStreamErr = () => {
+          readStream.destroy();
+          gzipStream.destroy();
+          if (!res.headersSent) {
+            next();
+          } else {
+            res.end();
+          }
+        };
+        readStream.on('error', onStreamErr);
+        gzipStream.on('error', onStreamErr);
+        readStream.pipe(gzipStream).pipe(res);
+        return;
+      } catch {
+        next();
+      }
+    });
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));

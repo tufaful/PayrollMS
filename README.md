@@ -2,90 +2,102 @@
 
 # Corporate HR, Attendance & Payroll Management System
 
-A complete, ready-to-use HR, attendance, and payroll management platform designed for factories, corporate offices, and multi-department organizations. Manage the entire employee lifecycle in one place—from biometric punch imports and shift rostering to overtime, bonuses, monthly salary sheets, Bank & MFS salary disbursement, official Bank Advice letters, and role-based team access.
+A simple, complete HR, attendance, and payroll software for factories, offices, and multi-department companies. Keep everything in one place—employee records, daily attendance, biometric machine logs, shift rosters, leaves, overtime, bonuses, loans, salary sheets, payslips, Bank & MFS payments, and official Bank Advice letters.
 
-**Bilingual Workspace:** Switch seamlessly between **English** and **বাংলা (Bengali)** across screens, payslips, and reports.
+**Two Languages Included:** Switch anytime between **English** and **বাংলা (Bengali)** on every screen, payslip, and report.
 
-[User Guide — English](doc/USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা](doc/USER_GUIDE_BN.md) · [Installation Guide](doc/INSTALL.md) · [Screenshots](#2-application-screenshots)
+[User Guide — English](doc/USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা](doc/USER_GUIDE_BN.md) · [Setup Guide](doc/INSTALL.md) · [Screenshots](#2-application-screenshots)
 
 </div>
 
 ---
 
-## Documentation Quick Links
+## Where Should I Start?
 
-- **For Operators, HR & Accounts Teams (User Handbooks):**
-  - **[Complete User Handbook — English Edition (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)** *(A-to-Z step-by-step book with chapter directory)*
-  - **[ব্যবহারকারীর পূর্ণাঙ্গ গাইড — বাংলা সংস্করণ (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)** *(সহজ বাংলায় অধ্যায়ভিত্তিক এ-টু-জেড বই)*
-- **For Administrators & IT Setup:** Follow the **[Installation & Deployment Guide (doc/INSTALL.md)](doc/INSTALL.md)** for local setup, Office LAN access, Docker, or Linux server deployment.
+- **For Business Owners, HR, Accounts & Supervisors:**
+  - **[English User Guide (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)** — Easy step-by-step handbook from day one to monthly closing.
+  - **[বাংলা ব্যবহারকারীর গাইড (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)** — সহজ বাংলায় ধাপে ধাপে পুরো ব্যবহার নির্দেশিকা।
+- **For Setting Up the Software:** Follow the **[Setup Guide (doc/INSTALL.md)](doc/INSTALL.md)** to run it on your office computer, local network, or server.
 
 ---
 
-## Table of Contents
+## Contents
 
-- [1. What You Can Do With This Software](#1-what-you-can-do-with-this-software)
-  - [Clean Installation & Instant Demo Showcase (`demo.db`)](#clean-installation--instant-demo-showcase-demodb)
-- [2. Application Screenshots](#2-application-screenshots)
-- [3. Included Sample Files](#3-included-sample-files)
-- [4. Security, Access Control & Data Safety](#4-security-access-control--data-safety)
-- [5. Installation & Support](#5-installation--support)
+- [1. What This Software Helps You Do](#1-what-this-software-helps-you-do)
+  - [Start Clean or Try Ready-Made Demo Data](#start-clean-or-try-ready-made-demo-data)
+- [2. Screenshots](#2-screenshots)
+- [3. Sample Files Included](#3-sample-files-included)
+- [4. Privacy, Team Access & Safety](#4-privacy-team-access--safety)
+- [5. Setup & Help](#5-setup--help)
 - [6. License](#6-license)
 
 ---
 
-## 1. What You Can Do With This Software
+## 1. What This Software Helps You Do
 
-### Clean Installation & Instant Demo Showcase (`demo.db`)
-The software starts cleanly with **zero pre-filled sample employees** so your real production workspace is never mixed with test records.
-When an Administrator signs in for the first time, a **Clean Installation Setup** pop-up offers two choices:
-1. **Load Demo Showcase (`demo.db`):** Instantly loads a realistic 100-employee garment/corporate demonstration dataset—including company branding and logo, Bank Advice signatories, 3 company Bank/MFS payroll accounts, custom payment methods, a custom role, a completed & locked month (November 2026 — 100% Paid), and an active month (December 2026 — partial Paid).
-2. **Skip & Start Fresh Clean:** Begin immediately with an empty employee roster while keeping ready-to-use default departments, salary grades, shifts, and payroll settings.
+### Start Clean or Try Ready-Made Demo Data
+When you install the software, it starts **completely empty** with no fake employees, so your real company records stay clean.
 
-> **Switch Anytime:** You can load `demo.db` or clear everything back cleanly via **Reset to Clean Defaults** anytime under **Backup & Restore**—without affecting user login accounts.
+The first time the Administrator logs in, a simple welcome window gives two choices:
+1. **Load Demo Data (`demo.db`):** Loads a ready-made sample company (**Apex Knitwear & Apparel Ltd.**) with **100 sample employees**, a company logo, 3 company Bank/MFS accounts, Bank Advice signatories, custom payment method & role, two full months of payroll (**November 2026 — locked & fully paid**, **December 2026 — open & partially paid**), plus sample **leaves, loans with monthly installments, recurring allowances/deductions, arrears, increments/promotions, Provident Fund records, Full & Final settlements, and 6 sample PDF documents**. This is ideal for exploring the software or training staff.
+2. **Skip & Start Fresh:** Starts with zero employees while keeping ready-to-use default departments, shifts, and salary grades so you can enter your own company right away.
 
----
-
-### 1.1 Executive Dashboard
-- Switch instantly between **Daily Overview** and **Monthly Payroll** views.
-- Monitor active headcount, daily presence/absence/late rates, net payroll totals, overtime costs, department breakdowns, and attendance alerts at a glance.
-- Click any alert or employee row to open the full **Employee Profile Overlay** immediately.
-
-### 1.2 Employee Directory & Master Setup
-- Manage **Workers**, **Staff**, and **Officers** in either a structured **Table** or **Card** layout with quick department, category, and status filters.
-- Maintain complete records: Employee ID, biometric punch card ID, NID, contact details, address, emergency contact, nominee info, joining date, profile photo, and structured **Bank / MFS payment details** (Bank Transfer, bKash, Nagad, Rocket, Cash in Hand, or custom methods) with privacy masking toggles.
-- Import entire staff rosters via **Excel/CSV templates** or export clean directories in one click.
-- Configure **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including one-click restoration of standard Gazette 2023 RMG wage structures).
-- **Fast Paginated Data Tables:** All major tables (Employees, Attendance, In-Out, Roster, Staff Attendance, OT, Bonuses, Salary Sheet, Payslips, Reports, and Disbursement) smoothly display **25 rows per page** by default (`25 / 50 / 100 / All` options) while preserving full-dataset Excel/CSV/PDF exports and bulk actions.
-
-### 1.3 Daily Attendance, Shift Rosters & Biometric Imports
-- Track daily status codes: **Present (`P`)**, **Absent (`A`)**, **Half-Day (`H`)**, **Weekly Off (`W`)**, **Paid Leave (`L`)**, and **Government Holiday (`G`)**, along with check-in/out times, late minutes, early-out tracking, and overtime hours.
-- **Overnight / Night Shifts:** Configure cross-day night shifts with automatic night-shift allowance synchronization from the **Shift Roster**. *(Syncing weekly off-days preserves existing `G` holidays and `L` approved leaves.)*
-- **Direct Biometric Machine Support:** Import USB punch logs directly from **ZKTeco (`1_attlog.dat` / `.txt` / `.log`)**, **AttendGate Daily/ERP CSV**, and **Excel/ZKBioTime spreadsheets (`.xlsx`, `.xls`, `.csv`)**—automatically pairing overnight check-ins/outs and calculating late minutes, regular OT, and holiday OT.
-
-### 1.4 Overtime, Bonuses, Salary Sheet & Payslips
-- **Flexible OT & Payable-Day Rules:** Choose **Fixed OT Rate** or **Basic-Based (`Basic ÷ 208 × 2`)** formulas, holiday OT rules, and `Fixed 30 Days`, `Calendar Days`, `Working Days`, or `Custom` payable-day policies.
-- **Bulk & Individual Adjustments:** Add extra regular/holiday OT hours, automated or overridden **Attendance Bonuses**, **Festival/Production Bonuses**, **Night Allowances**, and itemized **Other Deductions** (with reason notes).
-- **Salary Sheet & Printable Payslips:** Review the full monthly **Salary Sheet**, lock finalized months to prevent accidental edits, and print or save PDF **Salary Slips** showing each employee's itemized earnings, deductions, and live **Paid / Unpaid** disbursement status.
-
-### 1.5 Banking, MFS Disbursement & Bank Advice Letters
-- Configure custom payment channels and manage your company's **Payroll Bank & MFS Source Accounts** under **Settings → Banking & Payment**, along with **Bank Advice Signatories** (`Prepared By`, `Checked By`, `Authorized By`).
-- Open **Reports → Bank & MFS Disbursement** to filter salaries by payment channel or status, generate ready-to-print **A4 Bank Advice Letters (PDF)** with your logo and grand total in words, export clean **Bank/MFS Excel sheets**, and mark salaries **Paid / Unpaid** (with payment date, source account, and transaction reference—even after a payroll month is locked).
-
-### 1.6 Reports & Multi-Sheet Exports
-- Access **14 specialized reports**, including Executive Top Sheet, Monthly Salary Register, Category/Department/Line/Shift/Grade breakdowns, Attendance/OT/Bonus/Deduction reports, Compliance Audit (underage, missing NID/nominee, excessive OT alerts), Multi-Month Comparison, and Employee Salary History.
-- Export single reports as **Excel (`.xlsx`)**, **CSV**, or **PDF**, or download an **All-Reports Multi-Sheet Workbook (`.xlsx`)** in one click.
+> **Change Anytime:** You can load the demo data or clear it back to a fresh start anytime under **Backup & Restore**. Your login accounts and passwords stay safe.
 
 ---
 
-## 2. Application Screenshots
+### 1.1 Dashboard (Daily & Monthly Overview)
+- Switch between **Daily View** (who is present, absent, late, or on leave today) and **Monthly View** (total staff, overtime hours, bonuses, deductions, and total salary to pay).
+- View simple charts by department and shift.
+- Click any employee's name in an alert or list to open their full profile right away.
 
-### 1. Executive Dashboard
+### 1.2 Employees & Personal Documents
+- Manage **Workers**, **Staff**, and **Officers** in either a **Table** or **Card** view with easy search and filters.
+- Save complete employee details: Employee ID, biometric punch ID, phone, NID, e-TIN, PF member ID, address, emergency contact, nominee, joining date, photo, and **Bank / MFS payment details** (Bank Transfer, bKash, Nagad, Rocket, Cash, or your own custom payment methods). Account numbers can be hidden or shown with one click.
+- **Employee Documents:** Upload, preview, and download each employee's documents (such as NID copies, contracts, appointment letters, or certificates) in **PDF, JPG, PNG, or WebP** format (up to **5 MB** per file).
+- **Import & Export:** Upload many employees at once using an Excel template, or export your staff list in one click.
+- **Company Setup:** Easily manage **Departments**, **Designations**, **Shifts & Schedules**, and **Salary Grades** (including a one-click button for standard Bangladesh RMG Gazette 2023 salary grades).
+- **Easy Viewing:** Long lists show **25 rows per page** by default (you can switch to `50`, `100`, or `All`). Exports and bulk updates always include every matching employee, not just the page you see.
+
+### 1.3 Daily Attendance, Shift Rosters, Leaves & Biometric Machines
+- Use simple attendance codes: **Present (`P`)**, **Absent (`A`)**, **Half-Day (`H`)**, **Weekly Off (`W`)**, **Paid Leave (`L`)**, and **Government Holiday (`G`)**, along with check-in/out times, late minutes, and overtime hours.
+- **Night Shifts:** Support overnight shifts and automatically calculate night-shift allowances from the **Shift Roster**. Updating weekly off-days keeps existing holidays (`G`) and approved leaves (`L`) safe.
+- **Biometric Machine Upload:** Import punch files directly from **ZKTeco (`1_attlog.dat` / `.txt` / `.log`)**, **AttendGate CSV**, and **Excel / ZKBioTime spreadsheets**. Night-shift check-ins and check-outs, late minutes, and overtime are calculated for you automatically.
+- **Leave Management:** Create custom leave types, set yearly leave quotas and opening balances, preview leave days (excluding holidays/weekends), and approve or reject requests synced directly with attendance.
+
+### 1.4 Overtime, Bonuses, Loans, Increments, Tax/PF & Final Settlement
+- **Flexible Overtime & Salary Rules:** Choose **Fixed Rate** or **Basic-Based (`Basic ÷ 208 × 2`)** overtime, holiday overtime rules, and how monthly payable days are counted (`Fixed 30 Days`, `Calendar Days`, `Working Days`, or `Custom`).
+- **Tax, Provident Fund & Late Policy:** Turn on and adjust monthly **Income Tax (TDS)** slabs, **Provident Fund (PF)** employee and company shares (with a full ledger), **Late Penalty** rules, and **Recurring Allowances / Deductions** for specific month ranges.
+- **Advances & Loans (EMI):** Record employee advances or loans and let monthly installments deduct automatically from the salary sheet. You can also pause, resume, or log manual repayments.
+- **Increments, Promotions & Arrears:** Record salary increases or promotions today or schedule them for a future date. Calculate and add back-dated **Salary Arrears** when needed.
+- **Full & Final Settlement (F&F):** Prepare final payout calculations when an employee resigns, retires, or leaves—including unpaid salary, leave encashment, notice pay, gratuity, loan recovery, and PF payout.
+- **Bonuses & Deductions:** Manage Attendance Bonus, Night Allowance, Festival/Production/Other Bonuses, and Other Deductions (with short reason notes) individually or for many employees at once.
+- **Salary Sheet & Payslips:** Review the complete monthly **Salary Sheet**, lock the month once approved, and print or save neat PDF **Salary Slips** showing whether each salary is **Paid** or **Unpaid**.
+
+### 1.5 Bank & MFS Salary Payments & Bank Advice Letters
+- Set up your company's own **Payroll Bank & MFS Accounts** and **Bank Advice Signatories** (`Prepared By`, `Checked By`, `Authorized By`) under **Settings → Banking & Payment**.
+- Open **Reports → Bank & MFS Disbursement** to filter salaries by payment method or payment status, download bank-ready **Excel sheets**, print official **A4 Bank Advice Letters (PDF)** with your logo and grand total in words, and mark employees **Paid** or **Unpaid** (with date and reference number—even after the month is locked).
+
+### 1.6 27 Ready-Made Reports
+All **27 reports** are grouped clearly into 4 sections:
+- **Payroll (11):** Executive Top Sheet, Monthly Salary, Bank & MFS Disbursement, Paid & Unpaid Check, By Category, By Department, Line/Shift/Grade, Location & Manager Costing, Recurring Items & Arrears, Multi-Month Comparison, and Employee Salary History.
+- **Attendance & Leave (5):** Attendance Report, Overtime (OT), OT Eligibility / Night & Late Summary, Bonus Report, and Leave Register.
+- **Tax, PF & Deductions (4):** Deduction Report, Provident Fund Ledger, TDS & e-TIN Statement, and Loan & Advance Ledger.
+- **HR, Documents & Checks (7):** Increment & Promotion History, Full & Final Settlements, Probation & Contract Tracker, Missing Documents & Profile Check, Joiners/Leavers & Turnover, Compliance Check, and Employee Directory.
+
+Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or export **all reports at once** into one multi-sheet Excel file.
+
+---
+
+## 2. Screenshots
+
+### 1. Dashboard
 ![Executive Dashboard](assets/screenshots/dashboard.png)
 
-### 2. Employee Management & Onboarding
+### 2. Employee Management
 ![Employee Management](assets/screenshots/employees.png)
 
-### 3. Daily Attendance & Biometric Punch Import
+### 3. Daily Attendance & Biometric Import
 ![Attendance Management](assets/screenshots/attendance.png)
 
 ### 4. Overtime (OT) Management
@@ -97,19 +109,19 @@ When an Administrator signs in for the first time, a **Clean Installation Setup*
 ### 6. Monthly Salary Sheet
 ![Salary Sheet](assets/screenshots/salary-sheet.png)
 
-### 7. Individual Payslip Generation
+### 7. Salary Slip (Payslip)
 ![Salary Slip](assets/screenshots/salary-slip.png)
 
-### 8. Reports & Multi-Sheet Exports
+### 8. Reports & Exports
 ![Reports Workspace](assets/screenshots/reports.png)
 
 ### 9. Bank & MFS Disbursement & Bank Advice
 ![Bank and MFS Disbursement](assets/screenshots/disbursement.png)
 
-### 10. System Settings & Configuration
+### 10. System Settings
 ![Settings View](assets/screenshots/settings.png)
 
-### 11. Banking, Custom Payment Methods & Company Accounts
+### 11. Banking, Payment Methods & Company Accounts
 ![Banking and Payment Settings](assets/screenshots/settings-banking.png)
 
 ### 12. Backup, Restore & Data Reset
@@ -117,39 +129,40 @@ When an Administrator signs in for the first time, a **Clean Installation Setup*
 
 ---
 
-## 3. Included Sample Files
+## 3. Sample Files Included
 
-Ready-to-use files in `samples/` let you explore and test the platform safely:
-- **`samples/demo.db`** — Standalone 100-employee multi-month showcase database loaded via the **Clean Install** pop-up or **Backup & Restore → Load Demo Showcase (`demo.db`)**.
-- **`samples/1_attlog.dat`** — Sample ZKTeco biometric USB punch log for testing attendance imports.
-
----
-
-## 4. Security, Access Control & Data Safety
-
-- **Role-Based Team Access (RBAC):** Start with built-in **Admin**, **HR**, and **Accounts** roles or create unlimited custom roles with `None / View / Manage` permissions across 9 modules—plus optional **Department Scoping** so supervisors only access their assigned floors/departments.
-- **Optional Two-Factor Authentication (2FA):** Any Admin or staff account can enable TOTP authenticator 2FA via QR code (`Account Security` modal) with **8 single-use backup recovery codes** (`XXXX-XXXX`), plus Admin-assisted **Reset 2FA** in the Users Directory if a device is lost.
-- **Admin-Configurable Idle Auto-Logout:** Configure inactivity timeouts (`Disabled` or `5 / 10 / 15 / 30 / 60` minutes; default `15` minutes) under **Settings → Company & Preferences**, with a **60-second countdown warning** before signing inactive operators out automatically.
-- **Sensitive Action Re-Authentication:** High-risk actions—locking/unlocking payroll months, Bank & MFS disbursements and Bank Advice generation, creating/modifying users, roles, or 2FA resets, and database backups, restores, or factory/custom resets—require confirming your current password (and 2FA code if enabled), with fresh single-use enforcement for destructive restore/reset operations.
-- **Account & Session Controls:** Includes strong password rules, automatic failed-login/2FA lockout protection, remote active-session management, forced password resets, and a complete **Login History & Security Audit Log** (covering sign-ins, 2FA events, idle logouts, and re-authentication checks).
-- **Safe Server-Side Storage & Backups:** All records are stored persistently on the server rather than temporary browser storage. Download full **`.db`** snapshots or portable **`.json`** backups anytime, restore in **Full Replace** or **Replace & Merge** mode, or use **Custom Data Reset** (which automatically downloads a verified `.db` backup before clearing selected data).
-- **Multi-User Live Sync:** Multiple operators working at the same time automatically receive updates every 15 seconds without manual page refreshes.
+Inside the `samples/` folder, two ready-to-use files help you test everything safely:
+- **`samples/demo.db`** — Full 100-employee sample company loaded automatically when you click **Load Demo Data (`demo.db`)**.
+- **`samples/1_attlog.dat`** — Sample ZKTeco biometric attendance file for practicing punch uploads.
 
 ---
 
-## 5. Installation & Support
+## 4. Privacy, Team Access & Safety
 
-Requires **Node.js `22.5+`** (or **Docker**) on a host with persistent disk storage.
+- **Team Roles & Permissions:** Start with **Admin**, **HR**, and **Accounts**, or create custom roles with `No Access`, `View Only`, or `Full Manage` permissions across **15 sections** (`Dashboard`, `Employees`, `Attendance`, `Leaves`, `Overtime`, `Bonus`, `Loans`, `Increments`, `Settlements`, `Payroll`, `Reports`, `Organization`, `System`, `Users & Security`, `Backup`). You can also limit a user to specific departments, and sensitive details (phone, NID, bank numbers, salary) are hidden automatically if their role does not allow viewing them.
+- **Stay Logged In Safely:** Refreshing the page does not log you out, and your browser's Back and Forward buttons work naturally across pages and payslips.
+- **Optional Two-Step Login (2FA):** Any user can add an extra layer of security using a phone authenticator app (like Google Authenticator) and save **8 backup recovery codes** in case they lose their phone. Each 6-digit code works only once. Admins can reset 2FA for a team member if needed.
+- **Auto-Logout When Idle:** Admins can choose how long an unattended computer stays logged in (default **15 minutes**, or `5 / 10 / 30 / 60` minutes, or turned off), with a **60-second warning** before signing out.
+- **Password Check Before Important Actions:** Locking or unlocking a month, paying salaries, printing Bank Advice letters, managing users or roles, taking backups, restoring data, resetting data, or loading demo data asks you to confirm your password (and 2FA code if turned on) so nobody else can do it from your desk.
+- **Account Protection & Activity History:** Too many wrong login attempts temporarily lock an account (an Admin can unlock it anytime). Admins can also sign out active devices remotely and view a full history of logins and important changes.
+- **Safe Backups With Documents Included:** All company data stays saved safely on your server or host computer. Download a **`.db`** or **`.json`** backup anytime—**both include all uploaded employee documents**—and restore them either completely or by merging with newer records.
+- **Automatic Live Updates:** When several people work at the same time, updates appear automatically on everyone's screen every 15 seconds.
 
-👉 **[Follow the Complete Installation & Deployment Guide (doc/INSTALL.md)](doc/INSTALL.md)**  
-👉 **[Read the English User Handbook (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)**  
-👉 **[বাংলা ব্যবহারকারীর বই পড়ুন (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)**
+---
+
+## 5. Setup & Help
+
+For installation on a home/office computer, company network, Docker, or server (requires **Node.js `22.5+`** or **Docker**):
+
+👉 **[Read the Setup Guide (doc/INSTALL.md)](doc/INSTALL.md)**  
+👉 **[Read the English User Guide (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)**  
+👉 **[বাংলা ব্যবহারকারীর গাইড পড়ুন (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)**
 
 ---
 
 ## 6. License
 
-This project is licensed under the **GNU General Public License v3.0 (GPLv3)** — see the [LICENSE](LICENSE) file for the full license text.
+This project is licensed under the **GNU General Public License v3.0 (GPLv3)** — see the [LICENSE](LICENSE) file for details.
 
 ```text
 Copyright (C) 2026 Tufaful Ambia

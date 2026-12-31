@@ -50,6 +50,8 @@ interface DailyInOutSheetProps {
   shifts: ShiftDefinition[];
   rosterEntries: RosterEntry[];
   readOnly?: boolean;
+  initialSearch?: string;
+  deepLinkNonce?: number;
   onRefresh: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -81,6 +83,8 @@ export default function DailyInOutSheet({
   shifts,
   rosterEntries,
   readOnly = false,
+  initialSearch,
+  deepLinkNonce,
   onRefresh,
   onOpenEmployeeProfile,
 }: DailyInOutSheetProps) {
@@ -99,10 +103,16 @@ export default function DailyInOutSheet({
   );
   const [pendingDayConfirm, setPendingDayConfirm] = useState<number | null>(null);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => initialSearch || '');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [lateFilter, setLateFilter] = useState<LateFilterMode>('ALL');
+
+  useEffect(() => {
+    if (deepLinkNonce && initialSearch !== undefined) {
+      setSearch(initialSearch);
+    }
+  }, [deepLinkNonce, initialSearch]);
 
   const [drafts, setDrafts] = useState<Record<string, SheetDraftRow>>({});
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());

@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
@@ -19,6 +19,7 @@ import {
   round2,
   type AppSettings,
   type CalculatedSalaryRow,
+  type EmployeeModuleDeepLink,
   type MonthConfig,
   type MonthlyAdjustment,
   type RosterEntry,
@@ -65,6 +66,7 @@ interface BonusManagementViewProps {
   shifts?: ShiftDefinition[];
   rosterEntries?: RosterEntry[];
   canManage?: boolean;
+  deepLink?: EmployeeModuleDeepLink | null;
   onRefresh: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -141,6 +143,7 @@ export default function BonusManagementView({
   shifts = [],
   rosterEntries = [],
   canManage = true,
+  deepLink = null,
   onRefresh,
   onOpenEmployeeProfile,
 }: BonusManagementViewProps) {
@@ -153,6 +156,11 @@ export default function BonusManagementView({
   );
 
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'bonus' || !deepLink.employeeId) return;
+    setFilters((prev) => ({...prev, search: deepLink.employeeId}));
+  }, [deepLink]);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [modalError, setModalError] = useState('');

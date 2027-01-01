@@ -6,24 +6,41 @@ import type {Request, Response} from 'express';
 import {
   createGzipMiddleware,
   getEmployeeVisibilityForUser,
+  isCookieCsrfOriginAllowed,
   isValidMonthKey,
   isValidUsername,
+  isValidYmdDate,
   normalizeRoleSlug,
+  parseValidYear,
   redactEmployeeByPermissions,
   sanitizeImageDataUrl,
+  validateDisbursementPaidAmount,
+  validateLoanStatusTransition,
+  validateRecurringMonthWindow,
+  validateSettlementAmounts,
 } from '../server/httpHelpers.ts';
-import {createRbacMiddleware, getRequiredChecksForRoute} from '../server/rbac.ts';
+import {
+  createRbacMiddleware,
+  getBootstrapAuditLogAccess,
+  getRequiredChecksForRoute,
+  isDepartmentScopeCovered,
+} from '../server/rbac.ts';
 import {
   clearAuthFailures,
   isAuthRateLimited,
   recordAuthFailure,
   securityHeadersMiddleware,
 } from '../server/security.ts';
+import {buildSessionCookieHeader, isSecureCookieRequest} from '../server/auth.ts';
+import {findDisallowedAdjustmentModification} from '../server/routes/payrollMonth.ts';
+import {resolveEmployeeForHistoricalMonth} from '../server/routes/reports.ts';
 import {
   EMPTY_PERMISSIONS,
   FULL_ADMIN_PERMISSIONS,
   type AuthUser,
   type Employee,
+  type EmployeeIncrementRecord,
+  type MonthlyAdjustment,
 } from '../src/shared/payrollEngine.ts';
 
 function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
@@ -131,6 +148,26 @@ describe('security headers & auth rate limiter', () => {
     clearAuthFailures(ip);
     assert.equal(isAuthRateLimited(ip, t0).limited, false);
   });
+
+  it('builds adaptive session cookies for plain HTTP LAN and HTTPS proxy origins', () => {
+    const httpReq = {secure: false, headers: {}} as unknown as Request;
+    const httpsProxyReq = {
+      secure: false,
+      headers: {'x-forwarded-proto': 'https, http'},
+    } as unknown as Request;
+    const tlsReq = {secure: true, headers: {}} as unknown as Request;
+
+    assert.equal(isSecureCookieRequest(httpReq), false);
+    assert.equal(isSecureCookieRequest(httpsProxyReq), true);
+    assert.equal(isSecureCookieRequest(tlsReq), true);
+
+    const lanCookie = buildSessionCookieHeader('tok1', false, 3600);
+    assert.match(lanCookie, /HttpOnly; SameSite=Lax; Max-Age=3600$/);
+    assert.doesNotMatch(lanCookie, /\bSecure\b/);
+
+    const secureCookie = buildSessionCookieHeader('tok1', true, 3600);
+    assert.match(secureCookie, /HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=3600$/);
+  });
 });
 
 describe('RBAC route matrix & middleware', () => {
@@ -149,6 +186,12 @@ describe('RBAC route matrix & middleware', () => {
   it('denies unknown routes by default unless user has system:manage', () => {
     assert.deepEqual(getRequiredChecksForRoute('POST', '/some-new-admin-route'), [
       {module: 'system', level: 'manage'},
+    ]);
+  });
+
+  it('restricts salary disbursement batch updates strictly to payroll:manage', () => {
+    assert.deepEqual(getRequiredChecksForRoute('PUT', '/disbursements/batch'), [
+      {module: 'payroll', level: 'manage'},
     ]);
   });
 
@@ -188,8 +231,213 @@ describe('RBAC route matrix & middleware', () => {
     const employeesViewer = makeUser({
       permissions: {...EMPTY_PERMISSIONS, employees: 'view'},
     });
+    assert.equal(run(undefined, 'GET', '/employees/paged').status, 401);
+    assert.equal(run(employeesViewer, 'GET', '/employees/paged').nextCalled, true);
+    assert.equal(run(employeesViewer, 'GET', '/roster/paged').status, 403);
+    assert.equal(run(employeesViewer, 'GET', '/attendance/paged').status, 403);
+    const attendanceViewer = makeUser({
+      permissions: {...EMPTY_PERMISSIONS, attendance: 'view'},
+    });
+    assert.equal(run(undefined, 'GET', '/roster/paged').status, 401);
+    assert.equal(run(undefined, 'GET', '/attendance/paged').status, 401);
+    assert.equal(run(undefined, 'GET', '/salary/paged').status, 401);
+    assert.equal(run(attendanceViewer, 'GET', '/roster/paged').nextCalled, true);
+    assert.equal(run(attendanceViewer, 'GET', '/attendance/paged').nextCalled, true);
+    assert.equal(run(attendanceViewer, 'GET', '/salary/paged').status, 403);
+    assert.equal(run(attendanceViewer, 'PUT', '/roster/bulk').status, 403);
+    const payrollViewer = makeUser({
+      permissions: {...EMPTY_PERMISSIONS, payroll: 'view'},
+    });
+    assert.equal(run(payrollViewer, 'GET', '/salary/paged').nextCalled, true);
+    assert.equal(run(reportsOnly, 'GET', '/salary/paged').nextCalled, true);
     assert.equal(run(employeesViewer, 'GET', '/employee-documents/5/download').nextCalled, true);
     assert.equal(run(employeesViewer, 'DELETE', '/employee-documents/5').status, 403);
+  });
+
+  it('prevents department-restricted managers from escalating to all or foreign departments', () => {
+    const scope = new Set(['sewing', 'finishing']);
+    assert.equal(isDepartmentScopeCovered(null, []), true);
+    assert.equal(isDepartmentScopeCovered(null, ['Cutting']), true);
+    assert.equal(isDepartmentScopeCovered(scope, []), false);
+    assert.equal(isDepartmentScopeCovered(scope, ['Sewing']), true);
+    assert.equal(isDepartmentScopeCovered(scope, [' sewing ', 'FINISHING']), true);
+    assert.equal(isDepartmentScopeCovered(scope, ['Sewing', 'Cutting']), false);
+    assert.equal(isDepartmentScopeCovered(scope, ['   ']), false);
+    assert.equal(isDepartmentScopeCovered(new Set(), ['Sewing']), false);
+  });
+
+  it('gates bootstrap audit log visibility by department scope and role permissions', () => {
+    const admin = makeUser({role: 'admin', permissions: {...FULL_ADMIN_PERMISSIONS}});
+    const secManager = makeUser({
+      permissions: {...EMPTY_PERMISSIONS, users_security: 'manage'},
+    });
+    const hrManager = makeUser({
+      permissions: {...EMPTY_PERMISSIONS, reports: 'view'},
+    });
+    const payrollManager = makeUser({
+      permissions: {...EMPTY_PERMISSIONS, payroll: 'manage'},
+    });
+    const attendanceOnly = makeUser({
+      permissions: {...EMPTY_PERMISSIONS, attendance: 'view'},
+    });
+
+    assert.equal(getBootstrapAuditLogAccess(undefined, null), 'none');
+    assert.equal(getBootstrapAuditLogAccess(admin, null), 'all');
+    assert.equal(getBootstrapAuditLogAccess(secManager, null), 'all');
+    assert.equal(getBootstrapAuditLogAccess(secManager, new Set(['sewing'])), 'none');
+    assert.equal(getBootstrapAuditLogAccess(hrManager, null), 'general');
+    assert.equal(getBootstrapAuditLogAccess(hrManager, new Set(['sewing'])), 'none');
+    assert.equal(getBootstrapAuditLogAccess(payrollManager, null), 'general');
+    assert.equal(getBootstrapAuditLogAccess(attendanceOnly, null), 'none');
+  });
+
+  it('restricts GET /pf-ledger and PUT /settings/language appropriately', () => {
+    assert.deepEqual(getRequiredChecksForRoute('GET', '/pf-ledger'), [
+      {module: 'payroll', level: 'view'},
+      {module: 'settlements', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ]);
+    assert.deepEqual(getRequiredChecksForRoute('PUT', '/settings/language'), [
+      {module: 'system', level: 'manage'},
+    ]);
+  });
+
+  it('rejects unauthorized OT or bonus field mutations while allowing unchanged echoed values', () => {
+    const existing: MonthlyAdjustment = {
+      monthKey: '2026-12',
+      employeeId: 'EMP-100',
+      extraRegularOtHours: 4,
+      extraHolidayOtHours: 2,
+      attendanceBonus: 1000,
+      attendanceBonusOverride: 1000,
+      festivalBonus: 2000,
+      productionBonus: 0,
+      nightAllowance: 0,
+      otherBonus: 0,
+      otherDeduction: 150,
+      deductionNote: 'Uniform',
+      updatedAt: '',
+    };
+
+    // OT-only manager echoing existing bonus fields while changing OT -> allowed
+    assert.equal(
+      findDisallowedAdjustmentModification({
+        canManageOt: true,
+        canManageBonus: false,
+        existing,
+        incoming: {
+          extraRegularOtHours: 8,
+          extraHolidayOtHours: 2,
+          attendanceBonus: 1000,
+          attendanceBonusOverride: 1000,
+          festivalBonus: 2000,
+          productionBonus: 0,
+          nightAllowance: 0,
+          otherBonus: 0,
+          otherDeduction: 150,
+          deductionNote: 'Uniform',
+        },
+      }),
+      null
+    );
+
+    // OT-only manager trying to modify festivalBonus -> blocked ('bonus')
+    assert.equal(
+      findDisallowedAdjustmentModification({
+        canManageOt: true,
+        canManageBonus: false,
+        existing,
+        incoming: {
+          extraRegularOtHours: 8,
+          festivalBonus: 2500,
+        },
+      }),
+      'bonus'
+    );
+
+    // Bonus-only manager trying to modify OT hours -> blocked ('overtime')
+    assert.equal(
+      findDisallowedAdjustmentModification({
+        canManageOt: false,
+        canManageBonus: true,
+        existing,
+        incoming: {
+          extraRegularOtHours: 10,
+          festivalBonus: 3000,
+        },
+      }),
+      'overtime'
+    );
+
+    // Bonus-only manager echoing existing OT hours while modifying bonus -> allowed
+    assert.equal(
+      findDisallowedAdjustmentModification({
+        canManageOt: false,
+        canManageBonus: true,
+        existing,
+        incoming: {
+          extraRegularOtHours: 4,
+          extraHolidayOtHours: 2,
+          festivalBonus: 3000,
+        },
+      }),
+      null
+    );
+  });
+
+  it('reconstructs historical employees and salaries accurately for unlocked report months', () => {
+    const emp = makeEmployee();
+    emp.joiningDate = '2025-03-10';
+    emp.basicSalary = 15000;
+    emp.houseRent = 7500;
+    const futureInc: EmployeeIncrementRecord = {
+      id: 1,
+      employeeId: emp.employeeId,
+      changeType: 'increment',
+      effectiveDate: '2025-06-01',
+      prevBasic: 12000,
+      newBasic: 15000,
+      prevHouseRent: 6000,
+      newHouseRent: 7500,
+      prevMedical: 750,
+      newMedical: 750,
+      prevTransport: 450,
+      newTransport: 450,
+      prevOtherAllowance: 800,
+      newOtherAllowance: 800,
+      prevGross: 20000,
+      newGross: 24500,
+      prevDesignation: 'Operator',
+      newDesignation: 'Operator',
+      prevDepartment: 'Sewing',
+      newDepartment: 'Sewing',
+      prevSalaryGradeId: 2,
+      newSalaryGradeId: 2,
+      reason: 'Annual increment',
+      appliedToProfile: true,
+      status: 'applied',
+      appliedAt: '2025-06-01T00:00:00.000Z',
+      revertedAt: '',
+      recordedBy: 'admin',
+      createdAt: '2025-06-01T00:00:00.000Z',
+    };
+
+    // Before joining date -> excluded
+    assert.equal(resolveEmployeeForHistoricalMonth(emp, '2025-02', [futureInc]), null);
+    // Before increment -> uses prevBasic/prevHouseRent
+    const mayEmp = resolveEmployeeForHistoricalMonth(emp, '2025-05', [futureInc]);
+    assert.ok(mayEmp);
+    assert.equal(mayEmp.basicSalary, 12000);
+    assert.equal(mayEmp.houseRent, 6000);
+    // At or after increment -> uses current salary
+    const junEmp = resolveEmployeeForHistoricalMonth(emp, '2025-06', [futureInc]);
+    assert.ok(junEmp);
+    assert.equal(junEmp.basicSalary, 15000);
+    // Inactive employee included only up to finalized settlement month
+    const inactiveEmp: Employee = {...emp, status: 'Inactive'};
+    assert.equal(resolveEmployeeForHistoricalMonth(inactiveEmp, '2025-05', [], null), null);
+    assert.ok(resolveEmployeeForHistoricalMonth(inactiveEmp, '2025-05', [], '2025-05'));
+    assert.equal(resolveEmployeeForHistoricalMonth(inactiveEmp, '2025-06', [], '2025-05'), null);
   });
 });
 
@@ -285,3 +533,294 @@ describe('httpHelpers validation, redaction & async gzip', () => {
     assert.equal(skipped, true);
   });
 });
+
+describe('financial amount server-side validation', () => {
+  it('validates ISO payment dates including calendar bounds', () => {
+    assert.equal(isValidYmdDate('2026-02-28'), true);
+    assert.equal(isValidYmdDate('2024-02-29'), true);
+    assert.equal(isValidYmdDate('2026-02-29'), false);
+    assert.equal(isValidYmdDate('2026-13-01'), false);
+    assert.equal(isValidYmdDate('2026/02/01'), false);
+  });
+
+  it('allows partial/full disbursement payments and blocks overpayment or invalid amounts', () => {
+    assert.deepEqual(validateDisbursementPaidAmount(5000, 12500.5), {
+      ok: true,
+      paidAmount: 5000,
+    });
+    assert.deepEqual(validateDisbursementPaidAmount(12500.5, 12500.5), {
+      ok: true,
+      paidAmount: 12500.5,
+    });
+    // Tiny rounding tolerance clamps strictly to authoritative netSalary
+    assert.deepEqual(validateDisbursementPaidAmount(12500.509, 12500.5), {
+      ok: true,
+      paidAmount: 12500.5,
+    });
+    assert.equal(validateDisbursementPaidAmount(12501, 12500.5).ok, false);
+    assert.deepEqual(validateDisbursementPaidAmount(12501, 12500.5), {
+      ok: false,
+      reason: 'exceeds_net',
+      maxNet: 12500.5,
+      paid: 12501,
+    });
+    assert.deepEqual(validateDisbursementPaidAmount(0, 10000), {ok: false, reason: 'invalid'});
+    assert.deepEqual(validateDisbursementPaidAmount(-500, 10000), {ok: false, reason: 'invalid'});
+    assert.deepEqual(validateDisbursementPaidAmount(Number.NaN, 10000), {ok: false, reason: 'invalid'});
+    assert.deepEqual(validateDisbursementPaidAmount(500, undefined), {
+      ok: false,
+      reason: 'no_payable',
+    });
+    assert.deepEqual(validateDisbursementPaidAmount(500, 0), {ok: false, reason: 'no_payable'});
+  });
+
+  it('recomputes proRataBasic/totals and caps settlement fields against authoritative balances', () => {
+    const baseInput = {
+      workedDaysInMonth: 15,
+      payableDaysInMonth: 30,
+      proRataGross: 10000,
+      overtimeAmount: 1200,
+      bonusAmount: 500,
+      leaveEncashmentDays: 5,
+      leaveEncashmentDivisor: 30 as const,
+      leaveEncashmentAmount: 2000,
+      serviceBenefitAmount: 12000,
+      otherAddition: 300,
+      pfPayoutAmount: 4000,
+      attendanceDeduction: 500,
+      loanRecoveryAmount: 2500,
+      taxDeduction: 200,
+      otherDeduction: 100,
+    };
+    const baseContext = {
+      basicSalary: 12000,
+      fullMonthlyGross: 20000,
+      totalCalendarDays: 31,
+      outstandingLoanBalance: 3000,
+      pfTotalBalance: 5000,
+    };
+
+    const result = validateSettlementAmounts(baseInput, baseContext);
+    assert.equal(result.proRataBasic, 6000);
+    assert.equal(result.grossSettlement, 30000);
+    assert.equal(result.totalDeduction, 3300);
+    assert.equal(result.netPayable, 26700);
+
+    // Rejects pro-rata gross above full monthly gross
+    assert.throws(
+      () => validateSettlementAmounts({...baseInput, proRataGross: 25000}, baseContext),
+      /Pro-rata Salary/
+    );
+    // Rejects PF payout above PF balance
+    assert.throws(
+      () => validateSettlementAmounts({...baseInput, pfPayoutAmount: 5001}, baseContext),
+      /PF Payout/
+    );
+    // Rejects loan recovery above outstanding balance
+    assert.throws(
+      () => validateSettlementAmounts({...baseInput, loanRecoveryAmount: 3500}, baseContext),
+      /Loan Recovery/
+    );
+    // Rejects leave encashment exceeding days * daily rate
+    assert.throws(
+      () => validateSettlementAmounts({...baseInput, leaveEncashmentAmount: 2500}, baseContext),
+      /Leave Encashment/
+    );
+    // Rejects leave encashment with zero days and non-zero payout
+    assert.throws(
+      () =>
+        validateSettlementAmounts(
+          {...baseInput, leaveEncashmentDays: 0, leaveEncashmentAmount: 500},
+          baseContext
+        ),
+      /Leave Encashment/
+    );
+    // Rejects out-of-range worked/payable days
+    assert.throws(
+      () => validateSettlementAmounts({...baseInput, payableDaysInMonth: 0}, baseContext),
+      /Payable days/
+    );
+    assert.throws(
+      () => validateSettlementAmounts({...baseInput, workedDaysInMonth: 45}, baseContext),
+      /Worked days/
+    );
+    // Rejects attendance deduction exceeding full monthly gross
+    assert.throws(
+      () => validateSettlementAmounts({...baseInput, attendanceDeduction: 25000}, baseContext),
+      /Attendance Deduction/
+    );
+    // Accepts minor rounding difference on leave encashment and clamps cleanly
+    const roundedLeave = validateSettlementAmounts(
+      {...baseInput, leaveEncashmentDays: 3, leaveEncashmentAmount: 1000},
+      {...baseContext, basicSalary: 10000}
+    );
+    assert.equal(roundedLeave.leaveEncashmentAmount, 999.99);
+  });
+
+  it('validates recurring item month windows and percentage bounds', () => {
+    assert.deepEqual(validateRecurringMonthWindow('2026-01', '2026-06', 'fixed', 500), {
+      ok: true,
+      startMonthKey: '2026-01',
+      endMonthKey: '2026-06',
+    });
+    assert.equal(validateRecurringMonthWindow('2026-06', '2026-01', 'fixed', 500).ok, false);
+    assert.equal(validateRecurringMonthWindow('2026-13', null, 'fixed', 500).ok, false);
+    assert.equal(validateRecurringMonthWindow('2026-01', '2026-00', 'fixed', 500).ok, false);
+    assert.equal(validateRecurringMonthWindow('2026-01', null, 'percent_basic', 120).ok, false);
+    assert.equal(validateRecurringMonthWindow('2026-01', null, 'percent_basic', 15).ok, true);
+    assert.equal(validateRecurringMonthWindow('2026-01', null, 'fixed', 0).ok, false);
+  });
+
+  it('enforces safe loan status transitions and blocks invalid term edits', () => {
+    // Allow pausing or cancelling an active loan
+    assert.deepEqual(
+      validateLoanStatusTransition({
+        currentStatus: 'active',
+        requestedStatus: 'paused',
+        paidAmount: 2000,
+        principalAmount: 10000,
+        modifyingTerms: false,
+      }),
+      {ok: true, nextStatus: 'paused'}
+    );
+    assert.deepEqual(
+      validateLoanStatusTransition({
+        currentStatus: 'active',
+        requestedStatus: 'cancelled',
+        paidAmount: 0,
+        principalAmount: 10000,
+        modifyingTerms: false,
+      }),
+      {ok: true, nextStatus: 'cancelled'}
+    );
+    // Reject manual paid status while balance remains
+    assert.equal(
+      validateLoanStatusTransition({
+        currentStatus: 'active',
+        requestedStatus: 'paid',
+        paidAmount: 5000,
+        principalAmount: 10000,
+        modifyingTerms: false,
+      }).ok,
+      false
+    );
+    // Reject reopening a cancelled loan
+    assert.equal(
+      validateLoanStatusTransition({
+        currentStatus: 'cancelled',
+        requestedStatus: 'active',
+        paidAmount: 0,
+        principalAmount: 10000,
+        modifyingTerms: false,
+      }).ok,
+      false
+    );
+    // Reject modifying terms on paid or cancelled loans
+    assert.equal(
+      validateLoanStatusTransition({
+        currentStatus: 'cancelled',
+        requestedStatus: undefined,
+        paidAmount: 0,
+        principalAmount: 10000,
+        modifyingTerms: true,
+      }).ok,
+      false
+    );
+    assert.equal(
+      validateLoanStatusTransition({
+        currentStatus: 'paid',
+        requestedStatus: undefined,
+        paidAmount: 10000,
+        principalAmount: 10000,
+        modifyingTerms: true,
+      }).ok,
+      false
+    );
+    // Keep fully settled loan status as paid
+    assert.deepEqual(
+      validateLoanStatusTransition({
+        currentStatus: 'active',
+        requestedStatus: 'paused',
+        paidAmount: 10000,
+        principalAmount: 10000,
+        modifyingTerms: false,
+      }),
+      {ok: true, nextStatus: 'paid'}
+    );
+  });
+
+  it('supports historical employee date bounds and strict year parsing', () => {
+    assert.equal(isValidYmdDate('1988-05-14'), false);
+    assert.equal(isValidYmdDate('1988-05-14', {minYear: 1900, maxYear: 2100}), true);
+    assert.equal(isValidYmdDate('1899-12-31', {minYear: 1900, maxYear: 2100}), false);
+    assert.equal(isValidYmdDate('1991-02-29', {minYear: 1900, maxYear: 2100}), false);
+    assert.equal(isValidYmdDate('1992-02-29', {minYear: 1900, maxYear: 2100}), true);
+
+    assert.equal(parseValidYear(2026), 2026);
+    assert.equal(parseValidYear('2000'), 2000);
+    assert.equal(parseValidYear('2100'), 2100);
+    assert.equal(parseValidYear('1999'), null);
+    assert.equal(parseValidYear('2101'), null);
+    assert.equal(parseValidYear('2026.5'), null);
+    assert.equal(parseValidYear(''), null);
+  });
+
+  it('validates Origin before falling back to X-Requested-With on cookie CSRF checks', () => {
+    // Safe methods are always allowed
+    assert.equal(isCookieCsrfOriginAllowed({method: 'GET'}), true);
+    assert.equal(isCookieCsrfOriginAllowed({method: 'HEAD'}), true);
+
+    // Mismatched Origin is rejected even if X-Requested-With is set
+    assert.equal(
+      isCookieCsrfOriginAllowed({
+        method: 'POST',
+        originHeader: 'https://evil.example',
+        hostHeader: 'payroll.local',
+        requestedWithHeader: 'XMLHttpRequest',
+      }),
+      false
+    );
+
+    // Malformed Origin is rejected even if X-Requested-With is set
+    assert.equal(
+      isCookieCsrfOriginAllowed({
+        method: 'PUT',
+        originHeader: 'not-a-url',
+        hostHeader: 'payroll.local',
+        requestedWithHeader: 'XMLHttpRequest',
+      }),
+      false
+    );
+
+    // Matching Origin against Host or X-Forwarded-Host is allowed
+    assert.equal(
+      isCookieCsrfOriginAllowed({
+        method: 'POST',
+        originHeader: 'https://payroll.example.com',
+        forwardedHostHeader: 'payroll.example.com, proxy.internal',
+        hostHeader: '127.0.0.1:3000',
+      }),
+      true
+    );
+
+    // Absent Origin falls back to non-empty X-Requested-With
+    assert.equal(
+      isCookieCsrfOriginAllowed({
+        method: 'DELETE',
+        hostHeader: 'payroll.local',
+        requestedWithHeader: 'XMLHttpRequest',
+      }),
+      true
+    );
+
+    // Missing both Origin and X-Requested-With is rejected
+    assert.equal(
+      isCookieCsrfOriginAllowed({
+        method: 'POST',
+        hostHeader: 'payroll.local',
+      }),
+      false
+    );
+  });
+});
+

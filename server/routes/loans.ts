@@ -9,6 +9,7 @@ import {
   applyMonthLoanEmis,
   createLoan,
   deleteLoanRepayment,
+  getEmployeeByEmployeeId,
   getLoanById,
   getOrCreateMonthConfig,
   listEmployees,
@@ -90,7 +91,7 @@ export function registerLoanRoutes(app: Express, deps: LoanRouteDeps): void {
         return;
       }
 
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -111,6 +112,14 @@ export function registerLoanRoutes(app: Express, deps: LoanRouteDeps): void {
         res.status(400).json({error: msg('মাসিক কিস্তি শূন্যের বেশি হতে হবে।', 'Monthly installment must be greater than zero.')});
         return;
       }
+      const interestRatePercent =
+        body.interestRatePercent !== undefined && body.interestRatePercent !== null && String(body.interestRatePercent).trim() !== ''
+          ? assertNonNegativeNumber(body.interestRatePercent, msg('সুদের হার (%)', 'Interest Rate (%)'))
+          : 0;
+      if (interestRatePercent > 100) {
+        res.status(400).json({error: msg('সুদের হার ১০০% এর বেশি হতে পারবে না।', 'Interest rate cannot exceed 100%.')});
+        return;
+      }
       const startMonthKey = String(body.startMonthKey || '').trim();
       if (!isValidMonthKey(startMonthKey)) {
         res.status(400).json({error: msg('শুরুর মাস সঠিক ফরম্যাটে (YYYY-MM) দিন।', 'Start month must be in YYYY-MM format.')});
@@ -122,6 +131,7 @@ export function registerLoanRoutes(app: Express, deps: LoanRouteDeps): void {
         employeeId,
         loanType,
         principalAmount,
+        interestRatePercent,
         monthlyInstallment,
         startMonthKey,
         reason,
@@ -131,7 +141,7 @@ export function registerLoanRoutes(app: Express, deps: LoanRouteDeps): void {
       addAuditLog(
         startMonthKey,
         'LOAN_CREATED',
-        `${loanType === 'loan' ? 'Loan' : 'Advance'} of ${created.principalAmount} (EMI ${created.monthlyInstallment}) issued to ${employeeId}`,
+        `${loanType === 'loan' ? 'Loan' : 'Advance'} of ${created.principalAmount}${interestRatePercent > 0 ? ` (+${interestRatePercent}% = ${created.totalPayableAmount})` : ''} (EMI ${created.monthlyInstallment}) issued to ${employeeId}`,
         req.authUser?.username || ''
       );
 

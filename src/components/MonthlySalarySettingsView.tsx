@@ -1,6 +1,6 @@
 import {AlertTriangle, CheckCircle2, Lock, Save, ShieldCheck, Trash2, Unlock, X} from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
-import {apiFetch} from '../utils/authClient';
+import {apiFetch, ensureReauthenticated} from '../utils/authClient';
 import {
   BENGALI_MONTHS,
   BENGALI_WEEKDAYS,
@@ -189,9 +189,26 @@ export default function MonthlySalarySettingsView({
   };
 
   const handleToggleLock = async () => {
-    setSaving(true);
     setMessage('');
     setErrorMsg('');
+    const verified = await ensureReauthenticated({
+      actionLabel: monthConfig.isLocked
+        ? isEn
+          ? 'Unlock Payroll Month'
+          : 'পেরোল মাস আনলক'
+        : isEn
+          ? 'Lock & Finalize Payroll Month'
+          : 'পেরোল মাস লক ও চূড়ান্তকরণ',
+    });
+    if (!verified) {
+      setErrorMsg(
+        isEn
+          ? 'Could not update month lock status. Identity verification was cancelled.'
+          : 'পরিচয় যাচাই বাতিল করায় মাসের লক অবস্থা পরিবর্তন করা যায়নি।'
+      );
+      return;
+    }
+    setSaving(true);
     try {
       const res = await apiFetch('/api/month-config/toggle-lock', {
         method: 'POST',
@@ -205,6 +222,13 @@ export default function MonthlySalarySettingsView({
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         autoPostedEmis?: {postedCount: number; totalAmount: number; skippedCount: number};
+        autoPostedPf?: {postedCount: number; totalEmployeeShare: number; totalEmployerShare: number};
+        autoPostedArrears?: {postedCount: number; totalAmount: number};
+        reversedLedgers?: {
+          reversedPfCount: number;
+          reversedEmiCount: number;
+          reversedArrearCount: number;
+        };
       };
       if (!res.ok) {
         setErrorMsg(
@@ -222,10 +246,29 @@ export default function MonthlySalarySettingsView({
         : isEn
           ? 'This month payroll has been unlocked for editing.'
           : 'এই মাসের বেতন হিসাব সম্পাদনার জন্য আনলক করা হয়েছে।';
-      if (!monthConfig.isLocked && data.autoPostedEmis && data.autoPostedEmis.postedCount > 0) {
-        lockMsg += isEn
-          ? ` Auto-adjusted ${data.autoPostedEmis.postedCount} pending loan EMI(s) (${data.autoPostedEmis.totalAmount}).`
-          : ` বকেয়া ${data.autoPostedEmis.postedCount}টি লোনের কিস্তি (${data.autoPostedEmis.totalAmount}) স্বয়ংক্রিয়ভাবে সমন্বয় করা হয়েছে।`;
+      if (!monthConfig.isLocked) {
+        if (data.autoPostedEmis && data.autoPostedEmis.postedCount > 0) {
+          lockMsg += isEn
+            ? ` Auto-adjusted ${data.autoPostedEmis.postedCount} pending loan EMI(s) (${data.autoPostedEmis.totalAmount}).`
+            : ` বকেয়া ${data.autoPostedEmis.postedCount}টি লোনের কিস্তি (${data.autoPostedEmis.totalAmount}) স্বয়ংক্রিয়ভাবে সমন্বয় করা হয়েছে।`;
+        }
+        if (data.autoPostedPf && data.autoPostedPf.postedCount > 0) {
+          lockMsg += isEn
+            ? ` Posted PF for ${data.autoPostedPf.postedCount} employee(s).`
+            : ` ${data.autoPostedPf.postedCount} জন কর্মীর PF লেজারে পোস্ট করা হয়েছে।`;
+        }
+        if (data.autoPostedArrears && data.autoPostedArrears.postedCount > 0) {
+          lockMsg += isEn
+            ? ` Posted ${data.autoPostedArrears.postedCount} arrear(s) (${data.autoPostedArrears.totalAmount}).`
+            : ` ${data.autoPostedArrears.postedCount}টি এরিয়ার (${data.autoPostedArrears.totalAmount}) পোস্ট করা হয়েছে।`;
+        }
+      } else if (data.reversedLedgers) {
+        const {reversedPfCount, reversedEmiCount, reversedArrearCount} = data.reversedLedgers;
+        if (reversedPfCount > 0 || reversedEmiCount > 0 || reversedArrearCount > 0) {
+          lockMsg += isEn
+            ? ` Reversed auto-posted entries (PF: ${reversedPfCount}, EMI: ${reversedEmiCount}, Arrears: ${reversedArrearCount}).`
+            : ` অটো-পোস্টকৃত এন্ট্রি রিভার্স করা হয়েছে (PF: ${reversedPfCount}, কিস্তি: ${reversedEmiCount}, এরিয়ার: ${reversedArrearCount})।`;
+        }
       }
       setMessage(lockMsg);
       await onRefresh();

@@ -16,6 +16,7 @@ import {
   type AuthUser,
   type PermissionModule,
 } from '../src/shared/payrollEngine.ts';
+import {isCookieCsrfOriginAllowed} from './httpHelpers.ts';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 export const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -105,19 +106,32 @@ export function extractClientMeta(req: Request): {ipAddress: string; userAgent: 
   };
 }
 
-export function setSessionCookie(res: Response, token: string): void {
-  const maxAgeSec = Math.floor(TOKEN_TTL_MS / 1000);
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
-  );
+export function isSecureCookieRequest(req?: Request): boolean {
+  if (!req) return false;
+  if (req.secure) return true;
+  const protoHeader = req.headers?.['x-forwarded-proto'];
+  const rawProto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
+  const firstProto = String(rawProto || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return firstProto === 'https';
 }
 
-export function clearSessionCookie(res: Response): void {
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
-  );
+export function buildSessionCookieHeader(token: string, secure: boolean, maxAgeSec: number): string {
+  if (secure) {
+    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+  }
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+}
+
+export function setSessionCookie(res: Response, token: string, req?: Request): void {
+  const maxAgeSec = Math.floor(TOKEN_TTL_MS / 1000);
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isSecureCookieRequest(req), maxAgeSec));
+}
+
+export function clearSessionCookie(res: Response, req?: Request): void {
+  res.setHeader('Set-Cookie', buildSessionCookieHeader('', isSecureCookieRequest(req), 0));
 }
 
 function parseSessionCookie(req: Request): string | null {
@@ -141,33 +155,13 @@ function parseSessionCookie(req: Request): string | null {
 }
 
 function isCookieCsrfValid(req: Request): boolean {
-  const method = req.method.toUpperCase();
-  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
-    return true;
-  }
-  const xrw = req.headers['x-requested-with'];
-  if (typeof xrw === 'string' && xrw.trim().length > 0) {
-    return true;
-  }
-  const originHeader = req.headers.origin;
-  if (typeof originHeader === 'string' && originHeader.trim()) {
-    try {
-      const originHost = new URL(originHeader).host.toLowerCase();
-      const rawForwardedHost = req.headers['x-forwarded-host'];
-      const forwardedHost = Array.isArray(rawForwardedHost)
-        ? rawForwardedHost[0]
-        : typeof rawForwardedHost === 'string'
-          ? rawForwardedHost.split(',')[0].trim()
-          : '';
-      const expectedHost = (forwardedHost || req.headers.host || '').toLowerCase();
-      if (expectedHost && originHost === expectedHost) {
-        return true;
-      }
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return isCookieCsrfOriginAllowed({
+    method: req.method,
+    originHeader: req.headers.origin,
+    forwardedHostHeader: req.headers['x-forwarded-host'],
+    hostHeader: req.headers.host,
+    requestedWithHeader: req.headers['x-requested-with'],
+  });
 }
 
 interface TokenPayload {
@@ -300,6 +294,61 @@ const PASSWORD_RESET_ALLOWED_PATHS = new Set([
   '/auth/change-password',
   '/health',
 ]);
+
+export function resolveOptionalSessionUser(req: Request): AuthUser | null {
+  const header = req.headers.authorization || '';
+  let token = '';
+  let usedCookieAuth = false;
+
+  if (header.startsWith('Bearer ')) {
+    token = header.slice('Bearer '.length).trim();
+  } else {
+    const cookieToken = parseSessionCookie(req);
+    if (cookieToken) {
+      token = cookieToken;
+      usedCookieAuth = true;
+    }
+  }
+
+  if (!token) return null;
+  if (usedCookieAuth && !isCookieCsrfValid(req)) return null;
+
+  const payload = verifyAuthToken(token);
+  if (!payload) return null;
+
+  const session = findActiveSessionByJti(payload.jti);
+  if (!session) return null;
+
+  touchUserSession(session.jti, session.lastSeenAt);
+
+  if (payload.isEnvAdmin) {
+    if (!getConfiguredAdminPasscode()) return null;
+    return {
+      id: payload.sub || 0,
+      username: payload.username,
+      displayName: 'System Admin',
+      role: 'admin',
+      roleNameEn: 'Admin',
+      roleNameBn: 'অ্যাডমিন',
+      permissions: {...FULL_ADMIN_PERMISSIONS},
+      allowedDepartments: [],
+      mustChangePassword: false,
+      isActive: true,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      lastLoginAt: new Date().toISOString(),
+      createdAt: '',
+      updatedAt: '',
+    };
+  }
+
+  const dbUser = findUserById(payload.sub);
+  if (!dbUser || !dbUser.isActive) return null;
+  if (dbUser.tokenVersion !== payload.tokenVersion) return null;
+  if (dbUser.lockedUntil && Date.parse(dbUser.lockedUntil) > Date.now()) return null;
+
+  return toAuthUser(dbUser);
+}
 
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const header = req.headers.authorization || '';

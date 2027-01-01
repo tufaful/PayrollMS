@@ -61,6 +61,12 @@ export default function PunchImportModal({
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    done: number;
+    total: number;
+    batch: number;
+    totalBatches: number;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -103,9 +109,9 @@ export default function PunchImportModal({
     setSuccessMsg('');
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
+    if (file.size > 50 * 1024 * 1024) {
       setErrorMsg(
-        isEn ? 'File size must be 15 MB or smaller.' : 'ফাইলের আকার সর্বোচ্চ ১৫ MB হতে পারবে।'
+        isEn ? 'File size must be 50 MB or smaller.' : 'ফাইলের আকার সর্বোচ্চ ৫০ MB হতে পারবে।'
       );
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
@@ -180,47 +186,81 @@ export default function PunchImportModal({
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
-
+    const CHUNK_SIZE = 5000;
+    const total = activeSummaries.length;
+    const totalBatches = Math.ceil(total / CHUNK_SIZE);
+    let totalUpdated = 0;
+    let totalSkipped = 0;
     try {
-      const res = await apiFetch('/api/attendance/import-punch', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          monthKey: monthConfig.monthKey,
-          conflictPolicy,
-          summaries: activeSummaries.map((s) => ({
-            employeeId: s.employeeId,
-            date: s.date,
-            inTime: s.inTime,
-            outTime: s.outTime,
-          })),
-        }),
-      });
-      const data = (await res.json()) as {
-        updatedCount?: number;
-        skippedCount?: number;
-        error?: string;
-      };
-      if (!res.ok) {
-        setErrorMsg(
-          data.error ||
-            (isEn
-              ? 'Failed to import punch data.'
-              : 'পাঞ্চ ডাটা ইমপোর্ট ব্যর্থ হয়েছে।')
-        );
-        return;
+      for (let i = 0; i < totalBatches; i++) {
+        const start = i * CHUNK_SIZE;
+        const slice = activeSummaries.slice(start, start + CHUNK_SIZE);
+        const isLast = i === totalBatches - 1;
+        setImportProgress({
+          done: start,
+          total,
+          batch: i + 1,
+          totalBatches,
+        });
+        const res = await apiFetch('/api/attendance/import-punch', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            monthKey: monthConfig.monthKey,
+            conflictPolicy,
+            deferHashRefresh: !isLast,
+            compactResponse: true,
+            ...(isLast
+              ? {
+                  summaryUpdatedTotal: totalUpdated + slice.length,
+                  summarySkippedTotal: totalSkipped,
+                }
+              : {}),
+            summaries: slice.map((s) => ({
+              employeeId: s.employeeId,
+              date: s.date,
+              inTime: s.inTime,
+              outTime: s.outTime,
+            })),
+          }),
+        });
+        const data = (await res.json()) as {
+          updatedCount?: number;
+          skippedCount?: number;
+          error?: string;
+        };
+        if (!res.ok) {
+          setErrorMsg(
+            (data.error ||
+              (isEn
+                ? 'Failed to import punch data.'
+                : 'পাঞ্চ ডাটা ইমপোর্ট ব্যর্থ হয়েছে।')) +
+              (totalUpdated > 0
+                ? isEn
+                  ? ` (Saved ${totalUpdated} earlier records before batch ${i + 1}/${totalBatches}.)`
+                  : ` (ব্যাচ ${i + 1}/${totalBatches}-এর আগে ${totalUpdated}টি রেকর্ড সংরক্ষিত হয়েছে।)`
+                : '')
+          );
+          return;
+        }
+        totalUpdated += data.updatedCount ?? 0;
+        totalSkipped += data.skippedCount ?? 0;
+        setImportProgress({
+          done: Math.min(total, start + slice.length),
+          total,
+          batch: i + 1,
+          totalBatches,
+        });
       }
 
-      const updated = data.updatedCount ?? 0;
-      const skipped = data.skippedCount ?? 0;
       setSuccessMsg(
         isEn
-          ? skipped > 0
-            ? `Updated ${updated} attendance record(s) and skipped ${skipped} existing record(s).`
-            : `Successfully synced attendance & IN/OUT times for ${updated} day record(s)!`
-          : skipped > 0
-            ? `সফলভাবে ${updated}টি হাজিরা রেকর্ড আপডেট হয়েছে এবং বিদ্যমান ${skipped}টি রেকর্ড অপরিবর্তিত রাখা হয়েছে।`
-            : `সফলভাবে ${updated}টি দিনের হাজিরা ও ইন-আউট টাইম সিঙ্ক করা হয়েছে!`
+          ? totalSkipped > 0
+            ? `Updated ${totalUpdated} attendance record(s) and skipped ${totalSkipped} existing record(s).`
+            : `Successfully synced attendance & IN/OUT times for ${totalUpdated} day record(s)!`
+          : totalSkipped > 0
+            ? `সফলভাবে ${totalUpdated}টি হাজিরা রেকর্ড আপডেট হয়েছে এবং বিদ্যমান ${totalSkipped}টি রেকর্ড অপরিবর্তিত রাখা হয়েছে।`
+            : `সফলভাবে ${totalUpdated}টি দিনের হাজিরা ও ইন-আউট টাইম সিঙ্ক করা হয়েছে!`
       );
       await onSuccess();
       setTimeout(() => {
@@ -234,6 +274,7 @@ export default function PunchImportModal({
       );
     } finally {
       setSubmitting(false);
+      setImportProgress(null);
     }
   };
 
@@ -660,32 +701,62 @@ export default function PunchImportModal({
         </div>
 
         {/* Footer */}
-        <div className="grid grid-cols-2 sm:flex shrink-0 items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50 px-4 sm:px-5 py-3.5">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            {isEn ? 'Cancel' : 'বাতিল করুন'}
-          </button>
-          <button
-            type="button"
-            onClick={handleConfirmImport}
-            disabled={activeSummaries.length === 0 || submitting || loading}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 sm:px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 shadow-xs"
-          >
-            <Download className={`h-4 w-4 shrink-0 ${submitting ? 'animate-bounce' : ''}`} />
-            <span className="truncate">
-              {submitting
-                ? isEn
-                  ? 'Syncing...'
-                  : 'সংরক্ষণ হচ্ছে...'
-                : isEn
-                  ? 'Sync to Database'
-                  : 'ডাটাবেসে সিঙ্ক করুন'}
-            </span>
-          </button>
+        <div className="flex flex-col sm:flex-row shrink-0 sm:items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-4 sm:px-5 py-3.5">
+          <div className="min-w-0 flex-1">
+            {importProgress && importProgress.totalBatches > 1 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-medium text-slate-600">
+                  <span>
+                    {isEn
+                      ? `Batch ${importProgress.batch} / ${importProgress.totalBatches}`
+                      : `ব্যাচ ${importProgress.batch} / ${importProgress.totalBatches}`}
+                  </span>
+                  <span>
+                    {importProgress.done.toLocaleString()} / {importProgress.total.toLocaleString()}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full bg-teal-600 transition-all duration-150"
+                    style={{
+                      width: `${Math.round((importProgress.done / Math.max(1, importProgress.total)) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:flex shrink-0 items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              {isEn ? 'Cancel' : 'বাতিল করুন'}
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmImport}
+              disabled={activeSummaries.length === 0 || submitting || loading}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 sm:px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 shadow-xs"
+            >
+              <Download className={`h-4 w-4 shrink-0 ${submitting ? 'animate-bounce' : ''}`} />
+              <span className="truncate">
+                {submitting
+                  ? importProgress && importProgress.totalBatches > 1
+                    ? isEn
+                      ? `Syncing ${importProgress.batch}/${importProgress.totalBatches}...`
+                      : `সিঙ্ক ${importProgress.batch}/${importProgress.totalBatches}...`
+                    : isEn
+                      ? 'Syncing...'
+                      : 'সংরক্ষণ হচ্ছে...'
+                  : isEn
+                    ? 'Sync to Database'
+                    : 'ডাটাবেসে সিঙ্ক করুন'}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

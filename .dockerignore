@@ -2,6 +2,7 @@ node_modules
 dist
 data
 .git
+.github
 .aistudio
 assets/screenshots
 public/assets/aistudio
@@ -15,3 +16,4 @@ bun.lock
 *.db-shm
 *.db-wal
 .DS_Store
+tests

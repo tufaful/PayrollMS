@@ -1165,7 +1165,7 @@ export function restorePayrollDataPayload(
       for (const d of salaryDisbursements) {
         const mk = sanitizeRestoreText(d.monthKey, 10);
         const empId = sanitizeRestoreText(d.employeeId, 40);
-        if (!mk || !empId || !validEmployeeIds.has(empId)) continue;
+        if (!/^\d{4}-\d{2}$/.test(mk) || !empId || !validEmployeeIds.has(empId)) continue;
         const rawPmId = normalizePositiveInt(d.paymentMethodId);
         const rawAccId = normalizePositiveInt(d.companyAccountId);
         upsertDisbStmt.run(
@@ -1414,11 +1414,11 @@ export function restorePayrollDataPayload(
           separationType, lastWorkingDay, settlementMonthKey,
           workedDaysInMonth, payableDaysInMonth, proRataBasic, proRataGross,
           overtimeAmount, bonusAmount, leaveEncashmentDays, leaveEncashmentDivisor, leaveEncashmentAmount,
-          serviceBenefitAmount, otherAddition, attendanceDeduction, loanRecoveryAmount,
+          serviceBenefitAmount, otherAddition, pfPayoutAmount, attendanceDeduction, loanRecoveryAmount,
           taxDeduction, otherDeduction, grossSettlement, totalDeduction, netPayable,
-          note, status, loansSettled, employeeDeactivated, finalizedBy, finalizedAt,
+          note, status, loansSettled, pfSettled, employeeDeactivated, finalizedBy, finalizedAt,
           createdBy, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const st of employeeSettlements) {
         const empId = sanitizeRestoreText(st.employeeId, 40);
@@ -1449,6 +1449,7 @@ export function restorePayrollDataPayload(
           Math.max(0, Number(st.leaveEncashmentAmount) || 0),
           Math.max(0, Number(st.serviceBenefitAmount) || 0),
           Math.max(0, Number(st.otherAddition) || 0),
+          Math.max(0, Number(st.pfPayoutAmount) || 0),
           Math.max(0, Number(st.attendanceDeduction) || 0),
           Math.max(0, Number(st.loanRecoveryAmount) || 0),
           Math.max(0, Number(st.taxDeduction) || 0),
@@ -1459,6 +1460,7 @@ export function restorePayrollDataPayload(
           sanitizeRestoreText(st.note, 400),
           stStatus,
           st.loansSettled ? 1 : 0,
+          st.pfSettled ? 1 : 0,
           st.employeeDeactivated ? 1 : 0,
           sanitizeRestoreText(st.finalizedBy, 80),
           sanitizeRestoreText(st.finalizedAt, 40),
@@ -1595,17 +1597,21 @@ export function restorePayrollDataPayload(
       `);
       for (const pf of pfLedger) {
         const empId = sanitizeRestoreText(pf.employeeId, 40);
-        if (!empId || !validEmployeeIds.has(empId)) continue;
+        const mk = sanitizeRestoreText(pf.monthKey, 10);
+        const empShare = Number(pf.employeeShare);
+        const erShare = Number(pf.employerShare);
+        if (!empId || !validEmployeeIds.has(empId) || !/^\d{4}-\d{2}$/.test(mk)) continue;
+        if (!Number.isFinite(empShare) || !Number.isFinite(erShare)) continue;
         const rawSrc = sanitizeRestoreText(pf.source, 20);
         const src: PfLedgerSource =
           rawSrc === 'manual' || rawSrc === 'settlement' || rawSrc === 'profit' || rawSrc === 'withdrawal'
             ? rawSrc
             : 'payroll';
         insertPfStmt.run(
-          sanitizeRestoreText(pf.monthKey, 10) || now.slice(0, 7),
+          mk,
           empId,
-          Number(pf.employeeShare) || 0,
-          Number(pf.employerShare) || 0,
+          round2(empShare),
+          round2(erShare),
           src,
           sanitizeRestoreText(pf.note, 240),
           sanitizeRestoreText(pf.recordedBy, 80),

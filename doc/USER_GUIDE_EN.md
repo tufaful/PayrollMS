@@ -5,7 +5,7 @@ Welcome! This handbook is written in simple, everyday language for **Business Ow
 
 > **Other Guides:**  
 > - **বাংলা গাইড (Bengali Edition):** [USER_GUIDE_BN.md](USER_GUIDE_BN.md)  
-> - **Overview:** [README.md](../README.md) · **Setup Guide:** [INSTALL.md](INSTALL.md)
+> - **Overview:** [README.md](../README.md) · **Setup Guide:** [INSTALL.md](INSTALL.md) · **Security Guide:** [SECURITY.md](SECURITY.md)
 
 ---
 
@@ -218,7 +218,7 @@ Open **Settings → Users, Roles & Security** *(visible to Admins and users with
 3. **Adding a User (`Add User`):**
    - Enter **Username**, **Display Name**, and choose a **Role** *(a live preview summarizes what that role can access before you save)*.
    - Enter a strong password or click the **Generate** button for a random 12-character strong password (with one-click copy).
-   - **Department Scope (Optional):** Tick specific departments (for example, `Sewing`) to restrict that user strictly to their assigned departments, or leave all unticked for company-wide access.
+   - **Department Scope (Optional):** Tick specific departments (for example, `Sewing`) to restrict that user strictly to their assigned departments, or leave all unticked for company-wide access. *For safety, department-scoped accounts cannot modify company-wide month rules or locks, global settings/language/banking, shared shift definitions, or run backups, restores, resets, or onboarding—and cannot view or modify unassigned-department records in recurring items, arrears, PF ledger, or leave credits.*
 4. **Managing Existing Users:**
    - Click **Unlock** directly on any locked row for instant access recovery.
    - Click **Manage** to open the unified account modal where Admins can update Display Name, Role, Department Scope, Active/Suspended status, force a password change / set a temporary password, **Reset 2FA**, or review and terminate that user's active sessions.
@@ -251,7 +251,7 @@ Open **Settings → Users, Roles & Security** *(visible to Admins and users with
 - **Active Sign-In Sessions:** See who is currently logged in (device/browser, IP, login time, last active), click **Force Logout** on any individual session, or click **Sign Out Other** to end all sessions except your own.
 - **Login History & Security Audit Trail:** Filterable event history showing logins, failed attempts, lockouts, password changes, 2FA resets, and role edits (latest **500** events shown in table, up to **5,000** retained, exportable as CSV).
 - **Turn On 2FA (Personal Key Icon):** Click the **Key icon** in the top bar → **Two-Factor Auth (2FA)**. Scan the QR code with Google Authenticator, Microsoft Authenticator, or Authy, confirm with your password and 6-digit code, and **save your 8 emergency backup codes (`XXXX-XXXX`)** safely. Each 6-digit code can be used only once.
-- **Confirming Important Actions & Lockout Protection:** Locking/unlocking a month, paying salaries, printing Bank Advice letters, editing users/roles/2FA, taking backups, restoring data, resetting data, or loading demo data asks for your current password (and 2FA code if enabled). Five failed login tries automatically lock an account for 15 minutes until unlocked.
+- **Confirming Important Actions, Lockout & Rate Limiting:** Locking/unlocking a month, paying salaries, printing Bank Advice letters, editing users/roles/2FA, taking backups, restoring data, resetting data, or loading demo data asks for your current password (and 2FA code if enabled). Five failed login tries automatically lock an account for 15 minutes until unlocked, and repeated invalid password or 2FA challenge attempts from the same IP are temporarily rate-limited (`429`). See **[SECURITY.md](SECURITY.md)** for full details.
 
 ---
 
@@ -337,7 +337,7 @@ Open **Attendance → Daily Attendance**:
 Save hours of typing by importing punch files directly from your attendance machine:
 
 1. Go to **Attendance** and click **Punch Import (ZKTeco / Biometric)** *(or **Import Attendance Excel** for a pre-made spreadsheet)*.
-2. Choose your file (up to **15 MB**):
+2. Choose your file (up to **50 MB** — large files automatically upload in **5,000-row batches** with a live progress bar):
    - **ZKTeco USB logs:** `1_attlog.dat`, `.txt`, or `.log`
    - **AttendGate CSV:** Daily or ERP exports
    - **Excel / ZKBioTime sheets:** `.xlsx`, `.xls`, or `.csv`
@@ -622,7 +622,7 @@ Follow these 7 simple steps at the end of each month:
 - **Q: Why won't an employee document upload?**  
   **A:** Only **PDF, JPG, PNG, or WebP** files up to **5 MB** are accepted. If a scan is too large, make it smaller and try again.
 - **Q: My biometric or Excel file won't upload—why?**  
-  **A:** Files can be up to **15 MB**. If your file covers many months, split it into one month or one department at a time.
+  **A:** Biometric punch logs and attendance Excel files can be up to **50 MB** (uploaded automatically in **5,000-row batches**), while employee, OT, and bonus Excel imports support up to **15 MB**. If a file is even larger, split it by month or department.
 - **Q: I tried the demo data—how do I switch to my real company?**  
   **A:** Go to **Backup & Restore** and click **Reset to Clean Defaults**. Your login stays safe, all sample data clears out, and you can enter your real company under **Settings**.
 - **Q: How do I clear just one month's attendance without deleting employees?**  
@@ -637,5 +637,7 @@ Follow these 7 simple steps at the end of each month:
   **A:** For safety, each 6-digit code works only once. Wait a few seconds for the next code in your app and enter it.
 - **Q: Why does the software ask for my password again for certain actions?**  
   **A:** That extra check protects important steps like locking months, paying salaries, printing Bank Advice letters, changing users, taking backups, restoring data, resetting, or loading demo data—especially on shared office computers.
+- **Q: Why does a department-scoped user get an access-denied (`403`) message on Settings, Shifts, Month Lock, or Backups?**  
+  **A:** For safety, company-wide operations (global month rules/lock, factory settings, payment accounts, shared shift definitions, backups, restores, resets, and onboarding) are reserved for unrestricted company-wide accounts. Unassigned-department records in recurring items, arrears, PF ledger, and leave credits are also hidden from department-scoped accounts.
 - **Q: Tables show 25 rows—do Excel exports only download those 25 rows?**  
   **A:** No! Only the screen view is split into pages (`25 / 50 / 100 / All`). Every Excel, CSV, PDF export, and Bulk Apply button always includes **all matching employees**.

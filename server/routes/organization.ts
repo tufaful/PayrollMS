@@ -12,6 +12,7 @@ import {
   listDesignations,
   listEmployees,
   listSalaryGrades,
+  parseAllowedDepartments,
   resetSalaryGradesToGazette2023,
 } from '../db.ts';
 import {sanitizeString} from '../httpHelpers.ts';
@@ -51,8 +52,17 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
     }
   });
 
-  app.post('/api/departments', (req, res) => {
+  app.post('/api/departments', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল ডিপার্টমেন্ট তৈরি করা যাবে না।',
+            'Department-scoped roles cannot create global departments.'
+          ),
+        });
+        return;
+      }
       const name = sanitizeString((req.body as {name?: unknown}).name, 80);
       if (!name) {
         res.status(400).json({error: msg('ডিপার্টমেন্টের নাম অবশ্যই লিখতে হবে।', 'Department name is required.')});
@@ -75,7 +85,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'DEPARTMENT_ADD',
-        msg(`নতুন ডিপার্টমেন্ট যুক্ত করা হয়েছে: ${name}`, `Added department: ${name}`)
+        msg(`নতুন ডিপার্টমেন্ট যুক্ত করা হয়েছে: ${name}`, `Added department: ${name}`),
+        req.authUser?.username || ''
       );
 
       const departments = listDepartments();
@@ -86,8 +97,17 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
     }
   });
 
-  app.put('/api/departments/:id', (req, res) => {
+  app.put('/api/departments/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল ডিপার্টমেন্ট পরিবর্তন করা যাবে না।',
+            'Department-scoped roles cannot modify global departments.'
+          ),
+        });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({error: msg('অবৈধ ডিপার্টমেন্ট আইডি।', 'Invalid department ID.')});
@@ -128,13 +148,40 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
             now,
             current.name
           );
+          const userRows = db
+            .prepare('SELECT id, allowedDepartments FROM users')
+            .all() as Array<{id: number; allowedDepartments: string}>;
+          const updateUserDeptsStmt = db.prepare(
+            'UPDATE users SET allowedDepartments = ?, updatedAt = ? WHERE id = ?'
+          );
+          const oldLower = current.name.trim().toLowerCase();
+          const newLower = name.trim().toLowerCase();
+          let updatedUsersCount = 0;
+          for (const u of userRows) {
+            const depts = parseAllowedDepartments(u.allowedDepartments);
+            if (depts.length === 0) continue;
+            if (!depts.some((d) => d.trim().toLowerCase() === oldLower)) continue;
+            const seen = new Set<string>();
+            const nextDepts: string[] = [];
+            for (const d of depts) {
+              const key = d.trim().toLowerCase() === oldLower ? newLower : d.trim().toLowerCase();
+              const val = d.trim().toLowerCase() === oldLower ? name : d;
+              if (!seen.has(key)) {
+                seen.add(key);
+                nextDepts.push(val);
+              }
+            }
+            updateUserDeptsStmt.run(JSON.stringify(nextDepts), now, u.id);
+            updatedUsersCount += 1;
+          }
           addAuditLog(
             getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
             'DEPARTMENT_RENAME',
             msg(
-              `ডিপার্টমেন্ট "${current.name}" পরিবর্তন করে "${name}" করা হয়েছে (যুক্ত শ্রমিকসহ)`,
-              `Renamed department "${current.name}" to "${name}" (including assigned employees)`
-            )
+              `ডিপার্টমেন্ট "${current.name}" পরিবর্তন করে "${name}" করা হয়েছে (যুক্ত শ্রমিক ও ${updatedUsersCount}টি ইউজার স্কোপসহ)`,
+              `Renamed department "${current.name}" to "${name}" (including assigned employees and ${updatedUsersCount} user scope(s))`
+            ),
+            req.authUser?.username || ''
           );
         }
         db.exec('COMMIT');
@@ -151,8 +198,17 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
     }
   });
 
-  app.delete('/api/departments/:id', (req, res) => {
+  app.delete('/api/departments/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল ডিপার্টমেন্ট মুছে ফেলা যাবে না।',
+            'Department-scoped roles cannot delete global departments.'
+          ),
+        });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({error: msg('অবৈধ ডিপার্টমেন্ট আইডি।', 'Invalid department ID.')});
@@ -191,7 +247,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'DEPARTMENT_DELETE',
-        msg(`ডিপার্টমেন্ট মুছে ফেলা হয়েছে: ${current.name}`, `Deleted department: ${current.name}`)
+        msg(`ডিপার্টমেন্ট মুছে ফেলা হয়েছে: ${current.name}`, `Deleted department: ${current.name}`),
+        req.authUser?.username || ''
       );
 
       res.json({success: true, departments: listDepartments()});
@@ -209,8 +266,17 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
     }
   });
 
-  app.post('/api/designations', (req, res) => {
+  app.post('/api/designations', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল পদবি তৈরি করা যাবে না।',
+            'Department-scoped roles cannot create global designations.'
+          ),
+        });
+        return;
+      }
       const name = sanitizeString((req.body as {name?: unknown}).name, 80);
       if (!name) {
         res.status(400).json({error: msg('পদবির নাম অবশ্যই লিখতে হবে।', 'Designation name is required.')});
@@ -233,7 +299,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'DESIGNATION_ADD',
-        msg(`নতুন পদবি যুক্ত করা হয়েছে: ${name}`, `Added designation: ${name}`)
+        msg(`নতুন পদবি যুক্ত করা হয়েছে: ${name}`, `Added designation: ${name}`),
+        req.authUser?.username || ''
       );
 
       const designations = listDesignations();
@@ -244,8 +311,17 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
     }
   });
 
-  app.put('/api/designations/:id', (req, res) => {
+  app.put('/api/designations/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল পদবি পরিবর্তন করা যাবে না।',
+            'Department-scoped roles cannot modify global designations.'
+          ),
+        });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({error: msg('অবৈধ পদবি আইডি।', 'Invalid designation ID.')});
@@ -292,7 +368,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
             msg(
               `পদবি "${current.name}" পরিবর্তন করে "${name}" করা হয়েছে (যুক্ত শ্রমিকসহ)`,
               `Renamed designation "${current.name}" to "${name}" (including assigned employees)`
-            )
+            ),
+            req.authUser?.username || ''
           );
         }
         db.exec('COMMIT');
@@ -309,8 +386,17 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
     }
   });
 
-  app.delete('/api/designations/:id', (req, res) => {
+  app.delete('/api/designations/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল পদবি মুছে ফেলা যাবে না।',
+            'Department-scoped roles cannot delete global designations.'
+          ),
+        });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({error: msg('অবৈধ পদবি আইডি।', 'Invalid designation ID.')});
@@ -349,7 +435,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'DESIGNATION_DELETE',
-        msg(`পদবি মুছে ফেলা হয়েছে: ${current.name}`, `Deleted designation: ${current.name}`)
+        msg(`পদবি মুছে ফেলা হয়েছে: ${current.name}`, `Deleted designation: ${current.name}`),
+        req.authUser?.username || ''
       );
 
       res.json({success: true, designations: listDesignations()});
@@ -448,7 +535,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
         msg(
           `${STAFF_CATEGORY_LABELS[category].bn} বিভাগে নতুন গ্রেড যুক্ত হয়েছে: ${gradeName}`,
           `Added salary grade "${gradeName}" under ${STAFF_CATEGORY_LABELS[category].en}`
-        )
+        ),
+        req.authUser?.username || ''
       );
 
       const salaryGrades = listSalaryGrades();
@@ -570,7 +658,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'SALARY_GRADE_UPDATE',
-        msg(`বেতন গ্রেড "${gradeName}" আপডেট করা হয়েছে`, `Updated salary grade "${gradeName}"`)
+        msg(`বেতন গ্রেড "${gradeName}" আপডেট করা হয়েছে`, `Updated salary grade "${gradeName}"`),
+        req.authUser?.username || ''
       );
 
       const salaryGrades = listSalaryGrades();
@@ -621,7 +710,8 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
         addAuditLog(
           getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
           'SALARY_GRADE_DELETE',
-          msg(`বেতন গ্রেড মুছে ফেলা হয়েছে: ${current.gradeName}`, `Deleted salary grade: ${current.gradeName}`)
+          msg(`বেতন গ্রেড মুছে ফেলা হয়েছে: ${current.gradeName}`, `Deleted salary grade: ${current.gradeName}`),
+          req.authUser?.username || ''
         );
         db.exec('COMMIT');
       } catch (e) {
@@ -868,6 +958,25 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
         WHERE employeeId = ? AND salaryGradeId = ?`
       );
 
+      const modeLabelEnForAudit =
+        mode === 'protect_higher'
+          ? 'Protect Higher'
+          : mode === 'apply_delta'
+            ? 'Apply Delta'
+            : 'Overwrite All';
+      const effectiveDateYmd = now.slice(0, 10);
+      const actorUsername = req.authUser?.username || '';
+      const insertIncrementStmt = db.prepare(
+        `INSERT INTO employee_increments (
+          employeeId, changeType, effectiveDate,
+          prevBasic, newBasic, prevHouseRent, newHouseRent, prevMedical, newMedical,
+          prevTransport, newTransport, prevOtherAllowance, newOtherAllowance, prevGross, newGross,
+          prevDesignation, newDesignation, prevDepartment, newDepartment,
+          prevSalaryGradeId, newSalaryGradeId, reason, appliedToProfile, status, appliedAt, revertedAt,
+          recordedBy, createdAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`
+      );
+
       db.exec('BEGIN');
       try {
         for (const emp of assignedEmployees) {
@@ -924,6 +1033,58 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
           );
           if (Number(info.changes) > 0) {
             updatedCount += 1;
+            const prevBasic = round2(emp.basicSalary);
+            const prevHouseRent = round2(emp.houseRent);
+            const prevMedical = round2(emp.medicalAllowance);
+            const prevTransport = round2(emp.transportAllowance);
+            const prevOtherAllowance = round2(emp.otherAllowance);
+            const prevGross = round2(
+              prevBasic + prevHouseRent + prevMedical + prevTransport + prevOtherAllowance
+            );
+            const newGross = round2(
+              nextValues.basicSalary +
+                nextValues.houseRent +
+                nextValues.medicalAllowance +
+                nextValues.transportAllowance +
+                nextValues.otherAllowance
+            );
+            const salaryChanged =
+              prevBasic !== nextValues.basicSalary ||
+              prevHouseRent !== nextValues.houseRent ||
+              prevMedical !== nextValues.medicalAllowance ||
+              prevTransport !== nextValues.transportAllowance ||
+              prevOtherAllowance !== nextValues.otherAllowance;
+            if (salaryChanged) {
+              insertIncrementStmt.run(
+                emp.employeeId,
+                'increment',
+                effectiveDateYmd,
+                prevBasic,
+                nextValues.basicSalary,
+                prevHouseRent,
+                nextValues.houseRent,
+                prevMedical,
+                nextValues.medicalAllowance,
+                prevTransport,
+                nextValues.transportAllowance,
+                prevOtherAllowance,
+                nextValues.otherAllowance,
+                prevGross,
+                newGross,
+                emp.designation,
+                emp.designation,
+                emp.department,
+                emp.department,
+                emp.salaryGradeId ?? null,
+                id,
+                `Salary grade bulk sync: ${grade.gradeName} (${modeLabelEnForAudit})`.slice(0, 300),
+                1,
+                'applied',
+                now,
+                actorUsername,
+                now
+              );
+            }
           }
         }
         db.exec('COMMIT');

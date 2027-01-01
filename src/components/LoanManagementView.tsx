@@ -103,6 +103,7 @@ export default function LoanManagementView({
   const [formEmployeeId, setFormEmployeeId] = useState('');
   const [formType, setFormType] = useState<LoanType>('advance');
   const [formPrincipal, setFormPrincipal] = useState('');
+  const [formInterestRate, setFormInterestRate] = useState('0');
   const [formInstallment, setFormInstallment] = useState('');
   const [formStartMonth, setFormStartMonth] = useState(monthKey);
   const [formReason, setFormReason] = useState('');
@@ -228,6 +229,7 @@ export default function LoanManagementView({
     setFormEmployeeId(activeEmployees[0]?.employeeId || '');
     setFormType('advance');
     setFormPrincipal('');
+    setFormInterestRate('0');
     setFormInstallment('');
     setFormStartMonth(monthKey);
     setFormReason('');
@@ -240,6 +242,7 @@ export default function LoanManagementView({
     setFormEmployeeId(loan.employeeId);
     setFormType(loan.loanType);
     setFormPrincipal(String(loan.principalAmount));
+    setFormInterestRate(String(loan.interestRatePercent || 0));
     setFormInstallment(String(loan.monthlyInstallment));
     setFormStartMonth(loan.startMonthKey);
     setFormReason(loan.reason || '');
@@ -250,7 +253,9 @@ export default function LoanManagementView({
   const applyInstallmentPreset = (months: number) => {
     const p = Number(formPrincipal);
     if (!Number.isFinite(p) || p <= 0) return;
-    setFormInstallment(String(round2(Math.ceil((p / months) * 100) / 100)));
+    const rate = Math.max(0, Math.min(100, Number(formInterestRate) || 0));
+    const totalPayable = round2(p * (1 + rate / 100));
+    setFormInstallment(String(round2(Math.ceil((totalPayable / months) * 100) / 100)));
   };
 
   const handleSaveLoan = async (e: FormEvent) => {
@@ -292,6 +297,8 @@ export default function LoanManagementView({
           setBusy(false);
           return;
         }
+        const interestRatePercent = Math.max(0, Math.min(100, Number(formInterestRate) || 0));
+        const totalPayable = round2(principal * (1 + interestRatePercent / 100));
         const res = await apiFetch('/api/loans', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -299,7 +306,8 @@ export default function LoanManagementView({
             employeeId: formEmployeeId,
             loanType: formType,
             principalAmount: principal,
-            monthlyInstallment: Math.min(inst, principal),
+            interestRatePercent,
+            monthlyInstallment: Math.min(inst, totalPayable),
             startMonthKey: formStartMonth,
             reason: formReason.trim(),
           }),
@@ -486,12 +494,18 @@ export default function LoanManagementView({
     }
   };
 
-  const estInstallments = useMemo(() => {
+  const formTotalPayable = useMemo(() => {
     const p = Number(formPrincipal);
+    if (!Number.isFinite(p) || p <= 0) return 0;
+    const rate = Math.max(0, Math.min(100, Number(formInterestRate) || 0));
+    return round2(p * (1 + rate / 100));
+  }, [formPrincipal, formInterestRate]);
+
+  const estInstallments = useMemo(() => {
     const i = Number(formInstallment);
-    if (!Number.isFinite(p) || p <= 0 || !Number.isFinite(i) || i <= 0) return null;
-    return Math.ceil(p / i);
-  }, [formPrincipal, formInstallment]);
+    if (formTotalPayable <= 0 || !Number.isFinite(i) || i <= 0) return null;
+    return Math.ceil(formTotalPayable / i);
+  }, [formTotalPayable, formInstallment]);
 
   return (
     <div className="space-y-5">
@@ -702,9 +716,13 @@ export default function LoanManagementView({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {pagination.pagedItems.map((loan) => {
+                    const payableBase =
+                      loan.totalPayableAmount && loan.totalPayableAmount > 0
+                        ? Math.max(loan.principalAmount, loan.totalPayableAmount)
+                        : loan.principalAmount;
                     const pct =
-                      loan.principalAmount > 0
-                        ? Math.min(100, Math.round((loan.paidAmount / loan.principalAmount) * 100))
+                      payableBase > 0
+                        ? Math.min(100, Math.round((loan.paidAmount / payableBase) * 100))
                         : 0;
                     const st = STATUS_LABELS[loan.status];
                     return (
@@ -1024,7 +1042,7 @@ export default function LoanManagementView({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">
                         {isEn ? 'Type' : 'ধরন'}
@@ -1040,7 +1058,7 @@ export default function LoanManagementView({
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">
-                        {isEn ? 'Principal Amount' : 'মোট পরিমাণ'}
+                        {isEn ? 'Principal Amount' : 'মূল পরিমাণ'}
                       </label>
                       <input
                         type="number"
@@ -1057,7 +1075,28 @@ export default function LoanManagementView({
                         className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono-num text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
                       />
                     </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        {isEn ? 'Flat Interest (%)' : 'ফ্ল্যাট সুদ (%)'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.25"
+                        min="0"
+                        max="100"
+                        value={formInterestRate}
+                        onChange={(e) => setFormInterestRate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono-num text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
                   </div>
+                  {Number(formInterestRate) > 0 && formTotalPayable > 0 && (
+                    <p className="text-xs text-teal-800 bg-teal-50 border border-teal-100 rounded-lg px-3 py-1.5 font-mono-num">
+                      {isEn
+                        ? `Total Payable (Principal + ${Number(formInterestRate)}% flat): ${formatBDT(formTotalPayable, settings.currency)}`
+                        : `মোট পরিশোধযোগ্য (মূল + ${Number(formInterestRate)}% সুদ): ${formatBDT(formTotalPayable, settings.currency)}`}
+                    </p>
+                  )}
                 </>
               )}
 
@@ -1320,7 +1359,17 @@ export default function LoanManagementView({
                   <span className="font-mono-num font-semibold text-emerald-700">
                     {formatBDT(historyLoan.paidAmount, settings.currency)}
                   </span>{' '}
-                  / {formatBDT(historyLoan.principalAmount, settings.currency)}
+                  / {formatBDT(
+                    historyLoan.totalPayableAmount && historyLoan.totalPayableAmount > 0
+                      ? Math.max(historyLoan.principalAmount, historyLoan.totalPayableAmount)
+                      : historyLoan.principalAmount,
+                    settings.currency
+                  )}
+                  {(historyLoan.interestRatePercent || 0) > 0 && (
+                    <span className="ml-1.5 text-[11px] text-slate-400">
+                      ({historyLoan.interestRatePercent}% {isEn ? 'flat' : 'ফ্ল্যাট'})
+                    </span>
+                  )}
                 </p>
               </div>
               <button

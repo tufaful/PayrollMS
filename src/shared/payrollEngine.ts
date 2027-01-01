@@ -384,6 +384,10 @@ export interface TaxConfig {
   enabled: boolean;
   basis: 'gross' | 'basic';
   annualExemptionAmount: number;
+  femaleAnnualExemptionAmount?: number;
+  includeBonusAndOtInAnnual?: boolean;
+  rebatePercent?: number;
+  prorateByAttendance?: boolean;
   slabs: TaxSlab[];
 }
 
@@ -392,6 +396,7 @@ export interface PfConfig {
   basis: 'basic' | 'gross';
   employeeContributionPercent: number;
   employerContributionPercent: number;
+  prorateByAttendance?: boolean;
 }
 
 export interface LatePolicyConfig {
@@ -995,6 +1000,7 @@ export interface MultiMonthPayrollSummaryItem {
   totalNetPayable: number;
   netChangeFromPrev: number | null;
   isSnapshotFrozen?: boolean;
+  isEstimated?: boolean;
 }
 
 export type PaymentChannel = 'Bank' | 'bKash' | 'Nagad' | 'Rocket' | 'Cash';
@@ -1110,6 +1116,8 @@ export interface EmployeeLoan {
   designation?: string;
   loanType: LoanType;
   principalAmount: number;
+  interestRatePercent?: number;
+  totalPayableAmount?: number;
   monthlyInstallment: number;
   totalInstallments: number;
   paidAmount: number;
@@ -1464,6 +1472,7 @@ export interface TdsYtdMonthItem {
   grossAmount: number;
   taxDeduction: number;
   isSnapshotFrozen?: boolean;
+  isEstimated?: boolean;
 }
 
 export interface TdsYtdEmployeeSummary {
@@ -1527,6 +1536,9 @@ export interface CalculatedSalaryRow {
   deductionNote: string;
   totalDeduction: number;
   netSalary: number;
+  rawNetSalary?: number;
+  deficitAmount?: number;
+  preJoiningDays?: number;
   hasDoubleOtRisk: boolean;
   rosterNightShifts?: number;
   lateDays: number;
@@ -1575,7 +1587,7 @@ export {
   resolveEmployeePaymentDisplay,
   type ParsedLegacyBankInfo,
   type ResolvedEmployeePayment,
-} from './paymentHelpers';
+} from './paymentHelpers.ts';
 export {
   type AttendanceTimeMetrics,
   calculateAttendanceTimeMetrics,
@@ -1596,4 +1608,4 @@ export {
   resolveEmployeeDayRoster,
   resolveShiftDefaultTimes,
   round2,
-} from './payrollCalculations';
+} from './payrollCalculations.ts';

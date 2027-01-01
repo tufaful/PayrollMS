@@ -16,6 +16,7 @@ import {
   LOGIN_LOCKOUT_MS,
   MAX_FAILED_LOGIN_ATTEMPTS,
   PASSWORD_RESET_TOKEN_TTL_MS,
+  resolveOptionalSessionUser,
   setSessionCookie,
   signLoginChallengeToken,
   signPasswordResetToken,
@@ -76,6 +77,19 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
       });
     } catch {
       res.status(500).json({error: msg('সার্ভার স্ট্যাটাস লোড করা যায়নি।', 'Failed to load server status.')});
+    }
+  });
+
+  app.get('/api/auth/session', (req, res) => {
+    try {
+      const user = resolveOptionalSessionUser(req);
+      if (!user) {
+        res.json({authenticated: false, user: null});
+        return;
+      }
+      res.json({authenticated: true, user});
+    } catch {
+      res.json({authenticated: false, user: null});
     }
   });
 
@@ -190,7 +204,7 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
         userAgent: meta.userAgent,
       });
       clearAuthFailures(rateKey);
-      setSessionCookie(res, token);
+      setSessionCookie(res, token, req);
       res.status(201).json({token, user: authUser});
     } catch (err) {
       recordAuthFailure(rateKey);
@@ -214,7 +228,7 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
         return;
       }
 
-      const rateKey = `${meta.ipAddress || 'unknown'}`;
+      const rateKey = `${meta.ipAddress || 'unknown'}:${username.toLowerCase()}`;
       const rateStatus = isAuthRateLimited(rateKey);
       if (rateStatus.limited) {
         res.status(429).json({
@@ -329,7 +343,7 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
             ipAddress: meta.ipAddress,
             userAgent: meta.userAgent,
           });
-          setSessionCookie(res, token);
+          setSessionCookie(res, token, req);
           res.json({token, user: authUser});
           return;
         }
@@ -502,7 +516,7 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      setSessionCookie(res, token);
+      setSessionCookie(res, token, req);
       res.json({token, user: authUser});
     } catch {
       res.status(500).json({error: msg('লগইন করা যায়নি।', 'Failed to sign in.')});
@@ -523,7 +537,8 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
         return;
       }
 
-      const rateKey = `${meta.ipAddress || 'unknown'}`;
+      const payload = verifyLoginChallengeToken(challengeToken);
+      const rateKey = `${meta.ipAddress || 'unknown'}:2fa:${payload?.sub ?? 'invalid'}`;
       const rateStatus = isAuthRateLimited(rateKey);
       if (rateStatus.limited) {
         res.status(429).json({
@@ -535,9 +550,9 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
         return;
       }
 
-      const payload = verifyLoginChallengeToken(challengeToken);
       const challenge = payload ? findActiveLoginChallenge(payload.cid) : null;
       if (!payload || !challenge || challenge.userId !== payload.sub) {
+        recordAuthFailure(rateKey);
         res.status(401).json({
           error: msg(
             '২-ধাপের সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে পুনরায় পাসওয়ার্ড দিয়ে লগইন করুন।',
@@ -689,7 +704,7 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      setSessionCookie(res, token);
+      setSessionCookie(res, token, req);
       res.json({token, user: authUser, usedRecoveryCode: verifiedViaBackup});
     } catch {
       res.status(500).json({error: msg('২-ধাপের যাচাই সম্পন্ন করা যায়নি।', 'Failed to complete 2FA verification.')});
@@ -741,13 +756,8 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
       if (userRow.lockedUntil) {
         const lockExpiry = Date.parse(userRow.lockedUntil);
         if (Number.isFinite(lockExpiry) && lockExpiry > Date.now()) {
-          const remainingMins = Math.max(1, Math.ceil((lockExpiry - Date.now()) / 60_000));
-          res.status(423).json({
-            error: msg(
-              `অ্যাকাউন্টটি সাময়িকভাবে লক করা আছে। ${remainingMins} মিনিট পর চেষ্টা করুন।`,
-              `Account temporarily locked. Try again in ${remainingMins} minute(s).`
-            ),
-          });
+          recordAuthFailure(rateKey);
+          res.status(401).json({error: neutralError});
           return;
         }
       }
@@ -948,8 +958,8 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
 export function registerProtectedAuthRoutes(app: Express, msg: MessageFn): void {
   app.get('/api/sync/revision', (_req: AuthenticatedRequest, res) => {
     try {
-      const {revision, lastModifiedAt} = getCurrentDataRevision();
-      res.json({revision, lastModifiedAt});
+      const {revision, lastModifiedAt, revisions} = getCurrentDataRevision();
+      res.json({revision, lastModifiedAt, revisions});
     } catch {
       res.status(500).json({error: 'Failed to read sync revision.'});
     }
@@ -978,10 +988,10 @@ export function registerProtectedAuthRoutes(app: Express, msg: MessageFn): void 
           userAgent: meta.userAgent,
         });
       }
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
       res.json({success: true});
     } catch {
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
       res.json({success: true});
     }
   });
@@ -1445,7 +1455,7 @@ export function registerProtectedAuthRoutes(app: Express, msg: MessageFn): void 
         userRow.username
       );
 
-      setSessionCookie(res, token);
+      setSessionCookie(res, token, req);
       res.json({success: true, token, user: nextAuthUser});
     } catch {
       res.status(500).json({error: msg('পাসওয়ার্ড পরিবর্তন করা যায়নি।', 'Failed to update password.')});

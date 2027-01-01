@@ -6,7 +6,7 @@ A simple, complete HR, attendance, and payroll software for factories, offices, 
 
 **Two Languages Included:** Switch anytime between **English** and **বাংলা (Bengali)** on every screen, payslip, and report.
 
-[User Guide — English](doc/USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা](doc/USER_GUIDE_BN.md) · [Setup Guide](doc/INSTALL.md) · [Screenshots](#2-screenshots)
+[User Guide — English](doc/USER_GUIDE_EN.md) · [ব্যবহারকারীর গাইড — বাংলা](doc/USER_GUIDE_BN.md) · [Setup Guide](doc/INSTALL.md) · [Security Guide](doc/SECURITY.md) · [Screenshots](#2-screenshots)
 
 </div>
 
@@ -17,7 +17,8 @@ A simple, complete HR, attendance, and payroll software for factories, offices, 
 - **For Business Owners, HR, Accounts & Supervisors:**
   - **[English User Guide (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)** — Easy step-by-step handbook from day one to monthly closing.
   - **[বাংলা ব্যবহারকারীর গাইড (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)** — সহজ বাংলায় ধাপে ধাপে পুরো ব্যবহার নির্দেশিকা।
-- **For Setting Up the Software:** Follow the **[Setup Guide (doc/INSTALL.md)](doc/INSTALL.md)** to run it on your office computer, local network, or server.
+- **For Setting Up the Software:** Follow the **[Setup Guide (doc/INSTALL.md)](doc/INSTALL.md)** to run it on your office computer, local network, Docker, or server.
+- **For Security & Access Controls:** Review the **[Security Guide (doc/SECURITY.md)](doc/SECURITY.md)** for RBAC, department-scope isolation, 2FA, backups, and production hardening.
 
 ---
 
@@ -28,8 +29,9 @@ A simple, complete HR, attendance, and payroll software for factories, offices, 
 - [2. Screenshots](#2-screenshots)
 - [3. Sample Files Included](#3-sample-files-included)
 - [4. Privacy, Team Access & Safety](#4-privacy-team-access--safety)
-- [5. Setup & Help](#5-setup--help)
-- [6. License](#6-license)
+- [5. Tech Stack & Quality Checks](#5-tech-stack--quality-checks)
+- [6. Setup & Help](#6-setup--help)
+- [7. License](#7-license)
 
 ---
 
@@ -71,7 +73,7 @@ The first time the Administrator logs in, a simple welcome window gives two choi
 - Use simple attendance codes: **Present (`P`)**, **Absent (`A`)**, **Half-Day (`H`)**, **Weekly Off (`W`)**, **Paid Leave (`L`)**, and **Government Holiday (`G`)**, along with check-in/out times, late minutes, and overtime hours.
 - **Holiday / Weekly Off Duty:** Working on a Weekly Off (`W`) or Government Holiday (`G`) defaults to **Holiday OT** (`Keep as OT`); if compensatory off is preferred for a day, you can manually grant Comp-Off (`+0.5d` or `+1d`) in the attendance cell editor.
 - **Standalone Shifts & Duty Roster Module:** Manage **Duty Roster Calendar** (daily shift assignments `D`, `E`, `N`, `OFF` and **Sync from Roster** for Night Allowance without wiping `G` or `L`) and **Shift Definitions** from one place (also linked in **Settings → Shifts & Schedules**).
-- **Biometric Machine Upload:** Import punch files directly from **ZKTeco (`1_attlog.dat` / `.txt` / `.log`)**, **AttendGate CSV**, and **Excel / ZKBioTime spreadsheets** (up to **15 MB**). Night-shift check-ins and check-outs, late minutes, Regular OT, and Holiday OT are calculated automatically.
+- **Biometric Machine Upload:** Import punch files directly from **ZKTeco (`1_attlog.dat` / `.txt` / `.log`)**, **AttendGate CSV**, and **Excel / ZKBioTime spreadsheets** (up to **50 MB**, automatically uploaded in **5,000-row batches** with a live progress bar). Night-shift check-ins and check-outs, late minutes, Regular OT, and Holiday OT are calculated automatically. Daily In-Out sheet and bulk OT/bonus adjustment saves support up to **10,000 records** at once.
 - **Leave Management:** Create **Custom Leave Types**, set yearly quotas, run **Annual Leave Carry-Forward** (with configurable cap), preview leave days (excluding holidays/weekends), approve/reject requests synced directly to attendance, and adjust **Comp-Off & Credits** (`+ Credit` or `- Deduct`) across **multiple filtered employees at once** with custom per-worker day amounts.
 
 ### 1.5 Overtime, Bonuses, Recurring & Arrears, Loans, Increments & Final Settlement
@@ -101,7 +103,7 @@ All **27 reports** are grouped clearly into 4 sections:
 - **Statutory, Tax, PF & Loans (4):** Deduction Report, PF Statement & Ledger *(includes Member PF Passbook viewer)*, TDS & e-TIN Statement *(includes Monthly & YTD + Tax Certificates)*, and Loan & Advance Ledger.
 - **HR Lifecycle, Docs & Audit (7):** Increment & Promotion History, Full & Final Settlements, Probation & Contract Tracker, Document & Onboarding Audit, Headcount & Turnover, Compliance Audit, and Employee Directory.
 
-Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or export **all reports at once** into one multi-sheet Excel workbook.
+Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or export **all reports at once** into one multi-sheet Excel workbook. Exported cells neutralize leading formula characters automatically.
 
 ---
 
@@ -168,7 +170,7 @@ Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or expo
 Inside the `samples/` folder and generator script, ready-to-use files help you test everything safely:
 - **`samples/1_attlog.dat`** — Sample ZKTeco biometric attendance file for practicing punch uploads.
 - **`samples/apex_knitwear_logo.png`** — Sample company logo used for the **Apex Knitwear & Apparel Ltd.** demo dataset.
-- **`samples/demo.db`** *(loaded when present, or generated anytime with `npx tsx scripts/generateDemoDb.ts`)* — Full 100-employee multi-month showcase database triggered by **Load Demo Data (`demo.db`)** (or via custom `DEMO_DB_PATH` in `.env`).
+- **`samples/demo.db`** — Included 100-employee multi-month showcase database triggered by **Load Demo Data (`demo.db`)** (regenerate anytime with `npx tsx scripts/generateDemoDb.ts`, or override via `DEMO_DB_PATH` in `.env`).
 
 ---
 
@@ -180,27 +182,40 @@ Inside the `samples/` folder and generator script, ready-to-use files help you t
     - *Workforce & Operations (6):* `Dashboard` *(view only)*, `Employees`, `Attendance & Roster`, `Leave Management`, `Overtime (OT)`, `Organization & Shifts`
     - *Payroll & Finance (6):* `Payroll, Banking & Salary`, `Bonus & Deductions`, `Advance & Loan EMI`, `Increments & Promotions`, `Full & Final Settlement`, `Reports & Export`
     - *System & Governance (3):* `System Settings & Policies`, `Users, Roles & Security`, `Backup & Data Reset`
-    - **Department Scope & Automatic Privacy:** Limit any user to specific departments, and sensitive details (phone, NID, e-TIN, bank numbers, salary) are hidden automatically if their role lacks access.
-  - **Sessions & Logs:** Configure the **Global Auto-Logout on Inactivity Policy** (`5 / 10 / 15 / 30 / 60` minutes or disabled, with a **60-second warning**), monitor and **Force Logout** active sessions remotely, and inspect/export **Login History** and **Security Audit Trail** (latest 500 shown, 5,000 retained).
-- **Stay Logged In Safely:** Refreshing the page does not log you out, and your browser's Back and Forward buttons work naturally across pages and payslips.
-- **Optional Two-Step Login (2FA):** Any user can enable phone authenticator 2FA (Google Authenticator / Microsoft Authenticator / Authy) and save **8 one-time backup recovery codes (`XXXX-XXXX`)**. Admins can reset 2FA from the Users Directory if a phone is lost.
+  - **Strict Department Scope & Automatic Privacy:** Restrict any user to specific departments. Department-scoped users cannot change global month rules or month lock, company-wide settings, language defaults, payment methods, company accounts, Bank Advice signatories, shared shift definitions, or run backup, restore, reset, or onboarding actions. Unassigned-department rows in recurring items, arrears, PF ledger, and leave credits are hidden from scoped accounts, and sensitive details (phone, NID, e-TIN, bank numbers, salary) are redacted automatically when their role lacks access.
+  - **Sessions & Logs:** Configure the **Global Auto-Logout on Inactivity Policy** (`5 / 10 / 15 / 30 / 60` minutes or disabled, default `15 minutes`, with a **60-second warning**), monitor and **Force Logout** active sessions remotely, and inspect/export **Login History** and **Security Audit Trail** (latest 500 shown, 5,000 retained).
+- **Hardened Sessions, 2FA & Rate Limiting:** Refreshing the page keeps you logged in securely (`HttpOnly` signed cookies, Origin/Host CSRF checks, production CSP/security headers, and safe localized error messages). Any user can enable authenticator 2FA with **8 one-time recovery codes (`XXXX-XXXX`)**. Five failed attempts lock an account for 15 minutes, and repeated invalid password or 2FA challenge submissions are rate-limited (`429`).
 - **Password Check Before Important Actions:** Locking or unlocking a month, paying salaries, printing Bank Advice letters, managing users or roles, taking backups, restoring data, resetting data, or loading demo data asks you to confirm your password (and 2FA code if enabled).
 - **Safe Backups With Documents Included:** All company data stays saved safely on your server or host computer. Download a **`.db`** or **`.json`** backup anytime—**both include all uploaded employee documents**—and restore them either completely (`Full Replace`) or by merging (`Replace & Merge`).
 - **Automatic Live Updates:** When several people work at the same time, updates appear automatically on everyone's screen every 15 seconds.
 
+See **[doc/SECURITY.md](doc/SECURITY.md)** for complete security architecture and production hardening details.
+
 ---
 
-## 5. Setup & Help
+## 5. Tech Stack & Quality Checks
+
+- **Runtime & Backend:** Node.js `22.5+`, Express `4`, built-in `node:sqlite` (tuned WAL mode, 64 MB cache, memory-mapped I/O, 13 composite indexes, streaming SHA-256 cached integrity hash, domain-scoped delta sync, and parameterized indexed queries built to scale smoothly to **5,000+ employees**)
+- **Frontend:** React `19`, TypeScript, Vite `8`, Tailwind CSS `4`, Lucide Icons, `exceljs` (dynamic browser-only import/export)
+- **Verification Commands:**
+  - `npm test` — Runs the automated payroll, auth, spreadsheet, and RBAC/security test suites (**46/46 passing across 7 suites**)
+  - `npm run lint` — Runs TypeScript type checking (`tsc --noEmit`)
+  - `npm run build` — Builds the production frontend bundle (`dist/`)
+
+---
+
+## 6. Setup & Help
 
 For installation on a home/office computer, company network, Docker, or server (requires **Node.js `22.5+`** or **Docker**):
 
 👉 **[Read the Setup Guide (doc/INSTALL.md)](doc/INSTALL.md)**  
 👉 **[Read the English User Guide (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)**  
-👉 **[বাংলা ব্যবহারকারীর গাইড পড়ুন (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)**
+👉 **[বাংলা ব্যবহারকারীর গাইড পড়ুন (doc/USER_GUIDE_BN.md)](doc/USER_GUIDE_BN.md)**  
+👉 **[Read the Security Guide (doc/SECURITY.md)](doc/SECURITY.md)**
 
 ---
 
-## 6. License
+## 7. License
 
 This project is licensed under the **GNU General Public License v3.0 (GPLv3)** — see the [LICENSE](LICENSE) file for details.
 

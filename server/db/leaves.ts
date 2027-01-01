@@ -20,9 +20,9 @@ import {
   type AnnualLeaveCarryForwardPreviewItem,
 } from '../../src/shared/payrollEngine.ts';
 import {db, bumpDataRevision} from './connection.ts';
-import {listShifts, getMonthRosterEntries} from './shiftsRoster.ts';
+import {listShifts, getEmployeeMonthRosterEntries} from './shiftsRoster.ts';
 import {refreshMonthHashIfUnlocked, getOrCreateMonthConfig} from './settingsAndConfig.ts';
-import {listEmployees} from './workforceAndPayroll.ts';
+import {getEmployeeByEmployeeId, listEmployees} from './workforceAndPayroll.ts';
 
 export function parseYmdDate(ymd: string): {year: number; month: number; day: number; utcMs: number} | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || '').trim());
@@ -142,7 +142,7 @@ function enumerateWorkingLeaveDatesTx(
   const calendarDays = enumerateYmdDates(startDate, endDate);
   if (calendarDays.length === 0) return [];
 
-  const emp = listEmployees().find((e) => e.employeeId === employeeId) || null;
+  const emp = getEmployeeByEmployeeId(employeeId);
   const shifts = listShifts();
   const shiftById = new Map<number, ShiftDefinition>();
   for (const s of shifts) shiftById.set(s.id, s);
@@ -157,7 +157,7 @@ function enumerateWorkingLeaveDatesTx(
     const cfg = getOrCreateMonthConfig(Number(yrStr), Number(moStr));
     cfgByMonth.set(mk, cfg);
 
-    const rosterRows = getMonthRosterEntries(mk).filter((r) => r.employeeId === employeeId);
+    const rosterRows = getEmployeeMonthRosterEntries(mk, employeeId);
     for (const r of rosterRows) {
       rosterByEmpMonthDay.set(`${mk}__${r.day}`, r);
     }
@@ -290,7 +290,7 @@ export function previewLeaveRequestDays(input: {
 
   const leaveTypeMeta = listLeaveTypes(false).find((lt) => lt.code === input.leaveType);
   const isPaidType = leaveTypeMeta ? leaveTypeMeta.isPaid : input.leaveType !== 'unpaid';
-  const emp = listEmployees().find((empItem) => empItem.employeeId === input.employeeId);
+  const emp = getEmployeeByEmployeeId(input.employeeId);
   const balance = emp ? computeEmployeeLeaveBalances(s.year, [emp])[0] : undefined;
   let remainingQuotaBefore = 0;
   if (balance) {

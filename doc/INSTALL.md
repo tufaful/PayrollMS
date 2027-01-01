@@ -5,6 +5,7 @@ This guide explains how to install and start the **Corporate HR, Attendance & Pa
 After setup, share the everyday handbooks with your team:
 - **English User Guide:** [USER_GUIDE_EN.md](USER_GUIDE_EN.md)
 - **বাংলা ব্যবহারকারীর গাইড (Bengali):** [USER_GUIDE_BN.md](USER_GUIDE_BN.md)
+- **Security & Access Control Guide:** [SECURITY.md](SECURITY.md)
 
 > **Where Your Data Lives:** All records are saved safely in a file called `data/payroll.db`, and uploaded employee documents are kept in `data/employee-documents/`. Always run the software on a computer or server that keeps files permanently. *(When you download a backup from inside the app, your uploaded employee documents are packed inside it automatically.)*
 
@@ -57,9 +58,9 @@ Open `.env` in Notepad (or any text editor). Here is what each line means in pla
 | :--- | :--- | :--- |
 | `PORT` | The port number used to open the software | `3000` |
 | `NODE_ENV` | `development` for testing, `production` for real daily use | `production` for live use |
-| `SESSION_SECRET` | A private secret key that keeps logins and 2FA safe | Generate a random key below |
+| `SESSION_SECRET` | Private secret key for signing logins and encrypting 2FA secrets (falls back to a generated key stored in SQLite `meta` if blank; setting an explicit key is strongly recommended in production) | Generate a random key below |
 | `PAYROLL_DB_PATH` | Where your database file is saved | `data/payroll.db` |
-| `DEMO_DB_PATH` | Custom location for the demo data file (optional) | Leave blank to auto-detect `samples/demo.db` or `./demo.db` |
+| `DEMO_DB_PATH` | Custom location for the demo data file (optional) | Leave blank to use bundled `samples/demo.db` |
 | `ADMIN_PASSCODE` | Optional single passcode login instead of creating an Admin username/password | Leave blank (recommended) |
 | `APP_URL` | Your company web address (optional, passed in Docker Compose) | e.g., `https://payroll.yourcompany.com` |
 
@@ -92,9 +93,9 @@ SESSION_SECRET=paste_your_generated_random_key_here
    ```bash
    git clone https://github.com/tufaful/PayrollMS.git
    cd PayrollMS
-   npm install --legacy-peer-deps
+   npm install
    ```
-   *(Use `--legacy-peer-deps` so installation finishes cleanly without version warnings.)*
+   *(If an older npm version shows peer dependency warnings, run `npm install --legacy-peer-deps`.)*
 
 2. **Start the software:**
    ```bash
@@ -108,7 +109,7 @@ SESSION_SECRET=paste_your_generated_random_key_here
 
 4. **Pick Demo Data or Start Fresh:**
    The first time you sign in as Admin, a welcome window asks how you want to begin:
-   - **Load Demo Data (`demo.db`):** When `samples/demo.db` (or `DEMO_DB_PATH`) is present, loads **Apex Knitwear & Apparel Ltd.** with 100 sample employees, company logo, Bank/MFS accounts, signatories, custom payment method & role, November 2026 (locked & paid), December 2026 (open & partially paid), plus sample leaves, loans, recurring items, arrears, increments, PF entries, F&F settlements, and 6 sample PDF documents—perfect for exploring and staff training. *(If `samples/demo.db` is not in your checkout yet, run `npx tsx scripts/generateDemoDb.ts` once to generate it locally.)*
+   - **Load Demo Data (`demo.db`):** Loads the bundled sample company (**Apex Knitwear & Apparel Ltd.**) from `samples/demo.db` (or `DEMO_DB_PATH`) with 100 sample employees, company logo, Bank/MFS accounts, signatories, custom payment method & role, November 2026 (locked & paid), December 2026 (open & partially paid), plus sample leaves, loans, recurring items, arrears, increments, PF entries, F&F settlements, and 6 sample PDF documents—perfect for exploring and staff training. *(You can regenerate `samples/demo.db` anytime with `npx tsx scripts/generateDemoDb.ts`.)*
    - **Skip & Start Fresh:** Starts with **zero employees** while keeping default departments, shifts, and salary grades ready for your own company.
 
    > **Tip:** You can switch between demo data and a clean start anytime under **Backup & Restore**. Your login accounts stay untouched.
@@ -121,7 +122,7 @@ SESSION_SECRET=paste_your_generated_random_key_here
 
 6. **Running in Live Mode on This Computer (Optional):**
    ```bash
-   npm test          # Check core salary & payroll engine tests
+   npm test          # Run automated payroll, auth & RBAC/security tests (46/46 passing)
    npm run lint      # Verify TypeScript types (tsc --noEmit)
    npm run build     # Prepare the live frontend bundle
    NODE_ENV=production npm start
@@ -206,7 +207,7 @@ Best when you want staff to open a secure link such as `https://payroll.yourcomp
    sudo git clone https://github.com/tufaful/PayrollMS.git payroll-ms
    sudo chown -R $USER:$USER /var/www/payroll-ms
    cd payroll-ms
-   npm install --legacy-peer-deps
+   npm install
    npm run build
    ```
    Create `.env`:
@@ -267,7 +268,7 @@ Best when you want staff to open a secure link such as `https://payroll.yourcomp
 
 6. **Updating Later:**
    ```bash
-   cd /var/www/payroll-ms && git pull && npm install --legacy-peer-deps && npm run build && pm2 restart corporate-payroll
+   cd /var/www/payroll-ms && git pull && npm install && npm run build && pm2 restart corporate-payroll
    ```
 
 ---
@@ -277,7 +278,7 @@ Best when you want staff to open a secure link such as `https://payroll.yourcomp
 Run on one office computer so HR and Accounts PCs on the same Wi-Fi or cable network can open it in their browser.
 
 1. Install **Node.js `22.5.0+`** from [nodejs.org](https://nodejs.org/).
-2. Download the project folder and run `npm install --legacy-peer-deps`.
+2. Download the project folder and run `npm install`.
 3. Create `.env` ([Section 2](#generate-session-secret)):
    ```env
    NODE_ENV=production
@@ -298,7 +299,7 @@ Run on one office computer so HR and Accounts PCs on the same Wi-Fi or cable net
 
 ### 4.4 Cloud Hosting (Railway, Render, Fly.io)
 
-1. Use the included `Dockerfile` *(easiest)*, or set Build Command `npm install --legacy-peer-deps && npm run build` and Start Command `npm start`.
+1. Use the included `Dockerfile` *(easiest)*, or set Build Command `npm install && npm run build` and Start Command `npm start`.
 2. **Attach permanent storage** at `/app/data` so your database and employee documents are never lost during updates.
 3. Add `NODE_ENV=production`, a random `SESSION_SECRET`, and set the health check link to `/api/health`.
 
@@ -328,15 +329,16 @@ Open `crontab -e` and add:
 | :--- | :--- | :--- |
 | Error saying `node:sqlite` is missing | Node.js is older than `22.5.0` | Install the latest Node.js (`v22.5.0+`) from nodejs.org and check with `node -v`. |
 | Missing `dist/index.html` message | Live mode was started before building | Run `npm run build` first, then run `npm start`. |
-| Everyone gets logged out on restart | `SESSION_SECRET` is not set in `.env` | Add a fixed `SESSION_SECRET` in `.env` and restart. |
+| `SESSION_SECRET` is blank in `.env` | App falls back to an auto-generated key stored inside `payroll.db` | Set a fixed random `SESSION_SECRET` in `.env` for production so session signing and 2FA encryption keys stay separate from the database file. |
 | First-time Admin form does not show | `ADMIN_PASSCODE` is set in `.env`, or an Admin already exists | Remove `ADMIN_PASSCODE` from `.env` if you want the Admin sign-up screen on a fresh database. |
-| **Load Demo Data** button is missing | `samples/demo.db` is not present yet | Run `npx tsx scripts/generateDemoDb.ts` to create `samples/demo.db` (or set `DEMO_DB_PATH` in `.env`). |
-| "Too Many Requests" / Account Locked message | Too many failed login tries in a short time | Wait 15 minutes, or ask an Admin to click **Unlock** under **Settings → Users, Roles & Security → Users Directory**. |
+| **Load Demo Data** button is missing | Custom `DEMO_DB_PATH` is invalid or `samples/demo.db` was removed | Clear `DEMO_DB_PATH` or run `npx tsx scripts/generateDemoDb.ts` to recreate `samples/demo.db`. |
+| "Too Many Requests" (`429`) / Account Locked | Too many failed password or 2FA challenge tries in a short time | Wait 15 minutes, or ask an Admin to click **Unlock** under **Settings → Users, Roles & Security → Users Directory**. |
+| `403` error on global settings, shifts, month lock, or backups | User account is restricted to specific departments (`Department Scope`) | By design, company-wide rules, shared shifts, banking accounts, backups, restores, and resets require a company-wide account. See [SECURITY.md](SECURITY.md). |
 | User lost phone and backup codes (2FA) | Can't enter the 6-digit login code | Ask an Admin to open **Settings → Users, Roles & Security → Users Directory**, click **Manage** next to the user, and click **Reset 2FA**. |
 | Same 6-digit 2FA code rejected twice | Each code can only be used once for safety | Wait a few seconds for the next 6-digit code in your app and type that one. |
 | Asked for password again inside the app | Extra safety check for important actions | Enter your password (and 2FA code if enabled) to confirm locking months, paying salaries, backups, resets, or loading demo data. |
 | Employee document won't upload | File is too big or wrong type | Use **PDF, JPG, PNG, or WebP** under **5 MB**. |
 | Logo or photo won't upload | Unsupported format (such as SVG) | Save the image as **PNG**, **JPG**, or **WebP** and try again. |
-| Biometric or Excel file won't upload | File is larger than 15 MB or month is invalid | Split large files by month or department and make sure the month is selected properly. |
+| Biometric or Excel file won't upload | File exceeds **50 MB** (biometric / attendance Excel) or **15 MB** (employee / OT / bonus Excel), or month is invalid | Split very large files by month or department and make sure the month is selected properly. Biometric and attendance Excel files up to **50 MB** upload automatically in **5,000-row batches**. |
 | Bank Disbursement asks for an account | No company payroll account added yet | Go to **Settings → Banking & Payment** and add at least one company Bank or MFS account. |
 | Want to check if the server is running fine | Quick health check | Open `/api/health` in your browser—you should see `{"ok":true,"status":"healthy"}`. |

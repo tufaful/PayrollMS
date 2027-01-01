@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Download,
   Eye,
   FileSpreadsheet,
@@ -6,9 +7,11 @@ import {
   Receipt,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {useEscapeKey} from '../hooks/useEscapeKey';
-import {usePagination} from '../hooks/usePagination';
+import {type PageSizeOption} from '../hooks/usePagination';
+import {apiFetch} from '../utils/authClient';
 import TablePagination from './TablePagination';
 import {formatBDT, formatHours, formatMonthLabel, formatNum, getCurrencySymbol} from '../shared/formatters';
 import {
@@ -35,14 +38,90 @@ import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import PayrollCompliancePanel, {type CompliancePanelTab} from './PayrollCompliancePanel';
 import ViewModeToggle, {useResponsiveViewMode} from './ViewModeToggle';
 import WorkerFilterBar, {
-  buildRosterShiftMap,
   createDefaultWorkerFilters,
   FilteredEmptyState,
   hasActiveWorkerFilters,
-  matchesWorkerFilters,
   type ConditionFilterOption,
   type WorkerFilterState,
 } from './WorkerFilterBar';
+
+interface SalarySheetTotals {
+  basic: number;
+  houseRent: number;
+  medical: number;
+  transport: number;
+  otherAllow: number;
+  gross: number;
+  presentDays: number;
+  absentDays: number;
+  halfDays: number;
+  weeklyHolidayDays: number;
+  paidLeaveDays: number;
+  publicHolidayDays: number;
+  regOtHours: number;
+  regOtAmount: number;
+  holOtHours: number;
+  holOtAmount: number;
+  attBonus: number;
+  festBonus: number;
+  prodBonus: number;
+  nightAllow: number;
+  otherBonus: number;
+  totalBonus: number;
+  recAllow: number;
+  arrearAmt: number;
+  attDed: number;
+  lateDed: number;
+  otherDed: number;
+  recDed: number;
+  loanDed: number;
+  taxDed: number;
+  pfDed: number;
+  totalDed: number;
+  net: number;
+  deficitTotal: number;
+  deficitCount: number;
+  preJoinCount: number;
+}
+
+const EMPTY_TOTALS: SalarySheetTotals = {
+  basic: 0,
+  houseRent: 0,
+  medical: 0,
+  transport: 0,
+  otherAllow: 0,
+  gross: 0,
+  presentDays: 0,
+  absentDays: 0,
+  halfDays: 0,
+  weeklyHolidayDays: 0,
+  paidLeaveDays: 0,
+  publicHolidayDays: 0,
+  regOtHours: 0,
+  regOtAmount: 0,
+  holOtHours: 0,
+  holOtAmount: 0,
+  attBonus: 0,
+  festBonus: 0,
+  prodBonus: 0,
+  nightAllow: 0,
+  otherBonus: 0,
+  totalBonus: 0,
+  recAllow: 0,
+  arrearAmt: 0,
+  attDed: 0,
+  lateDed: 0,
+  otherDed: 0,
+  recDed: 0,
+  loanDed: 0,
+  taxDed: 0,
+  pfDed: 0,
+  totalDed: 0,
+  net: 0,
+  deficitTotal: 0,
+  deficitCount: 0,
+  preJoinCount: 0,
+};
 
 const getSalaryConditionOptionsBn = (sym: string): ConditionFilterOption[] => [
   {value: 'HAS_OT', label: 'ওভারটাইম (OT) আছে'},
@@ -78,6 +157,7 @@ interface SalarySheetViewProps {
   canManagePayroll?: boolean;
   canManageTdsChallans?: boolean;
   deepLink?: EmployeeModuleDeepLink | null;
+  revision?: number;
   onRefresh?: () => Promise<void>;
   onOpenPayslip: (employeeId: string) => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -90,7 +170,7 @@ export default function SalarySheetView({
   salaryRows,
   employees = [],
   shifts = [],
-  rosterEntries = [],
+  rosterEntries: _rosterEntries = [],
   paymentMethods = [],
   recurringItems = [],
   salaryArrears = [],
@@ -100,6 +180,7 @@ export default function SalarySheetView({
   canManagePayroll = false,
   canManageTdsChallans = canManagePayroll,
   deepLink = null,
+  revision = 0,
   onRefresh,
   onOpenPayslip,
   onOpenEmployeeProfile,
@@ -131,6 +212,7 @@ export default function SalarySheetView({
     }
     if (deepLink.employeeId) {
       setFilters((prev) => ({...prev, search: deepLink.employeeId}));
+      setDebouncedSearch(deepLink.employeeId.trim());
     }
   }, [deepLink]);
   const [detailRow, setDetailRow] = useState<CalculatedSalaryRow | null>(null);
@@ -152,44 +234,127 @@ export default function SalarySheetView({
     } catch {}
   };
 
-  const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
-  const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
+  const allEmployees = useMemo(
+    () => (employees.length > 0 ? employees : salaryRows.map((r) => r.employee)),
+    [employees, salaryRows]
+  );
   const hasActiveFilters = hasActiveWorkerFilters(filters);
 
-  const filtered = useMemo(() => {
-    return salaryRows.filter((r) => {
-      if (!matchesWorkerFilters(r.employee, filters, rosterShiftMap)) return false;
-      if (filters.conditionFilter === 'HAS_OT') {
-        return r.totalOtAmount > 0;
-      }
-      if (filters.conditionFilter === 'HAS_BONUS') {
-        return r.totalBonus > 0;
-      }
-      if (filters.conditionFilter === 'HAS_DEDUCTION') {
-        return r.totalDeduction > 0;
-      }
-      if (filters.conditionFilter === 'FULL_ATTENDANCE') {
-        return r.absentDays === 0 && r.halfDays === 0;
-      }
-      if (filters.conditionFilter === 'PAYMENT_CASH') {
-        return resolveEmployeePaymentDisplay(r.employee, paymentMethods).category === 'cash';
-      }
-      if (filters.conditionFilter === 'PAYMENT_DIGITAL') {
-        return resolveEmployeePaymentDisplay(r.employee, paymentMethods).category !== 'cash';
-      }
-      return true;
-    });
-  }, [salaryRows, filters, rosterShiftMap, paymentMethods]);
-
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(25);
+  const [serverRows, setServerRows] = useState<CalculatedSalaryRow[]>(() => salaryRows.slice(0, 25));
+  const [serverTotals, setServerTotals] = useState<SalarySheetTotals | null>(null);
+  const [serverTotal, setServerTotal] = useState<number>(salaryRows.length);
+  const [serverOverallTotal, setServerOverallTotal] = useState<number>(salaryRows.length);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(
+    Math.max(1, Math.ceil(salaryRows.length / 25))
+  );
+  const [serverDepartments, setServerDepartments] = useState<string[]>([]);
+  const [serverSections, setServerSections] = useState<string[]>([]);
+  const [serverDesignations, setServerDesignations] = useState<string[]>([]);
+  const [printRows, setPrintRows] = useState<CalculatedSalaryRow[] | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
   const tableScrollRef = useRef<HTMLDivElement>(null);
-  const salaryResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}`;
-  const salaryPagination = usePagination(filtered, {
-    resetKey: salaryResetKey,
-    scrollContainerRef: tableScrollRef,
-  });
+  const pageAbortRef = useRef<AbortController | null>(null);
+  const pageReqSeqRef = useRef<number>(0);
 
-  const totals = useMemo(() => {
-    return filtered.reduce(
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(filters.search.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [filters.search]);
+
+  const filterResetKey = `${monthConfig.monthKey}|${debouncedSearch}|${filters.deptFilter}|${filters.shiftFilter}|${filters.sectionFilter}|${filters.categoryFilter}|${filters.designationFilter}|${filters.conditionFilter}`;
+  const prevFilterKeyRef = useRef<string>(filterResetKey);
+  useEffect(() => {
+    if (prevFilterKeyRef.current !== filterResetKey) {
+      prevFilterKeyRef.current = filterResetKey;
+      setPage(1);
+    }
+  }, [filterResetKey]);
+
+  const buildSalaryPagedParams = useCallback(
+    (targetPage: number, targetPageSize: PageSizeOption) => {
+      const params = new URLSearchParams({
+        year: String(monthConfig.year),
+        month: String(monthConfig.month),
+        page: String(targetPage),
+        pageSize: String(targetPageSize),
+      });
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      if (filters.deptFilter !== 'ALL') params.set('department', filters.deptFilter);
+      if (filters.sectionFilter !== 'ALL') params.set('section', filters.sectionFilter);
+      if (filters.designationFilter !== 'ALL') params.set('designation', filters.designationFilter);
+      if (filters.categoryFilter !== 'ALL') params.set('category', filters.categoryFilter);
+      if (filters.shiftFilter !== 'ALL') params.set('shift', filters.shiftFilter);
+      if (filters.conditionFilter !== 'ALL') params.set('condition', filters.conditionFilter);
+      return params;
+    },
+    [
+      monthConfig.year,
+      monthConfig.month,
+      debouncedSearch,
+      filters.deptFilter,
+      filters.sectionFilter,
+      filters.designationFilter,
+      filters.categoryFilter,
+      filters.shiftFilter,
+      filters.conditionFilter,
+    ]
+  );
+
+  useEffect(() => {
+    if (sheetSubTab !== 'sheet' && !onNavigateModule) return;
+    const controller = new AbortController();
+    pageAbortRef.current?.abort();
+    pageAbortRef.current = controller;
+    const seq = ++pageReqSeqRef.current;
+
+    const params = buildSalaryPagedParams(page, pageSize);
+    apiFetch(`/api/salary/paged?${params.toString()}`, {signal: controller.signal})
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          rows?: CalculatedSalaryRow[];
+          totals?: SalarySheetTotals;
+          total?: number;
+          overallTotal?: number;
+          page?: number;
+          totalPages?: number;
+          departments?: string[];
+          sections?: string[];
+          designations?: string[];
+        };
+        if (seq !== pageReqSeqRef.current) return;
+        setServerRows(Array.isArray(data.rows) ? data.rows : []);
+        if (data.totals) setServerTotals(data.totals);
+        setServerTotal(Number(data.total) || 0);
+        setServerOverallTotal(Number(data.overallTotal) || 0);
+        setServerTotalPages(Math.max(1, Number(data.totalPages) || 1));
+        if (Array.isArray(data.departments)) setServerDepartments(data.departments);
+        if (Array.isArray(data.sections)) setServerSections(data.sections);
+        if (Array.isArray(data.designations)) setServerDesignations(data.designations);
+        if (typeof data.page === 'number' && data.page !== page) {
+          setPage(data.page);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      });
+
+    return () => controller.abort();
+  }, [sheetSubTab, onNavigateModule, buildSalaryPagedParams, page, pageSize, salaryRows, revision]);
+
+  useEffect(() => {
+    const handleAfterPrint = () => setPrintRows(null);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
+
+  const fallbackTotals = useMemo(() => {
+    return salaryRows.reduce<SalarySheetTotals>(
       (acc, r) => ({
         basic: round2(acc.basic + r.employee.basicSalary),
         houseRent: round2(acc.houseRent + r.employee.houseRent),
@@ -197,6 +362,12 @@ export default function SalarySheetView({
         transport: round2(acc.transport + r.employee.transportAllowance),
         otherAllow: round2(acc.otherAllow + r.employee.otherAllowance),
         gross: round2(acc.gross + r.grossSalary),
+        presentDays: round2(acc.presentDays + r.presentDays),
+        absentDays: round2(acc.absentDays + r.absentDays),
+        halfDays: round2(acc.halfDays + r.halfDays),
+        weeklyHolidayDays: round2(acc.weeklyHolidayDays + r.weeklyHolidayDays),
+        paidLeaveDays: round2(acc.paidLeaveDays + r.paidLeaveDays),
+        publicHolidayDays: round2(acc.publicHolidayDays + r.publicHolidayDays),
         regOtHours: round2(acc.regOtHours + r.totalRegularOtHours),
         regOtAmount: round2(acc.regOtAmount + r.regularOtAmount),
         holOtHours: round2(acc.holOtHours + r.totalHolidayOtHours),
@@ -218,38 +389,45 @@ export default function SalarySheetView({
         pfDed: round2(acc.pfDed + (r.pfEmployeeDeduction || 0)),
         totalDed: round2(acc.totalDed + r.totalDeduction),
         net: round2(acc.net + r.netSalary),
+        deficitTotal: round2(acc.deficitTotal + (r.deficitAmount || 0)),
+        deficitCount: acc.deficitCount + ((r.deficitAmount || 0) > 0 ? 1 : 0),
+        preJoinCount: acc.preJoinCount + ((r.preJoiningDays || 0) > 0 ? 1 : 0),
       }),
-      {
-        basic: 0,
-        houseRent: 0,
-        medical: 0,
-        transport: 0,
-        otherAllow: 0,
-        gross: 0,
-        regOtHours: 0,
-        regOtAmount: 0,
-        holOtHours: 0,
-        holOtAmount: 0,
-        attBonus: 0,
-        festBonus: 0,
-        prodBonus: 0,
-        nightAllow: 0,
-        otherBonus: 0,
-        totalBonus: 0,
-        recAllow: 0,
-        arrearAmt: 0,
-        attDed: 0,
-        lateDed: 0,
-        otherDed: 0,
-        recDed: 0,
-        loanDed: 0,
-        taxDed: 0,
-        pfDed: 0,
-        totalDed: 0,
-        net: 0,
-      }
+      {...EMPTY_TOTALS}
     );
-  }, [filtered]);
+  }, [salaryRows]);
+
+  const totals = serverTotals ?? fallbackTotals;
+  const displayRows = printRows ?? serverRows;
+  const startIndex =
+    printRows || serverTotal === 0 || pageSize === 'all' ? 0 : (page - 1) * pageSize;
+  const endIndex =
+    serverTotal === 0
+      ? 0
+      : printRows || pageSize === 'all'
+        ? serverTotal
+        : Math.min(serverTotal, startIndex + serverRows.length);
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), serverTotalPages);
+    setPage(clamped);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  };
+
+  const handlePageSizeChange = (nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    setPage(1);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  };
+
+  const handleResetFilters = () => {
+    setFilters(createDefaultWorkerFilters());
+    setDebouncedSearch('');
+  };
 
   const showRecAllowCol = totals.recAllow > 0;
   const showArrearCol = totals.arrearAmt > 0;
@@ -258,7 +436,7 @@ export default function SalarySheetView({
   const showTaxCol = totals.taxDed > 0;
   const showPfCol = totals.pfDed > 0;
 
-  const getExportData = () => {
+  const buildExportDataset = (exportRows: CalculatedSalaryRow[], exportTotals: SalarySheetTotals) => {
     const headers = [
       'Serial Number',
       'Employee ID',
@@ -301,7 +479,7 @@ export default function SalarySheetView({
       'Net Salary',
     ];
 
-    const rows = filtered.map((r, i) => {
+    const rows = exportRows.map((r, i) => {
       const catInfo = STAFF_CATEGORY_LABELS[normalizeStaffCategory(r.employee.staffCategory)];
       return [
         i + 1,
@@ -350,62 +528,117 @@ export default function SalarySheetView({
       rows.push([
         '',
         isEn ? 'Total' : 'সর্বমোট (Total)',
-        isEn ? `${filtered.length} staff` : `${filtered.length} জন`,
+        isEn ? `${exportRows.length} staff` : `${exportRows.length} জন`,
         '',
         '',
         '',
-        totals.basic,
-        totals.houseRent,
-        totals.medical,
-        totals.transport,
-        totals.otherAllow,
-        totals.gross,
-        filtered.reduce((s, r) => s + r.presentDays, 0),
-        filtered.reduce((s, r) => s + r.absentDays, 0),
-        filtered.reduce((s, r) => s + r.halfDays, 0),
-        filtered.reduce((s, r) => s + r.weeklyHolidayDays, 0),
-        filtered.reduce((s, r) => s + r.paidLeaveDays, 0),
-        filtered.reduce((s, r) => s + r.publicHolidayDays, 0),
-        totals.regOtHours,
-        totals.regOtAmount,
-        totals.holOtHours,
-        totals.holOtAmount,
-        totals.attBonus,
-        totals.festBonus,
-        totals.prodBonus,
-        totals.nightAllow,
-        totals.otherBonus,
-        totals.totalBonus,
-        totals.recAllow,
-        totals.arrearAmt,
-        totals.attDed,
-        totals.lateDed,
-        totals.otherDed,
-        totals.recDed,
-        totals.loanDed,
-        totals.taxDed,
-        totals.pfDed,
-        totals.totalDed,
-        totals.net,
+        exportTotals.basic,
+        exportTotals.houseRent,
+        exportTotals.medical,
+        exportTotals.transport,
+        exportTotals.otherAllow,
+        exportTotals.gross,
+        exportTotals.presentDays,
+        exportTotals.absentDays,
+        exportTotals.halfDays,
+        exportTotals.weeklyHolidayDays,
+        exportTotals.paidLeaveDays,
+        exportTotals.publicHolidayDays,
+        exportTotals.regOtHours,
+        exportTotals.regOtAmount,
+        exportTotals.holOtHours,
+        exportTotals.holOtAmount,
+        exportTotals.attBonus,
+        exportTotals.festBonus,
+        exportTotals.prodBonus,
+        exportTotals.nightAllow,
+        exportTotals.otherBonus,
+        exportTotals.totalBonus,
+        exportTotals.recAllow,
+        exportTotals.arrearAmt,
+        exportTotals.attDed,
+        exportTotals.lateDed,
+        exportTotals.otherDed,
+        exportTotals.recDed,
+        exportTotals.loanDed,
+        exportTotals.taxDed,
+        exportTotals.pfDed,
+        exportTotals.totalDed,
+        exportTotals.net,
       ]);
     }
 
     return {headers, rows};
   };
 
-  const handleExportExcel = () => {
-    const {headers, rows} = getExportData();
-    exportToExcel(
-      `Salary_Sheet_${monthConfig.monthKey}.xlsx`,
-      `Salary_${monthConfig.monthKey}`,
-      headers,
-      rows
-    );
+  const fetchAllMatchingForExport = async (): Promise<{
+    rows: CalculatedSalaryRow[];
+    totals: SalarySheetTotals;
+  }> => {
+    if (pageSize === 'all' || serverTotal <= serverRows.length) {
+      return {rows: serverRows, totals};
+    }
+    const params = buildSalaryPagedParams(1, 'all');
+    const res = await apiFetch(`/api/salary/paged?${params.toString()}`);
+    if (!res.ok) {
+      return {rows: serverRows, totals};
+    }
+    const data = (await res.json()) as {
+      rows?: CalculatedSalaryRow[];
+      totals?: SalarySheetTotals;
+    };
+    return {
+      rows: Array.isArray(data.rows) ? data.rows : serverRows,
+      totals: data.totals || totals,
+    };
   };
 
-  const handleExportCsv = () => {
-    const {headers, rows} = getExportData();
-    exportToCSV(`Salary_Sheet_${monthConfig.monthKey}.csv`, headers, rows);
+  const handleExportExcel = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const {rows: allRows, totals: allTotals} = await fetchAllMatchingForExport();
+      const {headers, rows} = buildExportDataset(allRows, allTotals);
+      exportToExcel(
+        `Salary_Sheet_${monthConfig.monthKey}.xlsx`,
+        `Salary_${monthConfig.monthKey}`,
+        headers,
+        rows
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const {rows: allRows, totals: allTotals} = await fetchAllMatchingForExport();
+      const {headers, rows} = buildExportDataset(allRows, allTotals);
+      exportToCSV(`Salary_Sheet_${monthConfig.monthKey}.csv`, headers, rows);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (isExporting) return;
+    if (serverTotal <= serverRows.length) {
+      triggerPrintPdf();
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const {rows: allRows} = await fetchAllMatchingForExport();
+      flushSync(() => {
+        setPrintRows(allRows);
+      });
+      triggerPrintPdf();
+    } finally {
+      setIsExporting(false);
+      window.setTimeout(() => setPrintRows(null), 500);
+    }
   };
 
   return (
@@ -513,7 +746,7 @@ export default function SalarySheetView({
               {isEn ? 'Monthly Salary Sheet' : 'মাসিক বেতন শিট (Salary Sheet)'} — {formatMonthLabel(monthConfig.year, monthConfig.month, settings.language)}
             </h2>
             <p className="text-sm text-slate-500">
-              {isEn ? `Total ${filtered.length} staff · Total Net Payable: ` : `মোট ${filtered.length} জন শ্রমিক · মোট নিট প্রদেয়: `}
+              {isEn ? `Total ${serverTotal} staff · Total Net Payable: ` : `মোট ${serverTotal} জন শ্রমিক · মোট নিট প্রদেয়: `}
               <span className="font-mono-num font-bold text-teal-700">
                 {formatBDT(totals.net, settings.currency)}
               </span>
@@ -524,7 +757,7 @@ export default function SalarySheetView({
             <button
               type="button"
               onClick={handleExportExcel}
-              disabled={filtered.length === 0}
+              disabled={serverTotal === 0 || isExporting}
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
             >
               <FileSpreadsheet className="h-4 w-4" />
@@ -533,7 +766,7 @@ export default function SalarySheetView({
             <button
               type="button"
               onClick={handleExportCsv}
-              disabled={filtered.length === 0}
+              disabled={serverTotal === 0 || isExporting}
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
             >
               <Download className="h-4 w-4" />
@@ -541,8 +774,8 @@ export default function SalarySheetView({
             </button>
             <button
               type="button"
-              onClick={triggerPrintPdf}
-              disabled={filtered.length === 0}
+              onClick={handlePrintPdf}
+              disabled={serverTotal === 0 || isExporting}
               className="col-span-2 sm:col-span-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
             >
               <Printer className="h-4 w-4" />
@@ -556,13 +789,16 @@ export default function SalarySheetView({
           className="mt-4"
           filters={filters}
           onChange={setFilters}
-          onReset={() => setFilters(createDefaultWorkerFilters())}
+          onReset={handleResetFilters}
           employees={allEmployees}
           shifts={shifts}
+          departmentsList={serverDepartments}
+          sectionsList={serverSections}
+          designationsList={serverDesignations}
           conditionOptions={conditionOptions}
           conditionDefaultLabel={isEn ? 'All Salary & Payment Statuses' : 'সকল বেতন ও পেমেন্ট অবস্থা'}
-          totalCount={salaryRows.length}
-          filteredCount={filtered.length}
+          totalCount={serverOverallTotal}
+          filteredCount={serverTotal}
           language={settings.language}
         />
 
@@ -639,12 +875,35 @@ export default function SalarySheetView({
         </div>
       </div>
 
+      {(totals.deficitCount > 0 || totals.preJoinCount > 0) && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 no-print">
+          <div className="inline-flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <span>{isEn ? 'Payroll Warnings:' : 'বেতন সতর্কতা:'}</span>
+          </div>
+          {totals.deficitCount > 0 && (
+            <span className="text-rose-800">
+              {isEn
+                ? `${totals.deficitCount} employee(s) have deduction deficit totaling ${formatBDT(totals.deficitTotal, settings.currency)} (net floored to 0).`
+                : `${totals.deficitCount} জন কর্মীর কর্তন ঘাটতি মোট ${formatBDT(totals.deficitTotal, settings.currency)} (নিট বেতন ০ রাখা হয়েছে)।`}
+            </span>
+          )}
+          {totals.preJoinCount > 0 && (
+            <span>
+              {isEn
+                ? `${totals.preJoinCount} employee(s) prorated for mid-month / future joining date.`
+                : `${totals.preJoinCount} জন কর্মীর যোগদানের তারিখ অনুযায়ী আনুপাতিক হিসাব করা হয়েছে।`}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Full 30-column Salary Sheet Table / Responsive Card View */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden print-container">
-        {filtered.length === 0 ? (
+        {serverTotal === 0 ? (
           <FilteredEmptyState
             hasActiveFilters={hasActiveFilters}
-            onReset={() => setFilters(createDefaultWorkerFilters())}
+            onReset={handleResetFilters}
             language={settings.language}
           />
         ) : (
@@ -652,7 +911,7 @@ export default function SalarySheetView({
             {/* Responsive Card View (Mobile / Tablet default) */}
             {(viewMode === 'card' || viewMode === 'cards') && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 p-4 no-print bg-slate-50/50">
-                {salaryPagination.pagedItems.map((r, idx) => {
+                {displayRows.map((r, idx) => {
                   const paymentInfo = resolveEmployeePaymentDisplay(r.employee, paymentMethods);
                   const paymentLabel =
                     paymentInfo.category === 'cash'
@@ -670,7 +929,7 @@ export default function SalarySheetView({
                       <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono-num text-[11px] font-semibold text-slate-400">#{salaryPagination.startIndex + idx + 1}</span>
+                            <span className="font-mono-num text-[11px] font-semibold text-slate-400">#{startIndex + idx + 1}</span>
                             <ClickableWorkerTrigger
                               employeeId={r.employee.employeeId}
                               label={r.employee.employeeId}
@@ -691,6 +950,13 @@ export default function SalarySheetView({
                           <div className="text-base font-bold text-teal-700 font-mono-num">
                             {formatBDT(r.netSalary, settings.currency)}
                           </div>
+                          {(r.deficitAmount || 0) > 0 && (
+                            <div className="text-[11px] font-semibold text-rose-700 font-mono-num">
+                              {isEn
+                                ? `Deficit: ${formatBDT(r.deficitAmount || 0, settings.currency)}`
+                                : `ঘাটতি: ${formatBDT(r.deficitAmount || 0, settings.currency)}`}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -735,6 +1001,11 @@ export default function SalarySheetView({
                         <span title={isEn ? 'Weekly Off' : 'সাপ্তাহিক ছুটি'}>W: <strong className="text-sky-700">{r.weeklyHolidayDays}</strong></span>
                         <span title={isEn ? 'Paid Leave' : 'বেতনসহ ছুটি'}>L: <strong className="text-indigo-700">{r.paidLeaveDays}</strong></span>
                         <span title={isEn ? 'Public Holiday' : 'সরকারি ছুটি'}>G: <strong className="text-violet-700">{r.publicHolidayDays}</strong></span>
+                        {(r.preJoiningDays || 0) > 0 && (
+                          <span title={isEn ? 'Pre-joining days (unpaid)' : 'যোগদানের পূর্ববর্তী দিন (অবৈতনিক)'} className="text-amber-800">
+                            {isEn ? 'Pre:' : 'পূর্ব:'} <strong>{r.preJoiningDays}</strong>
+                          </span>
+                        )}
                         <span>OT: <strong className="text-teal-700">{formatHours(r.totalRegularOtHours + r.totalHolidayOtHours)}{isEn ? 'h' : 'ঘ.'}</strong></span>
                       </div>
 
@@ -818,9 +1089,9 @@ export default function SalarySheetView({
               </tr>
             </thead>
             <tbody>
-              {salaryPagination.pagedItems.map((r, idx) => (
+              {displayRows.map((r, idx) => (
                 <tr key={r.employee.id} className="group bg-white hover:bg-slate-50">
-                  <td className="md:sticky md:left-0 z-10 w-[34px] min-w-[34px] max-w-[34px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 font-mono-num px-1.5 py-2 text-center text-slate-500 print:static">{salaryPagination.startIndex + idx + 1}</td>
+                  <td className="md:sticky md:left-0 z-10 w-[34px] min-w-[34px] max-w-[34px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 font-mono-num px-1.5 py-2 text-center text-slate-500 print:static">{startIndex + idx + 1}</td>
                   <td className="md:sticky md:left-[34px] z-10 w-[82px] min-w-[82px] max-w-[82px] border-b border-r border-slate-100 border-r-slate-200 bg-white group-hover:bg-slate-50 px-2 py-2 whitespace-nowrap print:static">
                     <ClickableWorkerTrigger
                       employeeId={r.employee.employeeId}
@@ -904,7 +1175,14 @@ export default function SalarySheetView({
                   {showTaxCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.taxDeduction || 0)}</td>}
                   {showPfCol && <td className="border-b border-slate-100 font-mono-num px-2.5 py-2 text-right text-rose-700 whitespace-nowrap">{formatNum(r.pfEmployeeDeduction || 0)}</td>}
                   <td className="md:sticky md:right-[64px] z-10 min-w-[104px] border-b border-l border-b-teal-100 border-l-teal-200 font-mono-num px-2.5 py-2 text-right font-bold text-teal-800 bg-teal-50 group-hover:bg-teal-100 whitespace-nowrap md:shadow-[-3px_0_6px_-3px_rgba(15,23,42,0.14)] print:static print:shadow-none">
-                    {formatBDT(r.netSalary, settings.currency)}
+                    <div>{formatBDT(r.netSalary, settings.currency)}</div>
+                    {(r.deficitAmount || 0) > 0 && (
+                      <div className="text-[10px] font-semibold text-rose-700">
+                        {isEn
+                          ? `Deficit: ${formatNum(r.deficitAmount || 0)}`
+                          : `ঘাটতি: ${formatNum(r.deficitAmount || 0)}`}
+                      </div>
+                    )}
                   </td>
                   <td className="md:sticky md:right-0 z-10 w-[64px] min-w-[64px] max-w-[64px] border-b border-l border-b-slate-100 border-l-slate-200 bg-white group-hover:bg-slate-50 px-2 py-2 text-center no-print whitespace-nowrap">
                     <div className="inline-flex items-center gap-0.5">
@@ -982,14 +1260,14 @@ export default function SalarySheetView({
         </div>
             <div className="px-3 pb-3 sm:px-4 print:hidden">
               <TablePagination
-                page={salaryPagination.page}
-                pageSize={salaryPagination.pageSize}
-                totalItems={salaryPagination.totalItems}
-                totalPages={salaryPagination.totalPages}
-                startIndex={salaryPagination.startIndex}
-                endIndex={salaryPagination.endIndex}
-                onPageChange={salaryPagination.setPage}
-                onPageSizeChange={salaryPagination.setPageSize}
+                page={page}
+                pageSize={pageSize}
+                totalItems={serverTotal}
+                totalPages={serverTotalPages}
+                startIndex={startIndex}
+                endIndex={endIndex}
+                onPageChange={handlePageChange}
+                onPageSizeChange={handlePageSizeChange}
                 isEn={isEn}
                 className="mt-0"
               />
@@ -1092,8 +1370,8 @@ export default function SalarySheetView({
                   <div className="flex justify-between gap-2 text-rose-700">
                     <span>
                       {isEn
-                        ? `Absence Deduction (${formatHours(detailRow.effectiveAbsentDays)} days · Base ${detailRow.payableDaysUsed} days)`
-                        : `অনুপস্থিতি কর্তন (${formatHours(detailRow.effectiveAbsentDays)} দিন · ভিত্তি ${detailRow.payableDaysUsed} দিন)`}
+                        ? `Absence Deduction (${formatHours(detailRow.effectiveAbsentDays)}d${(detailRow.preJoiningDays || 0) > 0 ? ` + ${detailRow.preJoiningDays}d pre-join` : ''} · Base ${detailRow.payableDaysUsed}d)`
+                        : `অনুপস্থিতি কর্তন (${formatHours(detailRow.effectiveAbsentDays)} দিন${(detailRow.preJoiningDays || 0) > 0 ? ` + ${detailRow.preJoiningDays} দিন যোগদান-পূর্ব` : ''} · ভিত্তি ${detailRow.payableDaysUsed} দিন)`}
                     </span>
                     <span className="font-mono-num shrink-0">-{formatBDT(detailRow.attendanceDeduction, settings.currency)}</span>
                   </div>
@@ -1135,6 +1413,18 @@ export default function SalarySheetView({
                     <span>{isEn ? 'Net Payable Salary' : 'নিট প্রদেয় বেতন (Net)'}</span>
                     <span className="font-mono-num shrink-0">{formatBDT(detailRow.netSalary, settings.currency)}</span>
                   </div>
+                  {(detailRow.deficitAmount || 0) > 0 && (
+                    <div className="flex justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800">
+                      <span>
+                        {isEn
+                          ? 'Unrecovered Deduction Deficit (raw net < 0)'
+                          : 'অবশিষ্ট কর্তন ঘাটতি (প্রকৃত নিট ঋণাত্মক)'}
+                      </span>
+                      <span className="font-mono-num shrink-0">
+                        -{formatBDT(detailRow.deficitAmount || 0, settings.currency)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

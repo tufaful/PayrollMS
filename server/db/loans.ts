@@ -8,6 +8,7 @@ import {
   type LoanType,
 } from '../../src/shared/payrollEngine.ts';
 import {db, bumpDataRevision} from './connection.ts';
+import {validateLoanStatusTransition} from '../httpHelpers.ts';
 
 function mapLoanRepaymentRow(row: Record<string, unknown>): LoanRepayment {
   return {
@@ -30,9 +31,15 @@ function mapLoanRow(
   monthKey?: string
 ): EmployeeLoan {
   const principalAmount = round2(Number(row.principalAmount) || 0);
+  const interestRatePercent = round2(Math.max(0, Math.min(100, Number(row.interestRatePercent) || 0)));
+  const storedPayable = round2(Number(row.totalPayableAmount) || 0);
+  const totalPayableAmount =
+    storedPayable > 0
+      ? Math.max(principalAmount, storedPayable)
+      : round2(principalAmount * (1 + interestRatePercent / 100));
   const monthlyInstallment = round2(Number(row.monthlyInstallment) || 0);
   const paidAmount = round2(Number(row.paidAmount) || 0);
-  const remainingBalance = round2(Math.max(0, principalAmount - paidAmount));
+  const remainingBalance = round2(Math.max(0, totalPayableAmount - paidAmount));
   const loanType: LoanType = row.loanType === 'loan' ? 'loan' : 'advance';
   const rawStatus = String(row.status || 'active');
   const status: LoanStatus =
@@ -48,6 +55,8 @@ function mapLoanRow(
     designation: row.designation ? String(row.designation) : undefined,
     loanType,
     principalAmount,
+    interestRatePercent,
+    totalPayableAmount,
     monthlyInstallment,
     totalInstallments: Math.max(1, Number(row.totalInstallments) || 1),
     paidAmount,
@@ -77,7 +86,10 @@ export function listLoans(options?: {
   const includeRepayments = options?.includeRepayments !== false;
   const rows = db
     .prepare(
-      `SELECT l.id, l.employeeId, l.loanType, l.principalAmount, l.monthlyInstallment,
+      `SELECT l.id, l.employeeId, l.loanType, l.principalAmount,
+              COALESCE(l.interestRatePercent, 0) AS interestRatePercent,
+              COALESCE(l.totalPayableAmount, 0) AS totalPayableAmount,
+              l.monthlyInstallment,
               l.totalInstallments, l.paidAmount, l.startMonthKey, l.reason, l.status,
               l.createdBy, l.createdAt, l.updatedAt,
               e.name AS employeeName, e.department AS department, e.designation AS designation
@@ -116,7 +128,10 @@ export function listLoans(options?: {
 export function getLoanById(id: number, monthKey?: string): EmployeeLoan | null {
   const row = db
     .prepare(
-      `SELECT l.id, l.employeeId, l.loanType, l.principalAmount, l.monthlyInstallment,
+      `SELECT l.id, l.employeeId, l.loanType, l.principalAmount,
+              COALESCE(l.interestRatePercent, 0) AS interestRatePercent,
+              COALESCE(l.totalPayableAmount, 0) AS totalPayableAmount,
+              l.monthlyInstallment,
               l.totalInstallments, l.paidAmount, l.startMonthKey, l.reason, l.status,
               l.createdBy, l.createdAt, l.updatedAt,
               e.name AS employeeName, e.department AS department, e.designation AS designation
@@ -142,7 +157,9 @@ export function getMonthLoanDeductionsMap(monthKey: string): Map<string, number>
   const map = new Map<string, number>();
   const loans = db
     .prepare(
-      `SELECT id, employeeId, principalAmount, monthlyInstallment, paidAmount, startMonthKey, status
+      `SELECT id, employeeId, principalAmount,
+              COALESCE(totalPayableAmount, 0) AS totalPayableAmount,
+              monthlyInstallment, paidAmount, startMonthKey, status
        FROM employee_loans`
     )
     .all() as Record<string, unknown>[];
@@ -174,6 +191,7 @@ export function getMonthLoanDeductionsMap(monthKey: string): Map<string, number>
     const calc = computeLoanDeductionForMonth(
       {
         principalAmount: Number(l.principalAmount) || 0,
+        totalPayableAmount: Number(l.totalPayableAmount) || 0,
         monthlyInstallment: Number(l.monthlyInstallment) || 0,
         paidAmount: Number(l.paidAmount) || 0,
         startMonthKey: String(l.startMonthKey || ''),
@@ -193,6 +211,7 @@ export function createLoan(input: {
   employeeId: string;
   loanType: LoanType;
   principalAmount: number;
+  interestRatePercent?: number;
   monthlyInstallment: number;
   startMonthKey: string;
   reason?: string;
@@ -200,21 +219,26 @@ export function createLoan(input: {
 }): EmployeeLoan {
   const now = new Date().toISOString();
   const principal = round2(input.principalAmount);
-  const installment = round2(Math.min(input.monthlyInstallment, principal));
-  const totalInstallments = Math.max(1, Math.ceil(principal / Math.max(0.01, installment)));
+  const interestRatePercent = round2(Math.max(0, Math.min(100, Number(input.interestRatePercent) || 0)));
+  const totalPayableAmount = round2(principal * (1 + interestRatePercent / 100));
+  const installment = round2(Math.min(input.monthlyInstallment, totalPayableAmount));
+  const totalInstallments = Math.max(1, Math.ceil(totalPayableAmount / Math.max(0.01, installment)));
   const reason = String(input.reason || '').trim().slice(0, 300);
 
   const info = db
     .prepare(
       `INSERT INTO employee_loans (
-        employeeId, loanType, principalAmount, monthlyInstallment, totalInstallments,
+        employeeId, loanType, principalAmount, interestRatePercent, totalPayableAmount,
+        monthlyInstallment, totalInstallments,
         paidAmount, startMonthKey, reason, status, createdBy, createdAt, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?, ?)`
     )
     .run(
       input.employeeId,
       input.loanType,
       principal,
+      interestRatePercent,
+      totalPayableAmount,
       installment,
       totalInstallments,
       input.startMonthKey,
@@ -245,22 +269,33 @@ export function updateLoan(
   if (!existing) return null;
 
   const now = new Date().toISOString();
+  const payableCap =
+    existing.totalPayableAmount && existing.totalPayableAmount > 0
+      ? Math.max(existing.principalAmount, existing.totalPayableAmount)
+      : existing.principalAmount;
   const nextInstallment =
     input.monthlyInstallment !== undefined
-      ? round2(Math.min(Math.max(1, input.monthlyInstallment), existing.principalAmount))
+      ? round2(Math.min(Math.max(1, input.monthlyInstallment), payableCap))
       : existing.monthlyInstallment;
   const totalInstallments = Math.max(
     1,
-    Math.ceil(existing.principalAmount / Math.max(0.01, nextInstallment))
+    Math.ceil(payableCap / Math.max(0.01, nextInstallment))
   );
   const nextStartMonthKey = input.startMonthKey ?? existing.startMonthKey;
   const nextReason =
     input.reason !== undefined ? String(input.reason).trim().slice(0, 300) : existing.reason;
 
-  let nextStatus: LoanStatus = input.status ?? existing.status;
-  if (existing.paidAmount >= existing.principalAmount - 0.005) {
-    nextStatus = 'paid';
+  const transition = validateLoanStatusTransition({
+    currentStatus: existing.status,
+    requestedStatus: input.status,
+    paidAmount: existing.paidAmount,
+    principalAmount: payableCap,
+    modifyingTerms: input.monthlyInstallment !== undefined || input.startMonthKey !== undefined,
+  });
+  if (!transition.ok) {
+    throw new Error(transition.message);
   }
+  const nextStatus: LoanStatus = transition.nextStatus;
 
   db.prepare(
     `UPDATE employee_loans
@@ -274,17 +309,24 @@ export function updateLoan(
 
 export function recalculateLoanPaidAmountTx(loanId: number): {paidAmount: number; status: LoanStatus} {
   const loanRow = db
-    .prepare('SELECT principalAmount, status FROM employee_loans WHERE id = ?')
-    .get(loanId) as {principalAmount: number; status: string} | undefined;
+    .prepare(
+      'SELECT principalAmount, COALESCE(totalPayableAmount, 0) AS totalPayableAmount, status FROM employee_loans WHERE id = ?'
+    )
+    .get(loanId) as {principalAmount: number; totalPayableAmount: number; status: string} | undefined;
   if (!loanRow) throw new Error('Loan not found.');
 
+  const payableTotal = round2(
+    Number(loanRow.totalPayableAmount) > 0
+      ? Math.max(Number(loanRow.principalAmount), Number(loanRow.totalPayableAmount))
+      : Number(loanRow.principalAmount)
+  );
   const sumRow = db
     .prepare('SELECT COALESCE(SUM(amount), 0) AS totalPaid FROM loan_repayments WHERE loanId = ?')
     .get(loanId) as {totalPaid: number};
-  const paidAmount = round2(Math.min(Number(loanRow.principalAmount), Number(sumRow.totalPaid) || 0));
+  const paidAmount = round2(Math.min(payableTotal, Number(sumRow.totalPaid) || 0));
   const currentStatus = loanRow.status as LoanStatus;
   let nextStatus: LoanStatus = currentStatus;
-  if (paidAmount >= Number(loanRow.principalAmount) - 0.005) {
+  if (paidAmount >= payableTotal - 0.005) {
     nextStatus = 'paid';
   } else if (currentStatus === 'paid') {
     nextStatus = 'active';
@@ -309,12 +351,21 @@ export function recordLoanRepayment(input: {
   const now = new Date().toISOString();
   let insertedId = 0;
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const loan = db
-      .prepare('SELECT id, employeeId, principalAmount, paidAmount, status FROM employee_loans WHERE id = ?')
+      .prepare(
+        'SELECT id, employeeId, principalAmount, COALESCE(totalPayableAmount, 0) AS totalPayableAmount, paidAmount, status FROM employee_loans WHERE id = ?'
+      )
       .get(input.loanId) as
-      | {id: number; employeeId: string; principalAmount: number; paidAmount: number; status: string}
+      | {
+          id: number;
+          employeeId: string;
+          principalAmount: number;
+          totalPayableAmount: number;
+          paidAmount: number;
+          status: string;
+        }
       | undefined;
     if (!loan) {
       throw new Error('Loan record not found.');
@@ -322,7 +373,12 @@ export function recordLoanRepayment(input: {
     if (loan.status === 'cancelled') {
       throw new Error('Cannot record repayment on a cancelled loan.');
     }
-    const remaining = round2(Math.max(0, Number(loan.principalAmount) - Number(loan.paidAmount)));
+    const payableTotal = round2(
+      Number(loan.totalPayableAmount) > 0
+        ? Math.max(Number(loan.principalAmount), Number(loan.totalPayableAmount))
+        : Number(loan.principalAmount)
+    );
+    const remaining = round2(Math.max(0, payableTotal - Number(loan.paidAmount)));
     const amount = round2(input.amount);
     if (amount <= 0) {
       throw new Error('Repayment amount must be greater than zero.');
@@ -373,7 +429,7 @@ export function recordLoanRepayment(input: {
 
 export function deleteLoanRepayment(loanId: number, repaymentId: number): EmployeeLoan | null {
   let deleted = false;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const info = db
       .prepare('DELETE FROM loan_repayments WHERE id = ? AND loanId = ?')
@@ -405,7 +461,7 @@ export function applyMonthLoanEmis(
   const now = new Date().toISOString();
   const useOuterTx = Boolean(options?.useExistingTransaction);
 
-  if (!useOuterTx) db.exec('BEGIN');
+  if (!useOuterTx) db.exec('BEGIN IMMEDIATE');
   try {
     for (const loan of loans) {
       if (allowedEmployeeIds && !allowedEmployeeIds.has(loan.employeeId)) continue;

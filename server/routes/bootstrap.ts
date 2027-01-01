@@ -1,9 +1,10 @@
-import type {MessageFn} from '../rbac.ts';
+import {getBootstrapAuditLogAccess, type MessageFn} from '../rbac.ts';
 import {getAllowedDepartmentSet, type AuthenticatedRequest} from '../auth.ts';
 import {createDailyThrottledRunner, getEmployeeVisibilityForUser, redactEmployeeByPermissions} from '../httpHelpers.ts';
 import {
   applyDueScheduledIncrements,
   computeEmployeeLeaveBalances,
+  DATA_DOMAINS,
   db,
   getLeaveQuotaConfig,
   getMonthAdjustments,
@@ -34,6 +35,7 @@ import {
   listShifts,
   listTdsChallans,
   LOG_DISPLAY_LIMITS,
+  type DataDomain,
 } from '../db.ts';
 import {
   getMonthKey,
@@ -48,6 +50,17 @@ const runScheduledIncrementsThrottled = createDailyThrottledRunner(
   60_000
 );
 
+const VALID_DOMAIN_SET = new Set<string>(DATA_DOMAINS);
+
+function parseRequestedSections(rawQuery: unknown): Set<DataDomain> | null {
+  if (typeof rawQuery !== 'string' || !rawQuery.trim()) return null;
+  const parts = rawQuery
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter((s): s is DataDomain => VALID_DOMAIN_SET.has(s));
+  return parts.length > 0 ? new Set<DataDomain>(parts) : null;
+}
+
 export interface BootstrapRouteDeps {
   msg: MessageFn;
   filterEmployeesForUser: (user: AuthUser | undefined, employees: Employee[]) => Employee[];
@@ -56,13 +69,15 @@ export interface BootstrapRouteDeps {
 export function registerBootstrapRoute(app: Express, deps: BootstrapRouteDeps): void {
   const {msg, filterEmployeesForUser} = deps;
 
-  // 1. Bootstrap endpoint for selected month/year
+  // 1. Bootstrap endpoint for selected month/year (supports optional ?sections= for delta sync)
   app.get('/api/bootstrap', (req: AuthenticatedRequest, res) => {
     try {
       const now = new Date();
       const year = Math.min(2100, Math.max(2000, Number(req.query.year) || now.getFullYear()));
       const month = Math.min(12, Math.max(1, Number(req.query.month) || now.getMonth() + 1));
       const monthKey = getMonthKey(year, month);
+      const requested = parseRequestedSections(req.query.sections);
+      const want = (domain: DataDomain) => !requested || requested.has(domain);
 
       const isAdmin = req.authUser?.role === 'admin';
       const perms = req.authUser?.permissions;
@@ -87,27 +102,6 @@ export function registerBootstrapRoute(app: Express, deps: BootstrapRouteDeps): 
         hasModulePermission(perms, 'payroll', 'view') ||
         hasModulePermission(perms, 'reports', 'view') ||
         hasModulePermission(perms, 'dashboard', 'view');
-
-      runScheduledIncrementsThrottled();
-
-      const settings = getSettings();
-      const departments = listDepartments();
-      const designations = listDesignations();
-      const salaryGrades = empVisibility.canSeeSalary ? listSalaryGrades() : [];
-      const shifts = listShifts();
-      const paymentMethods = listPaymentMethods();
-      const companyPaymentAccounts = canSeePayrollOrReports ? listCompanyPaymentAccounts() : [];
-      const allEmployees = listEmployees();
-      const scopedEmployees = filterEmployeesForUser(req.authUser, allEmployees);
-      const employees = scopedEmployees.map((e) => redactEmployeeByPermissions(e, empVisibility));
-      const allowedDepts = getAllowedDepartmentSet(req.authUser);
-      const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : null;
-
-      const monthConfig = getOrCreateMonthConfig(year, month);
-      const rawAttendance = canSeeAttendance ? getMonthAttendance(monthKey) : [];
-      const rawRoster = canSeeAttendance ? getMonthRosterEntries(monthKey) : [];
-      const rawAdjustments = canSeeAdjustments ? getMonthAdjustments(monthKey) : [];
-      const rawDisbursements = canSeePayrollOrReports ? getMonthDisbursements(monthKey) : [];
       const canSeeLoans =
         isAdmin ||
         hasModulePermission(perms, 'loans', 'view') ||
@@ -128,134 +122,196 @@ export function registerBootstrapRoute(app: Express, deps: BootstrapRouteDeps): 
         hasModulePermission(perms, 'settlements', 'view') ||
         hasModulePermission(perms, 'employees', 'view') ||
         hasModulePermission(perms, 'reports', 'view');
-
-      const rawLoans = canSeeLoans
-        ? listLoans({monthKey, includeRepayments: true})
-        : [];
-      const leaveQuota = canSeeLeaves ? getLeaveQuotaConfig(year) : undefined;
-      const rawLeaveRequests = canSeeLeaves ? listLeaveRequests(year) : [];
-      const leaveBalances = canSeeLeaves ? computeEmployeeLeaveBalances(year, scopedEmployees) : [];
-      const rawIncrements = canSeeIncrements ? listIncrements() : [];
-      const rawSettlements = canSeeSettlements ? listSettlements() : [];
-      const leaveTypes = canSeeLeaves ? listLeaveTypes(false) : [];
-      const rawLeaveCredits = canSeeLeaves ? listLeaveCredits({year}) : [];
-      const rawRecurringItems = canSeePayrollOrReports ? listRecurringItems() : [];
-      const rawSalaryArrears = canSeePayrollOrReports ? listSalaryArrears() : [];
-      const rawPfLedger = canSeePayrollOrReports || canSeeSettlements ? listPfLedger() : [];
-      const tdsChallans = canSeePayrollOrReports && !allowedDepts ? listTdsChallans() : [];
-      const frozenSalaryRows =
-        monthConfig.isLocked && canSeePayrollOrReports && empVisibility.canSeeSalary
-          ? Array.from(getMonthPayrollSnapshotMap(monthKey).values())
-              .map((s) => s.snapshot)
-              .filter((row) => !allowedEmpIds || allowedEmpIds.has(row.employee.employeeId))
-              .sort((a, b) => a.serial - b.serial)
-          : undefined;
-
+      const canSeePfLedger =
+        canSeePayrollOrReports ||
+        hasModulePermission(perms, 'settlements', 'view');
       const canSeeEmpDocs =
         isAdmin ||
         hasModulePermission(perms, 'employees', 'view') ||
         hasModulePermission(perms, 'reports', 'view');
-      const rawEmpDocSummary = canSeeEmpDocs ? listEmployeeDocumentSummary() : [];
 
-      const attendance = allowedEmpIds
-        ? rawAttendance.filter((a) => allowedEmpIds.has(a.employeeId))
-        : rawAttendance;
-      const rosterEntries = allowedEmpIds
-        ? rawRoster.filter((r) => allowedEmpIds.has(r.employeeId))
-        : rawRoster;
-      const adjustments = allowedEmpIds
-        ? rawAdjustments.filter((adj) => allowedEmpIds.has(adj.employeeId))
-        : rawAdjustments;
-      const disbursements = allowedEmpIds
-        ? rawDisbursements.filter((d) => allowedEmpIds.has(d.employeeId))
-        : rawDisbursements;
-      const loans = allowedEmpIds
-        ? rawLoans.filter((l) => allowedEmpIds.has(l.employeeId))
-        : rawLoans;
-      const leaveRequests = allowedEmpIds
-        ? rawLeaveRequests.filter((lr) => allowedEmpIds.has(lr.employeeId))
-        : rawLeaveRequests;
-      const leaveCredits = allowedEmpIds
-        ? rawLeaveCredits.filter((lc) => allowedEmpIds.has(lc.employeeId))
-        : rawLeaveCredits;
-      const increments = allowedEmpIds
-        ? rawIncrements.filter((inc) => allowedEmpIds.has(inc.employeeId))
-        : rawIncrements;
-      const settlements = allowedEmpIds
-        ? rawSettlements.filter((s) => allowedEmpIds.has(s.employeeId))
-        : rawSettlements;
-      const recurringItems = allowedEmpIds
-        ? rawRecurringItems.filter((ri) => allowedEmpIds.has(ri.employeeId))
-        : rawRecurringItems;
-      const salaryArrears = allowedEmpIds
-        ? rawSalaryArrears.filter((sa) => allowedEmpIds.has(sa.employeeId))
-        : rawSalaryArrears;
-      const pfLedger = allowedEmpIds
-        ? rawPfLedger.filter((pf) => allowedEmpIds.has(pf.employeeId))
-        : rawPfLedger;
-      const employeeDocumentSummary = allowedEmpIds
-        ? rawEmpDocSummary.filter((d) => allowedEmpIds.has(d.employeeId))
-        : rawEmpDocSummary;
+      if (!requested || requested.has('increments') || requested.has('employees')) {
+        runScheduledIncrementsThrottled();
+      }
 
-      const canSeeSecurityLogs =
-        isAdmin ||
-        hasModulePermission(perms, 'users_security', 'manage');
-      const auditLogs = canSeeSecurityLogs
-        ? db
-            .prepare('SELECT id, monthKey, action, details, createdAt FROM audit_logs ORDER BY id DESC LIMIT ?')
-            .all(LOG_DISPLAY_LIMITS.bootstrapAuditLogs)
-        : db
-            .prepare(
-              `SELECT id, monthKey, action, details, createdAt
-               FROM audit_logs
-               WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
-               ORDER BY id DESC LIMIT ?`
-            )
-            .all(LOG_DISPLAY_LIMITS.bootstrapAuditLogs);
+      const allowedDepts = getAllowedDepartmentSet(req.authUser);
 
-      const {revision, lastModifiedAt} = getCurrentDataRevision();
-      const onboarding = getOnboardingStatus();
+      // Only query employees table when at least one requested section needs employee scoping or employee data
+      const needsEmployees =
+        want('employees') ||
+        (Boolean(allowedDepts) &&
+          (want('attendance') ||
+            want('roster') ||
+            want('adjustments') ||
+            want('disbursements') ||
+            want('loans') ||
+            want('leaves') ||
+            want('increments') ||
+            want('settlements') ||
+            want('compliance') ||
+            want('settings'))) ||
+        (want('leaves') && canSeeLeaves);
+
+      const scopedEmployees = needsEmployees
+        ? filterEmployeesForUser(req.authUser, listEmployees())
+        : [];
+      const allowedEmpIds =
+        allowedDepts && needsEmployees
+          ? new Set(scopedEmployees.map((e) => e.employeeId))
+          : null;
+
+      const {revision, lastModifiedAt, revisions} = getCurrentDataRevision();
       const canManageSystem =
         isAdmin ||
         hasModulePermission(perms, 'backup', 'manage') ||
         hasModulePermission(perms, 'system', 'manage');
-      res.json({
+
+      const payload: Record<string, unknown> = {
         revision,
         lastModifiedAt,
-        onboarding: {
+        revisions,
+      };
+      if (requested) {
+        payload.sections = Array.from(requested);
+      }
+
+      if (want('settings')) {
+        const onboarding = getOnboardingStatus();
+        const monthConfig = getOrCreateMonthConfig(year, month);
+        payload.onboarding = {
           needsOnboardingChoice: canManageSystem && onboarding.needsOnboardingChoice,
           demoDbAvailable: onboarding.demoDbAvailable,
           status: onboarding.status,
-        },
-        settings,
-        departments,
-        designations,
-        salaryGrades,
-        shifts,
-        paymentMethods,
-        companyPaymentAccounts,
-        employees,
-        monthConfig,
-        attendance,
-        rosterEntries,
-        adjustments,
-        disbursements,
-        loans,
-        leaveQuota,
-        leaveTypes,
-        leaveCredits,
-        leaveRequests,
-        leaveBalances,
-        increments,
-        settlements,
-        recurringItems,
-        salaryArrears,
-        pfLedger,
-        tdsChallans,
-        frozenSalaryRows,
-        employeeDocumentSummary,
-        auditLogs,
-      });
+        };
+        payload.settings = getSettings();
+        payload.paymentMethods = listPaymentMethods();
+        payload.companyPaymentAccounts = canSeePayrollOrReports ? listCompanyPaymentAccounts() : [];
+        payload.monthConfig = monthConfig;
+        payload.frozenSalaryRows =
+          monthConfig.isLocked && canSeePayrollOrReports && empVisibility.canSeeSalary
+            ? Array.from(getMonthPayrollSnapshotMap(monthKey).values())
+                .map((s) => s.snapshot)
+                .filter((row) => !allowedEmpIds || allowedEmpIds.has(row.employee.employeeId))
+                .sort((a, b) => a.serial - b.serial)
+            : undefined;
+      }
+
+      if (want('org')) {
+        payload.departments = listDepartments();
+        payload.designations = listDesignations();
+        payload.salaryGrades = empVisibility.canSeeSalary ? listSalaryGrades() : [];
+        payload.shifts = listShifts();
+      }
+
+      if (want('employees')) {
+        payload.employees = scopedEmployees.map((e) => redactEmployeeByPermissions(e, empVisibility));
+        const rawEmpDocSummary = canSeeEmpDocs ? listEmployeeDocumentSummary() : [];
+        payload.employeeDocumentSummary = allowedEmpIds
+          ? rawEmpDocSummary.filter((d) => allowedEmpIds.has(d.employeeId))
+          : rawEmpDocSummary;
+      }
+
+      if (want('attendance')) {
+        const rawAttendance = canSeeAttendance ? getMonthAttendance(monthKey) : [];
+        payload.attendance = allowedEmpIds
+          ? rawAttendance.filter((a) => allowedEmpIds.has(a.employeeId))
+          : rawAttendance;
+      }
+
+      if (want('roster')) {
+        const rawRoster = canSeeAttendance ? getMonthRosterEntries(monthKey) : [];
+        payload.rosterEntries = allowedEmpIds
+          ? rawRoster.filter((r) => allowedEmpIds.has(r.employeeId))
+          : rawRoster;
+      }
+
+      if (want('adjustments')) {
+        const rawAdjustments = canSeeAdjustments ? getMonthAdjustments(monthKey) : [];
+        payload.adjustments = allowedEmpIds
+          ? rawAdjustments.filter((adj) => allowedEmpIds.has(adj.employeeId))
+          : rawAdjustments;
+      }
+
+      if (want('disbursements')) {
+        const rawDisbursements = canSeePayrollOrReports ? getMonthDisbursements(monthKey) : [];
+        payload.disbursements = allowedEmpIds
+          ? rawDisbursements.filter((d) => allowedEmpIds.has(d.employeeId))
+          : rawDisbursements;
+      }
+
+      if (want('loans')) {
+        const rawLoans = canSeeLoans
+          ? listLoans({monthKey, includeRepayments: true})
+          : [];
+        payload.loans = allowedEmpIds
+          ? rawLoans.filter((l) => allowedEmpIds.has(l.employeeId))
+          : rawLoans;
+      }
+
+      if (want('leaves')) {
+        payload.leaveQuota = canSeeLeaves ? getLeaveQuotaConfig(year) : undefined;
+        payload.leaveTypes = canSeeLeaves ? listLeaveTypes(false) : [];
+        const rawLeaveRequests = canSeeLeaves ? listLeaveRequests(year) : [];
+        const rawLeaveCredits = canSeeLeaves ? listLeaveCredits({year}) : [];
+        payload.leaveBalances = canSeeLeaves ? computeEmployeeLeaveBalances(year, scopedEmployees) : [];
+        payload.leaveRequests = allowedEmpIds
+          ? rawLeaveRequests.filter((lr) => allowedEmpIds.has(lr.employeeId))
+          : rawLeaveRequests;
+        payload.leaveCredits = allowedEmpIds
+          ? rawLeaveCredits.filter((lc) => allowedEmpIds.has(lc.employeeId))
+          : rawLeaveCredits;
+      }
+
+      if (want('increments')) {
+        const rawIncrements = canSeeIncrements ? listIncrements() : [];
+        payload.increments = allowedEmpIds
+          ? rawIncrements.filter((inc) => allowedEmpIds.has(inc.employeeId))
+          : rawIncrements;
+      }
+
+      if (want('settlements')) {
+        const rawSettlements = canSeeSettlements ? listSettlements() : [];
+        payload.settlements = allowedEmpIds
+          ? rawSettlements.filter((s) => allowedEmpIds.has(s.employeeId))
+          : rawSettlements;
+      }
+
+      if (want('compliance')) {
+        const rawRecurringItems = canSeePayrollOrReports ? listRecurringItems() : [];
+        const rawSalaryArrears = canSeePayrollOrReports ? listSalaryArrears() : [];
+        const rawPfLedger = canSeePfLedger ? listPfLedger() : [];
+        payload.recurringItems = allowedEmpIds
+          ? rawRecurringItems.filter((ri) => allowedEmpIds.has(ri.employeeId))
+          : rawRecurringItems;
+        payload.salaryArrears = allowedEmpIds
+          ? rawSalaryArrears.filter((sa) => allowedEmpIds.has(sa.employeeId))
+          : rawSalaryArrears;
+        payload.pfLedger = allowedEmpIds
+          ? rawPfLedger.filter((pf) => allowedEmpIds.has(pf.employeeId))
+          : rawPfLedger;
+        payload.tdsChallans = canSeePayrollOrReports && !allowedDepts ? listTdsChallans() : [];
+      }
+
+      if (want('audit')) {
+        const auditLogAccess = getBootstrapAuditLogAccess(req.authUser, allowedDepts);
+        payload.auditLogs =
+          auditLogAccess === 'all'
+            ? db
+                .prepare('SELECT id, monthKey, action, details, createdAt FROM audit_logs ORDER BY id DESC LIMIT ?')
+                .all(LOG_DISPLAY_LIMITS.bootstrapAuditLogs)
+            : auditLogAccess === 'general'
+              ? db
+                  .prepare(
+                    `SELECT id, monthKey, action, details, createdAt
+                     FROM audit_logs
+                     WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
+                     ORDER BY id DESC LIMIT ?`
+                  )
+                  .all(LOG_DISPLAY_LIMITS.bootstrapAuditLogs)
+              : [];
+      }
+
+      res.json(payload);
     } catch (err) {
       console.error('Bootstrap error:', err);
       res.status(500).json({error: msg('ডাটা লোড করতে সমস্যা হয়েছে।', 'Failed to load application data.')});

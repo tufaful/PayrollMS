@@ -12,6 +12,7 @@ import {
   createIncrementRecord,
   deleteIncrementRecord,
   deleteSettlement,
+  getEmployeeByEmployeeId,
   getSettlementById,
   listEmployees,
   listIncrements,
@@ -19,7 +20,7 @@ import {
   revertIncrementRecord,
   saveSettlement,
 } from '../db.ts';
-import {sanitizeString} from '../httpHelpers.ts';
+import {isValidYmdDate, sanitizeString} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
   type AuthUser,
@@ -66,7 +67,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -79,7 +80,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
           ? rawType
           : 'increment';
       const effectiveDate = String(body.effectiveDate || '').trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)) {
+      if (!isValidYmdDate(effectiveDate)) {
         res.status(400).json({error: msg('সঠিক কার্যকর তারিখ (YYYY-MM-DD) দিন।', 'Effective date must be YYYY-MM-DD.')});
         return;
       }
@@ -238,7 +239,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
         res.status(400).json({error: msg('কর্মী এবং শেষ কর্মদিবস নির্বাচন করুন।', 'Employee and last working day are required.')});
         return;
       }
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -260,7 +261,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
       try {
         const body = req.body || {};
         const employeeId = String(body.employeeId || '').trim();
-        const emp = listEmployees().find((e) => e.employeeId === employeeId);
+        const emp = getEmployeeByEmployeeId(employeeId);
         if (!emp) {
           res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
           return;

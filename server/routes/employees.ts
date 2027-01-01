@@ -1,8 +1,9 @@
 import type {MessageFn} from '../rbac.ts';
 import {type Express, type Response} from 'express';
-import {type AuthenticatedRequest} from '../auth.ts';
+import {getAllowedDepartmentSet, type AuthenticatedRequest} from '../auth.ts';
 import {
   getEmployeeVisibilityForUser,
+  isValidYmdDate,
   redactEmployeeByPermissions,
   sanitizeImageDataUrl,
   sanitizeString,
@@ -12,7 +13,9 @@ import {
   createIncrementRecord,
   db,
   deleteEmployeeCascade,
+  getEmployeeById,
   listEmployees,
+  listEmployeesPaged,
   listPaymentMethods,
   parseDefaultOffDays,
   syncRenamedEmployeeIdTables,
@@ -46,6 +49,20 @@ export interface EmployeeRouteDeps {
 export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): void {
   const {msg, assertNonNegativeNumber, assertDepartmentAccess, filterEmployeesForUser} = deps;
 
+  const assertOptionalEmpDate = (val: string, labelBn: string, labelEn: string, prevVal?: string): string => {
+    if (!val) return '';
+    if (prevVal !== undefined && val === prevVal) return val;
+    if (!isValidYmdDate(val, {minYear: 1900, maxYear: 2100})) {
+      throw new Error(
+        msg(
+          `${labelBn} অবশ্যই সঠিক YYYY-MM-DD ফরম্যাটে হতে হবে।`,
+          `${labelEn} must be a valid date in YYYY-MM-DD format.`
+        )
+      );
+    }
+    return val;
+  };
+
   // 2. Employees CRUD
   app.get('/api/employees', (req: AuthenticatedRequest, res) => {
     try {
@@ -58,6 +75,45 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
     }
   });
 
+  app.get('/api/employees/paged', (req: AuthenticatedRequest, res) => {
+    try {
+      const empVisibility = getEmployeeVisibilityForUser(req.authUser);
+      const allowedDepartments = getAllowedDepartmentSet(req.authUser);
+      const rawPageSize = String(req.query.pageSize || '25').trim().toLowerCase();
+      const pageSize: number | 'all' = rawPageSize === 'all' ? 'all' : Number(rawPageSize);
+      const page = Number(req.query.page) || 1;
+      const search = sanitizeString(req.query.search, 120);
+      const category = sanitizeString(req.query.category, 20);
+      const department = sanitizeString(req.query.department, 80);
+      const shift = sanitizeString(req.query.shift, 24);
+      const status = sanitizeString(req.query.status, 20);
+
+      const result = listEmployeesPaged({
+        page,
+        pageSize,
+        search,
+        category,
+        department,
+        shift,
+        status,
+        allowedDepartments,
+        includePersonalInSearch: empVisibility.canSeePii,
+      });
+
+      res.json({
+        employees: result.items.map((e) => redactEmployeeByPermissions(e, empVisibility)),
+        total: result.total,
+        overallTotal: result.overallTotal,
+        page: result.page,
+        pageSize: result.pageSize,
+        totalPages: result.totalPages,
+        departments: result.departments,
+      });
+    } catch {
+      res.status(500).json({error: msg('শ্রমিক তালিকা লোড করা যায়নি।', 'Failed to load employee list.')});
+    }
+  });
+
   app.post('/api/employees', (req: AuthenticatedRequest, res) => {
     try {
       const body = req.body as Partial<Employee>;
@@ -65,7 +121,11 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       const name = sanitizeString(body.name, 120);
       const department = sanitizeString(body.department, 80);
       const designation = sanitizeString(body.designation, 80);
-      const joiningDate = sanitizeString(body.joiningDate, 20) || new Date().toISOString().slice(0, 10);
+      const joiningDate = assertOptionalEmpDate(
+        sanitizeString(body.joiningDate, 20) || new Date().toISOString().slice(0, 10),
+        'যোগদানের তারিখ',
+        'Joining Date'
+      );
 
       if (!employeeId) {
         res.status(400).json({error: msg('শ্রমিক আইডি (Employee ID) অবশ্যই দিতে হবে।', 'Employee ID is required.')});
@@ -151,7 +211,7 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       const defaultOffDays = parseDefaultOffDays(body.defaultOffDays);
 
       const photo = sanitizeImageDataUrl(body.photo, 2_500_000);
-      const dob = sanitizeString(body.dob, 20);
+      const dob = assertOptionalEmpDate(sanitizeString(body.dob, 20), 'জন্মতারিখ', 'Date of Birth');
       const gender = body.gender === 'Male' || body.gender === 'Female' || body.gender === 'Other' ? body.gender : '';
       const bloodGroup = sanitizeString(body.bloodGroup, 10);
       const emergencyContactName = sanitizeString(body.emergencyContactName, 120);
@@ -196,8 +256,16 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       const employmentType: EmploymentType = validEmpTypes.includes(body.employmentType as EmploymentType)
         ? (body.employmentType as EmploymentType)
         : 'permanent';
-      const confirmationDate = sanitizeString(body.confirmationDate, 20);
-      const contractEndDate = sanitizeString(body.contractEndDate, 20);
+      const confirmationDate = assertOptionalEmpDate(
+        sanitizeString(body.confirmationDate, 20),
+        'কনফার্মেশন তারিখ',
+        'Confirmation Date'
+      );
+      const contractEndDate = assertOptionalEmpDate(
+        sanitizeString(body.contractEndDate, 20),
+        'চুক্তি শেষের তারিখ',
+        'Contract End Date'
+      );
       const noticePeriodDays =
         body.noticePeriodDays !== null &&
         body.noticePeriodDays !== undefined &&
@@ -210,7 +278,11 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
         rawManagerId && rawManagerId.toLowerCase() !== employeeId.toLowerCase() ? rawManagerId : '';
       const tinNumber = sanitizeString(body.tinNumber, 40);
       const taxZone = sanitizeString(body.taxZone, 60);
-      const pfJoinDate = sanitizeString(body.pfJoinDate, 20);
+      const pfJoinDate = assertOptionalEmpDate(
+        sanitizeString(body.pfJoinDate, 20),
+        'পিএফ যোগদানের তারিখ',
+        'PF Join Date'
+      );
       const pfMemberId = sanitizeString(body.pfMemberId, 60);
       const allPaymentMethods = listPaymentMethods();
       let paymentMethodId: number | null = null;
@@ -333,12 +405,13 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
           now
         );
 
-      const created = listEmployees().find((e) => e.id === Number(info.lastInsertRowid));
+      const created = getEmployeeById(Number(info.lastInsertRowid));
 
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'EMPLOYEE_ADD',
-        msg(`${employeeId} (${name}) যুক্ত করা হয়েছে`, `Added employee ${employeeId} (${name})`)
+        msg(`${employeeId} (${name}) যুক্ত করা হয়েছে`, `Added employee ${employeeId} (${name})`),
+        req.authUser?.username || ''
       );
       res.status(201).json({employee: created});
     } catch (err) {
@@ -362,10 +435,10 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       if (!assertDepartmentAccess(req, res, current.department)) return;
 
       const body = req.body as Partial<Employee>;
-      const employeeId = sanitizeString(body.employeeId, 40);
-      const name = sanitizeString(body.name, 120);
-      const department = sanitizeString(body.department, 80);
-      const designation = sanitizeString(body.designation, 80);
+      const employeeId = body.employeeId !== undefined ? sanitizeString(body.employeeId, 40) : current.employeeId;
+      const name = body.name !== undefined ? sanitizeString(body.name, 120) : current.name;
+      const department = body.department !== undefined ? sanitizeString(body.department, 80) : current.department;
+      const designation = body.designation !== undefined ? sanitizeString(body.designation, 80) : current.designation;
 
       if (!employeeId || !name || !department || !designation) {
         res.status(400).json({
@@ -417,15 +490,22 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
         return;
       }
 
-      const basicSalary = assertNonNegativeNumber(body.basicSalary ?? 0, msg('মূল বেতন', 'Basic Salary'));
-      const houseRent = assertNonNegativeNumber(body.houseRent ?? 0, msg('বাড়িভাড়া', 'House Rent'));
-      const medicalAllowance = assertNonNegativeNumber(body.medicalAllowance ?? 0, msg('চিকিৎসা ভাতা', 'Medical Allowance'));
-      const transportAllowance = assertNonNegativeNumber(body.transportAllowance ?? 0, msg('যাতায়াত ভাতা', 'Transport Allowance'));
-      const otherAllowance = assertNonNegativeNumber(body.otherAllowance ?? 0, msg('অন্যান্য ভাতা', 'Other Allowance'));
-      const status = body.status === 'Inactive' ? 'Inactive' : 'Active';
-      const staffCategory: StaffCategory = normalizeStaffCategory(body.staffCategory);
-      let salaryGradeId: number | null = null;
-      if (body.salaryGradeId != null && Number.isInteger(Number(body.salaryGradeId)) && Number(body.salaryGradeId) > 0) {
+      const basicSalary = assertNonNegativeNumber(body.basicSalary !== undefined ? body.basicSalary : current.basicSalary, msg('মূল বেতন', 'Basic Salary'));
+      const houseRent = assertNonNegativeNumber(body.houseRent !== undefined ? body.houseRent : current.houseRent, msg('বাড়িভাড়া', 'House Rent'));
+      const medicalAllowance = assertNonNegativeNumber(body.medicalAllowance !== undefined ? body.medicalAllowance : current.medicalAllowance, msg('চিকিৎসা ভাতা', 'Medical Allowance'));
+      const transportAllowance = assertNonNegativeNumber(body.transportAllowance !== undefined ? body.transportAllowance : current.transportAllowance, msg('যাতায়াত ভাতা', 'Transport Allowance'));
+      const otherAllowance = assertNonNegativeNumber(body.otherAllowance !== undefined ? body.otherAllowance : current.otherAllowance, msg('অন্যান্য ভাতা', 'Other Allowance'));
+      const status =
+        body.status === undefined
+          ? (current.status === 'Inactive' ? 'Inactive' : 'Active')
+          : (body.status === 'Inactive' ? 'Inactive' : 'Active');
+      const staffCategory: StaffCategory =
+        body.staffCategory === undefined
+          ? normalizeStaffCategory(current.staffCategory)
+          : normalizeStaffCategory(body.staffCategory);
+      let salaryGradeId: number | null =
+        body.salaryGradeId === undefined ? (current.salaryGradeId ?? null) : null;
+      if (body.salaryGradeId !== undefined && body.salaryGradeId != null && Number.isInteger(Number(body.salaryGradeId)) && Number(body.salaryGradeId) > 0) {
         const gradeRow = db
           .prepare('SELECT id FROM salary_grades WHERE id = ?')
           .get(Number(body.salaryGradeId)) as {id: number} | undefined;
@@ -433,8 +513,9 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
           salaryGradeId = gradeRow.id;
         }
       }
-      let defaultShiftId: number | null = null;
-      if (body.defaultShiftId != null && Number.isInteger(Number(body.defaultShiftId)) && Number(body.defaultShiftId) > 0) {
+      let defaultShiftId: number | null =
+        body.defaultShiftId === undefined ? (current.defaultShiftId ?? null) : null;
+      if (body.defaultShiftId !== undefined && body.defaultShiftId != null && Number.isInteger(Number(body.defaultShiftId)) && Number(body.defaultShiftId) > 0) {
         const shiftRow = db
           .prepare('SELECT id FROM shifts WHERE id = ?')
           .get(Number(body.defaultShiftId)) as {id: number} | undefined;
@@ -442,11 +523,22 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
           defaultShiftId = shiftRow.id;
         }
       }
-      const defaultOffDays = parseDefaultOffDays(body.defaultOffDays);
-      const joiningDate = sanitizeString(body.joiningDate, 20) || current.joiningDate;
+      const defaultOffDays =
+        body.defaultOffDays === undefined
+          ? parseDefaultOffDays(current.defaultOffDays)
+          : parseDefaultOffDays(body.defaultOffDays);
+      const joiningDate = assertOptionalEmpDate(
+        sanitizeString(body.joiningDate, 20) || current.joiningDate,
+        'যোগদানের তারিখ',
+        'Joining Date',
+        current.joiningDate
+      );
 
       const photo = body.photo !== undefined ? sanitizeImageDataUrl(body.photo, 2_500_000) : sanitizeImageDataUrl(current.photo, 2_500_000);
-      const dob = body.dob !== undefined ? sanitizeString(body.dob, 20) : (current.dob || '');
+      const dob =
+        body.dob !== undefined
+          ? assertOptionalEmpDate(sanitizeString(body.dob, 20), 'জন্মতারিখ', 'Date of Birth', current.dob || '')
+          : (current.dob || '');
       const gender = body.gender === 'Male' || body.gender === 'Female' || body.gender === 'Other'
         ? body.gender
         : (body.gender === '' ? '' : (current.gender || ''));
@@ -461,8 +553,14 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       const education = body.education !== undefined ? sanitizeString(body.education, 100) : (current.education || '');
       const experienceDetails = body.experienceDetails !== undefined ? sanitizeString(body.experienceDetails, 250) : (current.experienceDetails || '');
       const punchCardId = body.punchCardId !== undefined ? sanitizeString(body.punchCardId, 40) : (current.punchCardId || '');
-      const isNightAllowanceEligible = body.isNightAllowanceEligible !== false ? 1 : 0;
-      const isAttendanceBonusEligible = body.isAttendanceBonusEligible !== false ? 1 : 0;
+      const isNightAllowanceEligible =
+        body.isNightAllowanceEligible === undefined
+          ? (current.isNightAllowanceEligible !== false && Number(current.isNightAllowanceEligible) !== 0 ? 1 : 0)
+          : (body.isNightAllowanceEligible !== false ? 1 : 0);
+      const isAttendanceBonusEligible =
+        body.isAttendanceBonusEligible === undefined
+          ? (current.isAttendanceBonusEligible !== false && Number(current.isAttendanceBonusEligible) !== 0 ? 1 : 0)
+          : (body.isAttendanceBonusEligible !== false ? 1 : 0);
       const attendanceBonusAmount =
         body.attendanceBonusAmount === undefined
           ? (current.attendanceBonusAmount ?? null)
@@ -501,8 +599,24 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
         body.employmentType === undefined
           ? (validEmpTypes.includes(current.employmentType as EmploymentType) ? (current.employmentType as EmploymentType) : 'permanent')
           : (validEmpTypes.includes(body.employmentType as EmploymentType) ? (body.employmentType as EmploymentType) : 'permanent');
-      const confirmationDate = body.confirmationDate !== undefined ? sanitizeString(body.confirmationDate, 20) : (current.confirmationDate || '');
-      const contractEndDate = body.contractEndDate !== undefined ? sanitizeString(body.contractEndDate, 20) : (current.contractEndDate || '');
+      const confirmationDate =
+        body.confirmationDate !== undefined
+          ? assertOptionalEmpDate(
+              sanitizeString(body.confirmationDate, 20),
+              'কনফার্মেশন তারিখ',
+              'Confirmation Date',
+              current.confirmationDate || ''
+            )
+          : (current.confirmationDate || '');
+      const contractEndDate =
+        body.contractEndDate !== undefined
+          ? assertOptionalEmpDate(
+              sanitizeString(body.contractEndDate, 20),
+              'চুক্তি শেষের তারিখ',
+              'Contract End Date',
+              current.contractEndDate || ''
+            )
+          : (current.contractEndDate || '');
       const noticePeriodDays =
         body.noticePeriodDays === undefined
           ? (current.noticePeriodDays ?? null)
@@ -515,7 +629,15 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
         rawManagerId && rawManagerId.toLowerCase() !== employeeId.toLowerCase() ? rawManagerId : '';
       const tinNumber = body.tinNumber !== undefined ? sanitizeString(body.tinNumber, 40) : (current.tinNumber || '');
       const taxZone = body.taxZone !== undefined ? sanitizeString(body.taxZone, 60) : (current.taxZone || '');
-      const pfJoinDate = body.pfJoinDate !== undefined ? sanitizeString(body.pfJoinDate, 20) : (current.pfJoinDate || '');
+      const pfJoinDate =
+        body.pfJoinDate !== undefined
+          ? assertOptionalEmpDate(
+              sanitizeString(body.pfJoinDate, 20),
+              'পিএফ যোগদানের তারিখ',
+              'PF Join Date',
+              current.pfJoinDate || ''
+            )
+          : (current.pfJoinDate || '');
       const pfMemberId = body.pfMemberId !== undefined ? sanitizeString(body.pfMemberId, 60) : (current.pfMemberId || '');
       const allPaymentMethods = listPaymentMethods();
       let paymentMethodId: number | null =
@@ -587,18 +709,18 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       ).run(
         employeeId,
         name,
-        sanitizeString(body.guardianName, 120),
-        sanitizeString(body.mobile, 40),
-        sanitizeString(body.nidNumber, 30),
-        sanitizeString(body.presentAddress, 250),
-        sanitizeString(body.permanentAddress, 250),
+        body.guardianName !== undefined ? sanitizeString(body.guardianName, 120) : (current.guardianName || ''),
+        body.mobile !== undefined ? sanitizeString(body.mobile, 40) : (current.mobile || ''),
+        body.nidNumber !== undefined ? sanitizeString(body.nidNumber, 30) : (current.nidNumber || ''),
+        body.presentAddress !== undefined ? sanitizeString(body.presentAddress, 250) : (current.presentAddress || ''),
+        body.permanentAddress !== undefined ? sanitizeString(body.permanentAddress, 250) : (current.permanentAddress || ''),
         staffCategory,
         salaryGradeId,
         defaultShiftId,
         JSON.stringify(defaultOffDays),
         department,
         designation,
-        sanitizeString(body.section, 60),
+        body.section !== undefined ? sanitizeString(body.section, 60) : (current.section || ''),
         joiningDate,
         basicSalary,
         houseRent,
@@ -706,7 +828,7 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
         });
       }
 
-      const updated = listEmployees().find((e) => e.id === id);
+      const updated = getEmployeeById(id);
       res.json({employee: updated});
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : msg('তথ্য আপডেট করা যায়নি।', 'Failed to update employee.')});
@@ -733,7 +855,8 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'EMPLOYEE_DELETE',
-        msg(`${current.employeeId} (${current.name}) মুছে ফেলা হয়েছে`, `Deleted employee ${current.employeeId} (${current.name})`)
+        msg(`${current.employeeId} (${current.name}) মুছে ফেলা হয়েছে`, `Deleted employee ${current.employeeId} (${current.name})`),
+        req.authUser?.username || ''
       );
       res.json({success: true});
     } catch {

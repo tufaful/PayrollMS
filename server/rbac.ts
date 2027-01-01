@@ -2,11 +2,44 @@ import type {NextFunction, Response} from 'express';
 import type {AuthenticatedRequest} from './auth.ts';
 import {
   hasModulePermission,
+  type AuthUser,
   type PermissionModule,
 } from '../src/shared/payrollEngine.ts';
 
 export type RoutePermissionCheck = {module: PermissionModule; level: 'view' | 'manage'};
 export type MessageFn = (bn: string, en: string) => string;
+
+export function isDepartmentScopeCovered(
+  actorAllowedDepartments: Set<string> | null,
+  targetAllowedDepartments: string[]
+): boolean {
+  if (!actorAllowedDepartments) return true;
+  if (actorAllowedDepartments.size === 0) return false;
+  if (targetAllowedDepartments.length === 0) return false;
+  return targetAllowedDepartments.every((dept) => {
+    const normalized = dept.trim().toLowerCase();
+    return Boolean(normalized) && actorAllowedDepartments.has(normalized);
+  });
+}
+
+export function getBootstrapAuditLogAccess(
+  user: AuthUser | undefined,
+  allowedDepts: Set<string> | null
+): 'all' | 'general' | 'none' {
+  if (!user) return 'none';
+  if (user.role === 'admin') return 'all';
+  if (allowedDepts) return 'none';
+  const perms = user.permissions;
+  if (hasModulePermission(perms, 'users_security', 'manage')) return 'all';
+  if (
+    hasModulePermission(perms, 'system', 'manage') ||
+    hasModulePermission(perms, 'reports', 'view') ||
+    hasModulePermission(perms, 'payroll', 'manage')
+  ) {
+    return 'general';
+  }
+  return 'none';
+}
 
 // Centralized Dynamic Module-Based RBAC matrix for all /api/* routes
 export function getRequiredChecksForRoute(
@@ -46,6 +79,10 @@ export function getRequiredChecksForRoute(
     ];
   }
 
+  if (p === '/settings/language' && m === 'PUT') {
+    return [{module: 'system', level: 'manage'}];
+  }
+
   if (
     p === '/payment-methods' ||
     p.startsWith('/payment-methods/') ||
@@ -59,17 +96,14 @@ export function getRequiredChecksForRoute(
     ];
   }
 
-  if (p === '/disbursements' && m === 'GET') {
+  if ((p === '/disbursements' || p === '/disbursements/paged') && m === 'GET') {
     return [
       {module: 'payroll', level: 'view'},
       {module: 'reports', level: 'view'},
     ];
   }
   if (p === '/disbursements/batch' && m === 'PUT') {
-    return [
-      {module: 'payroll', level: 'manage'},
-      {module: 'reports', level: 'manage'},
-    ];
+    return [{module: 'payroll', level: 'manage'}];
   }
 
   if (p === '/loans' && m === 'GET') {
@@ -141,14 +175,19 @@ export function getRequiredChecksForRoute(
     (p === '/recurring-items' ||
       p.startsWith('/recurring-items/') ||
       p === '/arrears' ||
-      p.startsWith('/arrears/') ||
-      p === '/pf-ledger' ||
-      p.startsWith('/pf-ledger/')) &&
+      p.startsWith('/arrears/')) &&
     m === 'GET'
   ) {
     return [
       {module: 'payroll', level: 'view'},
       {module: 'employees', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if ((p === '/pf-ledger' || p.startsWith('/pf-ledger/')) && m === 'GET') {
+    return [
+      {module: 'payroll', level: 'view'},
+      {module: 'settlements', level: 'view'},
       {module: 'reports', level: 'view'},
     ];
   }
@@ -172,7 +211,7 @@ export function getRequiredChecksForRoute(
     return [{module: 'payroll', level: 'manage'}];
   }
 
-  if (p === '/employees' && m === 'GET') {
+  if ((p === '/employees' || p === '/employees/paged') && m === 'GET') {
     return [
       {module: 'employees', level: 'view'},
       {module: 'attendance', level: 'view'},
@@ -217,10 +256,52 @@ export function getRequiredChecksForRoute(
     return [{module: 'payroll', level: 'manage'}];
   }
 
+  if (p === '/roster/paged' && m === 'GET') {
+    return [
+      {module: 'attendance', level: 'view'},
+      {module: 'overtime', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
   if (p === '/roster' || p.startsWith('/roster/')) {
     return [{module: 'attendance', level: 'manage'}];
   }
 
+  if (p === '/attendance/paged' && m === 'GET') {
+    return [
+      {module: 'attendance', level: 'view'},
+      {module: 'overtime', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/salary/paged' && m === 'GET') {
+    return [
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/ot/paged' && m === 'GET') {
+    return [
+      {module: 'overtime', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p === '/bonus/paged' && m === 'GET') {
+    return [
+      {module: 'bonus', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
+  if (p.startsWith('/payslip/') && m === 'GET') {
+    return [
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
+    ];
+  }
   if (p === '/attendance/cell' && m === 'PUT') {
     return [
       {module: 'attendance', level: 'manage'},
@@ -295,6 +376,14 @@ export function getRequiredChecksForRoute(
     return [
       {module: 'reports', level: 'view'},
       {module: 'payroll', level: 'view'},
+    ];
+  }
+  if (p === '/dashboard/summary' && m === 'GET') {
+    return [
+      {module: 'dashboard', level: 'view'},
+      {module: 'attendance', level: 'view'},
+      {module: 'payroll', level: 'view'},
+      {module: 'reports', level: 'view'},
     ];
   }
 

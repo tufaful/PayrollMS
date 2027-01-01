@@ -1,6 +1,7 @@
 import {type Express} from 'express';
 import {
   extractClientMeta,
+  getAllowedDepartmentSet,
   hashPassword,
   requireAnyPermission,
   requireReauth,
@@ -12,6 +13,7 @@ import {
   countActiveAdmins,
   countUsersWithRole,
   db,
+  findActiveSessionByJti,
   findRoleById,
   findRoleBySlug,
   findUserById,
@@ -31,10 +33,76 @@ import {
   toAuthUser,
 } from '../db.ts';
 import {isValidUsername, normalizeRoleSlug, sanitizeString} from '../httpHelpers.ts';
-import type {MessageFn} from '../rbac.ts';
-import {FULL_ADMIN_PERMISSIONS, getMonthKey} from '../../src/shared/payrollEngine.ts';
+import {isDepartmentScopeCovered, type MessageFn} from '../rbac.ts';
+import {
+  FULL_ADMIN_PERMISSIONS,
+  getMonthKey,
+  type PermissionLevel,
+  type PermissionModule,
+  type RolePermissions,
+} from '../../src/shared/payrollEngine.ts';
+
+function permRank(level: PermissionLevel | undefined): number {
+  return level === 'manage' ? 2 : level === 'view' ? 1 : 0;
+}
 
 export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
+  const isActorAdmin = (req: AuthenticatedRequest): boolean =>
+    Boolean(req.isEnvAdmin || req.authUser?.role === 'admin');
+
+  const actorCoversPermissions = (req: AuthenticatedRequest, target: RolePermissions): boolean => {
+    if (isActorAdmin(req)) return true;
+    const actorPerms = req.authUser?.permissions;
+    if (!actorPerms) return false;
+    return (Object.keys(target) as PermissionModule[]).every(
+      (mod) => permRank(target[mod]) <= permRank(actorPerms[mod])
+    );
+  };
+
+  const actorDeptScope = (req: AuthenticatedRequest): Set<string> | null =>
+    isActorAdmin(req) ? null : getAllowedDepartmentSet(req.authUser);
+
+  const canManageTargetUser = (
+    req: AuthenticatedRequest,
+    target: {role: string; permissions: RolePermissions; allowedDepartments?: string[]}
+  ): boolean => {
+    if (isActorAdmin(req)) return true;
+    if (target.role === 'admin') return false;
+    if (!actorCoversPermissions(req, target.permissions)) return false;
+    if (
+      target.allowedDepartments !== undefined &&
+      !isDepartmentScopeCovered(actorDeptScope(req), target.allowedDepartments)
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const listScopedUsers = (req: AuthenticatedRequest) => {
+    const users = listUsers();
+    const scope = actorDeptScope(req);
+    if (!scope) return users;
+    return users.filter(
+      (u) => u.role !== 'admin' && isDepartmentScopeCovered(scope, u.allowedDepartments)
+    );
+  };
+
+  const listScopedSessions = (req: AuthenticatedRequest) => {
+    const sessions = listActiveSessions(req.authSessionJti);
+    const scope = actorDeptScope(req);
+    if (!scope) return sessions;
+    const allowedUserIds = new Set(listScopedUsers(req).map((u) => u.id));
+    return sessions.filter((s) => allowedUserIds.has(s.userId));
+  };
+
+  const denyEscalation = (res: import('express').Response): void => {
+    res.status(403).json({
+      error: msg(
+        'নিজের অনুমতির চেয়ে বেশি ক্ষমতাসম্পন্ন রোল বা অ্যাডমিন অ্যাকাউন্ট পরিচালনা করার অনুমতি আপনার নেই।',
+        'You cannot assign, modify, or manage roles or accounts with privileges higher than your own.'
+      ),
+    });
+  };
   // 0B. Custom Roles & Permission Matrix CRUD (System Admin)
   app.get('/api/roles', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (_req, res) => {
     try {
@@ -74,6 +142,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       }
 
       const permissions = normalizeRolePermissions(req.body?.permissions);
+      if (!actorCoversPermissions(req, permissions)) {
+        denyEscalation(res);
+        return;
+      }
       const now = new Date().toISOString();
       const info = db
         .prepare(
@@ -113,6 +185,11 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         return;
       }
 
+      if (!isActorAdmin(req) && (current.slug === 'admin' || !actorCoversPermissions(req, current.permissions))) {
+        denyEscalation(res);
+        return;
+      }
+
       const nameEn = sanitizeString(req.body?.nameEn ?? current.nameEn, 60) || current.nameEn;
       const nameBn = sanitizeString(req.body?.nameBn ?? current.nameBn, 60) || nameEn;
       const descriptionEn = sanitizeString(req.body?.descriptionEn ?? current.descriptionEn, 180);
@@ -121,6 +198,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         current.slug === 'admin'
           ? {...FULL_ADMIN_PERMISSIONS}
           : normalizeRolePermissions(req.body?.permissions, current.permissions);
+      if (!actorCoversPermissions(req, permissions)) {
+        denyEscalation(res);
+        return;
+      }
 
       const now = new Date().toISOString();
       db.prepare(
@@ -165,6 +246,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         });
         return;
       }
+      if (!actorCoversPermissions(req, current.permissions)) {
+        denyEscalation(res);
+        return;
+      }
       const assignedCount = countUsersWithRole(current.slug);
       if (assignedCount > 0) {
         res.status(409).json({
@@ -194,9 +279,9 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
   });
 
   // 0C. Admin User & Access Control Management
-  app.get('/api/users', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (_req, res) => {
+  app.get('/api/users', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
     try {
-      res.json({users: listUsers(), roles: listRoles()});
+      res.json({users: listScopedUsers(req), roles: listRoles()});
     } catch {
       res.status(500).json({error: msg('ইউজার তালিকা লোড করা যায়নি।', 'Failed to load users.')});
     }
@@ -229,6 +314,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         res.status(400).json({error: msg('সঠিক রোল নির্বাচন করুন।', 'Select a valid role.')});
         return;
       }
+      if (!canManageTargetUser(req, {role: roleDef.slug, permissions: roleDef.permissions})) {
+        denyEscalation(res);
+        return;
+      }
       const pwCheck = validatePasswordStrength(password);
       if (!pwCheck.ok) {
         res.status(400).json({error: pwCheck.message});
@@ -244,6 +333,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
 
       const allowedDepartments =
         roleDef.slug === 'admin' ? [] : parseAllowedDepartments(req.body?.allowedDepartments);
+      if (!isDepartmentScopeCovered(actorDeptScope(req), allowedDepartments)) {
+        denyEscalation(res);
+        return;
+      }
 
       const now = new Date().toISOString();
       const info = db
@@ -279,7 +372,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const created = findUserById(Number(info.lastInsertRowid));
       res.status(201).json({
         user: created ? toAuthUser(created) : null,
-        users: listUsers(),
+        users: listScopedUsers(req),
       });
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : msg('ইউজার তৈরি করা যায়নি।', 'Failed to create user.')});
@@ -296,6 +389,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const current = findUserById(id);
       if (!current) {
         res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+        return;
+      }
+      if (!canManageTargetUser(req, current)) {
+        denyEscalation(res);
         return;
       }
 
@@ -316,6 +413,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       }
       if (!roleDef) {
         res.status(400).json({error: msg('সঠিক রোল নির্বাচন করুন।', 'Select a valid role.')});
+        return;
+      }
+      if (!canManageTargetUser(req, {role: roleDef.slug, permissions: roleDef.permissions})) {
+        denyEscalation(res);
         return;
       }
       if (newPassword) {
@@ -350,6 +451,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
           : req.body?.allowedDepartments !== undefined
             ? parseAllowedDepartments(req.body.allowedDepartments)
             : current.allowedDepartments;
+      if (!isDepartmentScopeCovered(actorDeptScope(req), allowedDepartments)) {
+        denyEscalation(res);
+        return;
+      }
 
       const passwordHash = newPassword ? hashPassword(newPassword) : current.passwordHash;
       const shouldBumpTokenVersion = Boolean(newPassword) || !isActive || roleDef.slug !== current.role;
@@ -373,8 +478,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         id
       );
 
-      if (!isActive || newPassword) {
-        revokeAllSessionsForUser(id, req.authUser?.id === id ? req.authSessionJti : undefined);
+      if (shouldBumpTokenVersion) {
+        const keepSelfSession =
+          req.authUser?.id === id && isActive && roleDef.slug === current.role;
+        revokeAllSessionsForUser(id, keepSelfSession ? req.authSessionJti : undefined);
       }
 
       addAuditLog(
@@ -391,7 +498,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const updated = findUserById(id);
       res.json({
         user: updated ? toAuthUser(updated) : null,
-        users: listUsers(),
+        users: listScopedUsers(req),
       });
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : msg('ইউজার আপডেট করা যায়নি।', 'Failed to update user.')});
@@ -408,6 +515,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const current = findUserById(id);
       if (!current) {
         res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+        return;
+      }
+      if (!canManageTargetUser(req, current)) {
+        denyEscalation(res);
         return;
       }
       const nextActive = !current.isActive;
@@ -446,7 +557,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         req.authUser?.username || 'admin',
         current.username
       );
-      res.json({users: listUsers()});
+      res.json({users: listScopedUsers(req)});
     } catch {
       res.status(500).json({error: msg('অবস্থা পরিবর্তন করা যায়নি।', 'Failed to toggle user status.')});
     }
@@ -458,6 +569,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
       if (!current) {
         res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+        return;
+      }
+      if (!canManageTargetUser(req, current)) {
+        denyEscalation(res);
         return;
       }
       db.prepare(
@@ -473,7 +588,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         req.authUser?.username || 'admin',
         current.username
       );
-      res.json({users: listUsers()});
+      res.json({users: listScopedUsers(req)});
     } catch {
       res.status(500).json({error: msg('অ্যাকাউন্ট আনলক করা যায়নি।', 'Failed to unlock user.')});
     }
@@ -485,6 +600,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
       if (!current) {
         res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+        return;
+      }
+      if (!canManageTargetUser(req, current)) {
+        denyEscalation(res);
         return;
       }
       if (req.authUser?.id === id) {
@@ -527,7 +646,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         req.authUser?.username || 'admin',
         current.username
       );
-      res.json({users: listUsers()});
+      res.json({users: listScopedUsers(req)});
     } catch {
       res.status(500).json({error: msg('ফোর্স পাসওয়ার্ড রিসেট সেট করা যায়নি।', 'Failed to force password reset.')});
     }
@@ -539,6 +658,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
       if (!current) {
         res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+        return;
+      }
+      if (!canManageTargetUser(req, current)) {
+        denyEscalation(res);
         return;
       }
       if (!current.totpEnabled) {
@@ -577,7 +700,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         current.username
       );
 
-      res.json({users: listUsers()});
+      res.json({users: listScopedUsers(req)});
     } catch {
       res.status(500).json({error: msg('২এফএ রিসেট করা যায়নি।', 'Failed to reset user 2FA.')});
     }
@@ -589,6 +712,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const current = Number.isInteger(id) && id > 0 ? findUserById(id) : null;
       if (!current) {
         res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
+        return;
+      }
+      if (!canManageTargetUser(req, current)) {
+        denyEscalation(res);
         return;
       }
       const exceptJti = req.authUser?.id === id ? req.authSessionJti : undefined;
@@ -614,7 +741,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       );
       res.json({
         revokedCount,
-        sessions: listActiveSessions(req.authSessionJti),
+        sessions: listScopedSessions(req),
       });
     } catch {
       res.status(500).json({error: msg('সেশন বাতিল করা যায়নি।', 'Failed to revoke user sessions.')});
@@ -639,6 +766,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         res.status(404).json({error: msg('ইউজার খুঁজে পাওয়া যায়নি।', 'User not found.')});
         return;
       }
+      if (!canManageTargetUser(req, current)) {
+        denyEscalation(res);
+        return;
+      }
       if (current.role === 'admin' && current.isActive && countActiveAdmins() <= 1) {
         res.status(409).json({
           error: msg(
@@ -661,7 +792,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         req.authUser?.username || 'admin',
         current.username
       );
-      res.json({success: true, users: listUsers()});
+      res.json({success: true, users: listScopedUsers(req)});
     } catch {
       res.status(500).json({error: msg('ইউজার মুছে ফেলা যায়নি।', 'Failed to delete user.')});
     }
@@ -670,7 +801,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
   // 0D. Active Sessions & Security Logs (System Admin)
   app.get('/api/sessions', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
     try {
-      res.json({sessions: listActiveSessions(req.authSessionJti)});
+      res.json({sessions: listScopedSessions(req)});
     } catch {
       res.status(500).json({error: msg('অ্যাক্টিভ সেশন লোড করা যায়নি।', 'Failed to load active sessions.')});
     }
@@ -678,6 +809,10 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
 
   app.post('/api/sessions/revoke-other', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
     try {
+      if (!isActorAdmin(req)) {
+        denyEscalation(res);
+        return;
+      }
       const revokedCount = revokeOtherSessionsExcept(req.authSessionJti);
       const meta = extractClientMeta(req);
       recordLoginHistory({
@@ -707,7 +842,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
     }
   });
 
-  app.delete('/api/sessions/:jti', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
+  app.delete('/api/sessions/:jti', requireAnyPermission([{module: 'users_security', level: 'manage'}]), requireReauth(), (req: AuthenticatedRequest, res) => {
     try {
       const jti = sanitizeString(req.params.jti, 80);
       if (!jti) {
@@ -722,6 +857,23 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
           ),
         });
         return;
+      }
+      const existingSession = findActiveSessionByJti(jti);
+      if (!existingSession) {
+        res.status(404).json({error: msg('সক্রিয় সেশনটি খুঁজে পাওয়া যায়নি।', 'Active session not found.')});
+        return;
+      }
+      if (!isActorAdmin(req)) {
+        const targetRole = findRoleBySlug(existingSession.role);
+        const targetUser = findUserById(existingSession.userId);
+        if (
+          existingSession.role === 'admin' ||
+          (targetRole && !actorCoversPermissions(req, targetRole.permissions)) ||
+          (actorDeptScope(req) && (!targetUser || !canManageTargetUser(req, targetUser)))
+        ) {
+          denyEscalation(res);
+          return;
+        }
       }
       const result = revokeSessionByJti(jti);
       if (result.changed === 0) {
@@ -747,13 +899,13 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         req.authUser?.username || 'admin',
         result.session?.username || ''
       );
-      res.json({success: true, sessions: listActiveSessions(req.authSessionJti)});
+      res.json({success: true, sessions: listScopedSessions(req)});
     } catch {
       res.status(500).json({error: msg('সেশন বাতিল করা যায়নি।', 'Failed to revoke session.')});
     }
   });
 
-  app.get('/api/security/logs', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req, res) => {
+  app.get('/api/security/logs', requireAnyPermission([{module: 'users_security', level: 'manage'}]), (req: AuthenticatedRequest, res) => {
     try {
       const rawLimit = Number(req.query.limit);
       const limit =
@@ -763,6 +915,48 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const username = typeof req.query.username === 'string' ? req.query.username.trim().slice(0, 60) : '';
       const rawUserId = Number(req.query.userId);
       const userId = Number.isFinite(rawUserId) && rawUserId > 0 ? Math.floor(rawUserId) : null;
+
+      const scope = actorDeptScope(req);
+      if (scope) {
+        const scopedUsers = listScopedUsers(req);
+        const allowedUserIds = new Set(scopedUsers.map((u) => u.id));
+        const allowedUsernames = new Set(scopedUsers.map((u) => u.username.toLowerCase()));
+        if (
+          (username && !allowedUsernames.has(username.toLowerCase())) ||
+          (userId !== null && !allowedUserIds.has(userId))
+        ) {
+          res.json({loginHistory: [], securityAuditLogs: []});
+          return;
+        }
+        const fetchLimit = LOG_DISPLAY_LIMITS.securityLogsApi;
+        const loginHistory = listLoginHistory(
+          fetchLimit,
+          username || userId ? {userId, username} : undefined
+        )
+          .filter(
+            (entry) =>
+              (entry.userId !== null && allowedUserIds.has(entry.userId)) ||
+              allowedUsernames.has(entry.username.toLowerCase())
+          )
+          .slice(0, limit);
+        const securityAuditLogs = listSecurityAuditLogs(
+          fetchLimit,
+          username ? {username} : undefined
+        )
+          .filter((entry) => {
+            const action = entry.action.toUpperCase();
+            if (action.startsWith('ROLE_')) {
+              return Boolean(entry.actorUsername) && allowedUsernames.has(entry.actorUsername.toLowerCase());
+            }
+            if (entry.targetUsername) {
+              return allowedUsernames.has(entry.targetUsername.toLowerCase());
+            }
+            return Boolean(entry.actorUsername) && allowedUsernames.has(entry.actorUsername.toLowerCase());
+          })
+          .slice(0, limit);
+        res.json({loginHistory, securityAuditLogs});
+        return;
+      }
 
       res.json({
         loginHistory: listLoginHistory(limit, username || userId ? {userId, username} : undefined),

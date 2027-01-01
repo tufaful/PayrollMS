@@ -1,7 +1,6 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {formatMonthLabel} from '../shared/formatters';
 import {
-  resolveEmployeePaymentDisplay,
   type AppSettings,
   type CalculatedSalaryRow,
   type CompanyPaymentAccount,
@@ -12,11 +11,9 @@ import {
   type SalaryDisbursement,
   type ShiftDefinition,
 } from '../shared/payrollEngine';
-import BankDisbursementPanel from './BankDisbursementPanel';
+import BankDisbursementPanel, {type DisbursementServerMeta} from './BankDisbursementPanel';
 import WorkerFilterBar, {
-  buildRosterShiftMap,
   createDefaultWorkerFilters,
-  matchesWorkerFilters,
   type ConditionFilterOption,
   type WorkerFilterState,
 } from './WorkerFilterBar';
@@ -32,6 +29,7 @@ interface DisbursementModuleViewProps {
   disbursements: SalaryDisbursement[];
   canManage: boolean;
   deepLink?: EmployeeModuleDeepLink | null;
+  revision?: number;
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (subTab: 'banking') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -42,18 +40,26 @@ export default function DisbursementModuleView({
   monthConfig,
   salaryRows,
   shifts = [],
-  rosterEntries = [],
+  rosterEntries: _rosterEntries = [],
   paymentMethods,
   companyPaymentAccounts,
   disbursements,
   canManage,
   deepLink = null,
+  revision = 0,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
 }: DisbursementModuleViewProps) {
   const isEn = settings.language === 'en';
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
+  const [serverMeta, setServerMeta] = useState<DisbursementServerMeta>({
+    workerFilteredTotal: salaryRows.length,
+    overallTotal: salaryRows.length,
+    departments: [],
+    sections: [],
+    designations: [],
+  });
 
   useEffect(() => {
     if (!deepLink || deepLink.tab !== 'disbursement' || !deepLink.employeeId) return;
@@ -61,7 +67,6 @@ export default function DisbursementModuleView({
   }, [deepLink]);
 
   const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
-  const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
 
   const conditionOptions: ConditionFilterOption[] = useMemo(
     () => [
@@ -85,18 +90,9 @@ export default function DisbursementModuleView({
     [isEn]
   );
 
-  const filteredSalaryRows = useMemo(() => {
-    return salaryRows.filter((row) => {
-      if (!matchesWorkerFilters(row.employee, filters, rosterShiftMap)) return false;
-      if (!filters.conditionFilter || filters.conditionFilter === 'ALL') return true;
-      const pay = resolveEmployeePaymentDisplay(row.employee, paymentMethods);
-      if (filters.conditionFilter === 'BANK_ONLY') return pay.category === 'bank';
-      if (filters.conditionFilter === 'MFS_ONLY') return pay.category === 'mfs';
-      if (filters.conditionFilter === 'CASH_ONLY') return pay.category === 'cash';
-      if (filters.conditionFilter === 'MISSING_ACC') return !pay.isComplete;
-      return true;
-    });
-  }, [salaryRows, filters, rosterShiftMap, paymentMethods]);
+  const handleServerMetaChange = useCallback((meta: DisbursementServerMeta) => {
+    setServerMeta(meta);
+  }, []);
 
   return (
     <div className="space-y-5">
@@ -117,14 +113,17 @@ export default function DisbursementModuleView({
         <WorkerFilterBar
           language={settings.language}
           employees={allEmployees}
+          departmentsList={serverMeta.departments}
+          sectionsList={serverMeta.sections}
+          designationsList={serverMeta.designations}
           shifts={shifts}
           filters={filters}
           onChange={setFilters}
           onReset={() => setFilters(createDefaultWorkerFilters())}
           conditionOptions={conditionOptions}
           conditionDefaultLabel={isEn ? 'All Payment Channels' : 'সকল পেমেন্ট মাধ্যম'}
-          totalCount={salaryRows.length}
-          filteredCount={filteredSalaryRows.length}
+          totalCount={serverMeta.overallTotal}
+          filteredCount={serverMeta.workerFilteredTotal}
           countUnitLabel={isEn ? 'staff' : 'জন'}
         />
       </div>
@@ -132,11 +131,15 @@ export default function DisbursementModuleView({
       <BankDisbursementPanel
         settings={settings}
         monthConfig={monthConfig}
-        salaryRows={filteredSalaryRows}
+        salaryRows={salaryRows}
         paymentMethods={paymentMethods}
         companyPaymentAccounts={companyPaymentAccounts}
         disbursements={disbursements}
         canManage={canManage}
+        serverMode={true}
+        workerFilters={filters}
+        revision={revision}
+        onServerMetaChange={handleServerMetaChange}
         onRefresh={onRefresh}
         onNavigateToSettings={onNavigateToSettings}
         onOpenEmployeeProfile={onOpenEmployeeProfile}

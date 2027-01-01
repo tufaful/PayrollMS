@@ -26,6 +26,7 @@ import {
   apiFetch,
   canAccessNavTab,
   canAccessSettingsTab,
+  ensureReauthenticated,
   getFirstAllowedSettingsTab,
 } from '../utils/authClient';
 import {compressImageToDataUrl} from '../utils/imageCompression';
@@ -316,6 +317,18 @@ export default function SettingsView({
       return;
     }
 
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn ? 'Save Company Preferences' : 'প্রতিষ্ঠানের তথ্য সংরক্ষণ',
+    });
+    if (!verified) {
+      setErrorMsg(
+        isEn
+          ? 'Identity verification was cancelled.'
+          : 'পরিচয় যাচাই বাতিল করা হয়েছে।'
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       const payload: AppSettings = {
@@ -371,6 +384,18 @@ export default function SettingsView({
         isEn
           ? 'Rates, multipliers, or bonuses cannot be negative.'
           : 'রেট, গুণিতক বা বোনাস ঋণাত্মক হতে পারবে না।'
+      );
+      return;
+    }
+
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn ? 'Save Payroll Defaults' : 'ডিফল্ট পেরোল নিয়ম সংরক্ষণ',
+    });
+    if (!verified) {
+      setDefaultsError(
+        isEn
+          ? 'Identity verification was cancelled.'
+          : 'পরিচয় যাচাই বাতিল করা হয়েছে।'
       );
       return;
     }
@@ -893,7 +918,7 @@ export default function SettingsView({
     {
       id: 'designations',
       label: isEn ? `Designations (${designations.length})` : `পদবি (${designations.length})`,
-      shortLabel: isEn ? `Roles (${designations.length})` : `পদবি (${designations.length})`,
+      shortLabel: isEn ? `Desigs (${designations.length})` : `পদবি (${designations.length})`,
       icon: Briefcase,
     },
     {

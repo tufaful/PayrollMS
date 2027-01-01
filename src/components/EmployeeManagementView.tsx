@@ -22,9 +22,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
-import {usePagination} from '../hooks/usePagination';
+import type {PageSizeOption} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {
@@ -173,43 +173,99 @@ export default function EmployeeManagementView({
     return map;
   }, [shifts]);
 
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(25);
+  const [serverRows, setServerRows] = useState<Employee[]>(() => employees.slice(0, 25));
+  const [serverTotal, setServerTotal] = useState<number>(employees.length);
+  const [overallTotal, setOverallTotal] = useState<number>(employees.length);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(
+    Math.max(1, Math.ceil(employees.length / 25))
+  );
+  const [serverDepartments, setServerDepartments] = useState<string[]>([]);
+  const [isLoadingPage, setIsLoadingPage] = useState<boolean>(false);
+  const [exportingExcel, setExportingExcel] = useState<boolean>(false);
+  const [refreshTick, setRefreshTick] = useState<number>(0);
+
+  const pageAbortRef = useRef<AbortController | null>(null);
+  const pageReqSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const prevFilterKeyRef = useRef<string>(`${debouncedSearch}|${categoryFilter}|${deptFilter}|${shiftFilter}|${statusFilter}`);
+  useEffect(() => {
+    const nextKey = `${debouncedSearch}|${categoryFilter}|${deptFilter}|${shiftFilter}|${statusFilter}`;
+    if (prevFilterKeyRef.current !== nextKey) {
+      prevFilterKeyRef.current = nextKey;
+      setPage(1);
+    }
+  }, [debouncedSearch, categoryFilter, deptFilter, shiftFilter, statusFilter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    pageAbortRef.current?.abort();
+    pageAbortRef.current = controller;
+    const seq = ++pageReqSeqRef.current;
+
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
+    if (deptFilter !== 'ALL') params.set('department', deptFilter);
+    if (shiftFilter !== 'ALL') params.set('shift', shiftFilter);
+    if (statusFilter !== 'ALL') params.set('status', statusFilter);
+
+    setIsLoadingPage(true);
+    apiFetch(`/api/employees/paged?${params.toString()}`, {signal: controller.signal})
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          employees: Employee[];
+          total: number;
+          overallTotal: number;
+          page: number;
+          totalPages: number;
+          departments?: string[];
+        };
+        if (seq !== pageReqSeqRef.current) return;
+        setServerRows(Array.isArray(data.employees) ? data.employees : []);
+        setServerTotal(Number(data.total) || 0);
+        setOverallTotal(Number(data.overallTotal) || 0);
+        setServerTotalPages(Math.max(1, Number(data.totalPages) || 1));
+        if (Array.isArray(data.departments)) {
+          setServerDepartments(data.departments);
+        }
+        if (typeof data.page === 'number' && data.page !== page) {
+          setPage(data.page);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      })
+      .finally(() => {
+        if (seq === pageReqSeqRef.current) {
+          setIsLoadingPage(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [page, pageSize, debouncedSearch, categoryFilter, deptFilter, shiftFilter, statusFilter, employees, refreshTick]);
+
   const departmentFilterOptions = useMemo(() => {
     const set = new Set<string>(managedDepartments.map((d) => d.name));
+    serverDepartments.forEach((d) => set.add(d));
     employees.forEach((e) => set.add(e.department));
     return Array.from(set);
-  }, [managedDepartments, employees]);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return employees.filter((e) => {
-      const empCat = normalizeStaffCategory(e.staffCategory);
-      if (categoryFilter !== 'ALL' && empCat !== categoryFilter) return false;
-      if (deptFilter !== 'ALL' && e.department !== deptFilter) return false;
-      if (shiftFilter === 'UNASSIGNED' && e.defaultShiftId != null) return false;
-      if (shiftFilter !== 'ALL' && shiftFilter !== 'UNASSIGNED' && String(e.defaultShiftId ?? '') !== shiftFilter) {
-        return false;
-      }
-      if (statusFilter !== 'ALL' && e.status !== statusFilter) return false;
-      if (!q) return true;
-      const gradeName = e.salaryGradeId ? gradeById.get(e.salaryGradeId)?.gradeName || '' : '';
-      const shiftLabel = e.defaultShiftId ? shiftById.get(e.defaultShiftId)?.name || '' : '';
-      const catInfo = STAFF_CATEGORY_LABELS[empCat];
-      const catLabel = `${catInfo.bn} ${catInfo.en}`;
-      return (
-        e.employeeId.toLowerCase().includes(q) ||
-        e.name.toLowerCase().includes(q) ||
-        e.mobile.toLowerCase().includes(q) ||
-        (e.nidNumber || '').toLowerCase().includes(q) ||
-        (e.presentAddress || '').toLowerCase().includes(q) ||
-        (e.permanentAddress || '').toLowerCase().includes(q) ||
-        e.designation.toLowerCase().includes(q) ||
-        e.section.toLowerCase().includes(q) ||
-        gradeName.toLowerCase().includes(q) ||
-        shiftLabel.toLowerCase().includes(q) ||
-        catLabel.toLowerCase().includes(q)
-      );
-    });
-  }, [employees, search, categoryFilter, deptFilter, shiftFilter, statusFilter, gradeById, shiftById]);
+  }, [managedDepartments, serverDepartments, employees]);
 
   const hasActiveFilters =
     search.trim() !== '' ||
@@ -220,24 +276,65 @@ export default function EmployeeManagementView({
 
   const resetFilters = () => {
     setSearch('');
+    setDebouncedSearch('');
     setCategoryFilter('ALL');
     setDeptFilter('ALL');
     setShiftFilter('ALL');
     setStatusFilter('ALL');
+    setPage(1);
   };
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
-  const empResetKey = `${search}|${categoryFilter}|${deptFilter}|${shiftFilter}|${statusFilter}`;
-  const empPagination = usePagination(filtered, {
-    resetKey: empResetKey,
-    scrollContainerRef: tableScrollRef,
-  });
 
-  const handleExportWorkersExcel = () => {
-    exportToExcel(
-      `workers_directory_${new Date().toISOString().slice(0, 10)}.xlsx`,
-      'Workers Directory',
-      [
+  const handlePageChange = useCallback((nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), serverTotalPages);
+    setPage(clamped);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, [serverTotalPages]);
+
+  const handlePageSizeChange = useCallback((nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    setPage(1);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  const startIndex =
+    serverTotal === 0 || pageSize === 'all' ? 0 : (page - 1) * pageSize;
+  const endIndex =
+    serverTotal === 0
+      ? 0
+      : pageSize === 'all'
+        ? serverTotal
+        : Math.min(serverTotal, startIndex + serverRows.length);
+
+  const handleExportWorkersExcel = async () => {
+    if (serverTotal === 0 || exportingExcel) return;
+    setExportingExcel(true);
+    try {
+      let exportRows = serverRows;
+      if (pageSize !== 'all' || serverRows.length < serverTotal) {
+        const params = new URLSearchParams({page: '1', pageSize: 'all'});
+        if (debouncedSearch) params.set('search', debouncedSearch);
+        if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
+        if (deptFilter !== 'ALL') params.set('department', deptFilter);
+        if (shiftFilter !== 'ALL') params.set('shift', shiftFilter);
+        if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        const res = await apiFetch(`/api/employees/paged?${params.toString()}`);
+        if (res.ok) {
+          const data = (await res.json()) as {employees?: Employee[]};
+          if (Array.isArray(data.employees)) {
+            exportRows = data.employees;
+          }
+        }
+      }
+      exportToExcel(
+        `workers_directory_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        'Workers Directory',
+        [
         'Employee ID',
         'Punch Card ID',
         'Name',
@@ -268,7 +365,7 @@ export default function EmployeeManagementView({
         'Payment Account',
         'Status',
       ],
-      filtered.map((e) => {
+      exportRows.map((e) => {
         const empCat = normalizeStaffCategory(e.staffCategory);
         const catInfo = STAFF_CATEGORY_LABELS[empCat];
         const gradeName = e.salaryGradeId ? gradeById.get(e.salaryGradeId)?.gradeName || '-' : '-';
@@ -315,7 +412,10 @@ export default function EmployeeManagementView({
           e.status,
         ];
       })
-    );
+      );
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   const openAddModal = () => {
@@ -353,6 +453,7 @@ export default function EmployeeManagementView({
       setDeleteTarget(null);
       setDeleteError('');
       await onRefresh();
+      setRefreshTick((t) => t + 1);
     } catch {
       setDeleteError(
         isEn ? 'Network error while deleting employee.' : 'নেটওয়ার্ক ত্রুটি: শ্রমিকের তথ্য মুছে ফেলা যায়নি।'
@@ -400,8 +501,8 @@ export default function EmployeeManagementView({
             </h2>
             <p className="text-sm text-slate-500">
               {isEn
-                ? `Total ${employees.length} employees · Complete service profiles & payroll structure`
-                : `মোট ${employees.length} জন শ্রমিক · বাংলা ও ইংরেজি উভয় ভাষায় তথ্য সংরক্ষণযোগ্য`}
+                ? `Total ${overallTotal} employees · Complete service profiles & payroll structure`
+                : `মোট ${overallTotal} জন শ্রমিক · বাংলা ও ইংরেজি উভয় ভাষায় তথ্য সংরক্ষণযোগ্য`}
             </p>
           </div>
           <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
@@ -441,7 +542,7 @@ export default function EmployeeManagementView({
               <button
                 type="button"
                 onClick={handleExportWorkersExcel}
-                disabled={filtered.length === 0}
+                disabled={serverTotal === 0 || exportingExcel}
                 className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <FileSpreadsheet className="h-4 w-4 text-teal-700 shrink-0" />
@@ -590,7 +691,7 @@ export default function EmployeeManagementView({
       </div>
 
       {/* Employee List (Card vs Table View) */}
-      {filtered.length === 0 ? (
+      {serverTotal === 0 && !isLoadingPage ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
           <p className="text-sm text-slate-500">
             {hasActiveFilters
@@ -625,8 +726,8 @@ export default function EmployeeManagementView({
           </div>
         </div>
       ) : viewMode === 'card' || viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {empPagination.pagedItems.map((emp) => {
+        <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 transition-opacity ${isLoadingPage ? 'opacity-70' : 'opacity-100'}`}>
+          {serverRows.map((emp) => {
             const gross = calculateGrossSalary(emp);
             const empCat = normalizeStaffCategory(emp.staffCategory);
             const assignedGrade = emp.salaryGradeId ? gradeById.get(emp.salaryGradeId) || null : null;
@@ -853,8 +954,8 @@ export default function EmployeeManagementView({
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {empPagination.pagedItems.map((emp) => {
+              <tbody className={isLoadingPage ? 'opacity-70 transition-opacity' : 'transition-opacity'}>
+                {serverRows.map((emp) => {
                   const gross = calculateGrossSalary(emp);
                   return (
                     <tr key={emp.id} className="group bg-white hover:bg-slate-50">
@@ -1082,16 +1183,16 @@ export default function EmployeeManagementView({
         </div>
       )}
 
-      {filtered.length > 0 && (
+      {serverTotal > 0 && (
         <TablePagination
-          page={empPagination.page}
-          pageSize={empPagination.pageSize}
-          totalItems={empPagination.totalItems}
-          totalPages={empPagination.totalPages}
-          startIndex={empPagination.startIndex}
-          endIndex={empPagination.endIndex}
-          onPageChange={empPagination.setPage}
-          onPageSizeChange={empPagination.setPageSize}
+          page={page}
+          pageSize={pageSize}
+          totalItems={serverTotal}
+          totalPages={serverTotalPages}
+          startIndex={startIndex}
+          endIndex={endIndex}
+          onPageChange={handlePageChange}
+          onPageSizeChange={handlePageSizeChange}
           isEn={isEn}
         />
       )}

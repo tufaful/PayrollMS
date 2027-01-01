@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {type Express, type Response} from 'express';
-import {type AuthenticatedRequest} from '../auth.ts';
+import {getAllowedDepartmentSet, type AuthenticatedRequest} from '../auth.ts';
 import {
   addAuditLog,
   db,
@@ -165,7 +165,8 @@ export function registerDocumentRoutes(app: Express, deps: DocumentRouteDeps): v
         msg(
           `${emp.employeeId} (${emp.name})-এর ডকুমেন্ট আপলোড: ${title}`,
           `Uploaded document for ${emp.employeeId} (${emp.name}): ${title}`
-        )
+        ),
+        req.authUser?.username || ''
       );
       res.status(201).json({document: doc});
     } catch {
@@ -229,7 +230,17 @@ export function registerDocumentRoutes(app: Express, deps: DocumentRouteDeps): v
       const emp = db
         .prepare('SELECT employeeId, name, department FROM employees WHERE employeeId = ?')
         .get(doc.employeeId) as {employeeId: string; name: string; department: string} | undefined;
-      if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
+      if (emp) {
+        if (!assertDepartmentAccess(req, res, emp.department)) return;
+      } else if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'অরফ্যানড ডকুমেন্ট মুছে ফেলার অনুমতি আপনার নেই।',
+            'You do not have permission to delete orphaned documents.'
+          ),
+        });
+        return;
+      }
 
       deleteEmployeeDocument(id);
       addAuditLog(
@@ -238,7 +249,8 @@ export function registerDocumentRoutes(app: Express, deps: DocumentRouteDeps): v
         msg(
           `${doc.employeeId}-এর ডকুমেন্ট মুছে ফেলা হয়েছে: ${doc.title}`,
           `Deleted document for ${doc.employeeId}: ${doc.title}`
-        )
+        ),
+        req.authUser?.username || ''
       );
       res.json({success: true});
     } catch {

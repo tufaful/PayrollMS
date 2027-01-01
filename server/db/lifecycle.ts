@@ -2,6 +2,7 @@ import {
   calculateEmployeeSalary,
   calculateGrossSalary,
   computeRecurringTotalsForMonth,
+  getDaysInMonth,
   getMonthCalendarStats,
   getMonthKey,
   round2,
@@ -16,11 +17,16 @@ import {
   type SettlementStatus,
 } from '../../src/shared/payrollEngine.ts';
 import {db, bumpDataRevision} from './connection.ts';
-import {listShifts, getMonthRosterEntries} from './shiftsRoster.ts';
+import {listShifts, getEmployeeMonthRosterEntries} from './shiftsRoster.ts';
 import {getSettings, getOrCreateMonthConfig} from './settingsAndConfig.ts';
-import {listEmployees, getMonthAttendance, getMonthAdjustments} from './workforceAndPayroll.ts';
+import {
+  getEmployeeByEmployeeId,
+  getEmployeeMonthAttendance,
+  getEmployeeMonthAdjustment,
+} from './workforceAndPayroll.ts';
 import {listLoans, recalculateLoanPaidAmountTx} from './loans.ts';
 import {parseYmdDate, computeEmployeeLeaveBalances} from './leaves.ts';
+import {validateSettlementAmounts} from '../httpHelpers.ts';
 import {
   listRecurringItems,
   maybeCreateAutoArrearTx,
@@ -134,7 +140,7 @@ export function createIncrementRecord(input: {
     salaryGradeId?: number | null;
   };
 }): EmployeeIncrementRecord {
-  const emp = listEmployees().find((e) => e.employeeId === input.employeeId);
+  const emp = getEmployeeByEmployeeId(input.employeeId);
   if (!emp && !input.prevSnapshot) {
     throw new Error('Employee not found.');
   }
@@ -265,7 +271,7 @@ export function applyIncrementRecord(id: number): EmployeeIncrementRecord {
   if (existing.status !== 'scheduled') {
     throw new Error('Only scheduled increment records can be applied.');
   }
-  const emp = listEmployees().find((e) => e.employeeId === existing.employeeId);
+  const emp = getEmployeeByEmployeeId(existing.employeeId);
   if (!emp) throw new Error('Employee not found.');
 
   const now = new Date().toISOString();
@@ -354,7 +360,7 @@ export function revertIncrementRecord(id: number): EmployeeIncrementRecord {
     throw new Error('A newer increment is already applied for this employee. Revert the newest increment first.');
   }
 
-  const emp = listEmployees().find((e) => e.employeeId === existing.employeeId);
+  const emp = getEmployeeByEmployeeId(existing.employeeId);
   if (!emp) throw new Error('Employee not found.');
 
   const postedArrear = db
@@ -481,7 +487,7 @@ export function computeSettlementPreview(
   lastWorkingDay: string,
   leaveEncashmentDivisor: 30 | 26 = 30
 ): SettlementPreview {
-  const emp = listEmployees().find((e) => e.employeeId === employeeId);
+  const emp = getEmployeeByEmployeeId(employeeId);
   if (!emp) throw new Error('Employee not found.');
 
   const parsedLwd = parseYmdDate(lastWorkingDay);
@@ -498,7 +504,7 @@ export function computeSettlementPreview(
   );
 
   // Filter attendance up to lastWorkingDay only: post-LWD days stay non-absent ('W') so only pre-LWD absences/late penalties apply
-  const allAtt = getMonthAttendance(monthKey).filter((a) => a.employeeId === employeeId);
+  const allAtt = getEmployeeMonthAttendance(monthKey, employeeId);
   const attUpToLwd: AttendanceRecord[] = [];
   const attMap = new Map<number, AttendanceRecord>();
   for (const a of allAtt) attMap.set(a.day, a);
@@ -519,9 +525,9 @@ export function computeSettlementPreview(
   }
 
   const settings = getSettings();
-  const adj = getMonthAdjustments(monthKey).find((a) => a.employeeId === employeeId);
+  const adj = getEmployeeMonthAdjustment(monthKey, employeeId) || undefined;
   const shifts = listShifts();
-  const roster = getMonthRosterEntries(monthKey).filter((r) => r.employeeId === employeeId);
+  const roster = getEmployeeMonthRosterEntries(monthKey, employeeId);
   const recurringItems = listRecurringItems(employeeId);
   const {recurringAllowance, recurringDeduction} = computeRecurringTotalsForMonth(
     recurringItems,
@@ -663,7 +669,7 @@ export function saveSettlement(input: {
   deactivateEmployee?: boolean;
   actorUsername?: string;
 }): EmployeeSettlement {
-  const emp = listEmployees().find((e) => e.employeeId === input.employeeId);
+  const emp = getEmployeeByEmployeeId(input.employeeId);
   if (!emp) throw new Error('Employee not found.');
   const parsedLwd = parseYmdDate(input.lastWorkingDay);
   if (!parsedLwd) throw new Error('Last working day must be YYYY-MM-DD.');
@@ -671,55 +677,64 @@ export function saveSettlement(input: {
   const monthKey = getMonthKey(parsedLwd.year, parsedLwd.month);
   const now = new Date().toISOString();
   const actor = String(input.actorUsername || '');
-
   const leaveEncashmentDivisor: 30 | 26 = input.leaveEncashmentDivisor === 26 ? 26 : 30;
-  const proRataBasic = round2(Math.max(0, input.proRataBasic));
-  const proRataGross = round2(Math.max(0, input.proRataGross));
-  const overtimeAmount = round2(Math.max(0, input.overtimeAmount));
-  const bonusAmount = round2(Math.max(0, input.bonusAmount));
-  const leaveEncashmentDays = round2(Math.max(0, input.leaveEncashmentDays));
-  const leaveEncashmentAmount = round2(Math.max(0, input.leaveEncashmentAmount));
-  const serviceBenefitAmount = round2(Math.max(0, input.serviceBenefitAmount));
-  const otherAddition = round2(Math.max(0, input.otherAddition));
-  const pfPayoutAmount = round2(Math.max(0, input.pfPayoutAmount ?? 0));
-  const attendanceDeduction = round2(Math.max(0, input.attendanceDeduction));
-  const loanRecoveryAmount = round2(Math.max(0, input.loanRecoveryAmount));
-  const taxDeduction = round2(Math.max(0, input.taxDeduction ?? 0));
-  const otherDeduction = round2(Math.max(0, input.otherDeduction));
-
-  const grossSettlement = round2(
-    proRataGross +
-      overtimeAmount +
-      bonusAmount +
-      leaveEncashmentAmount +
-      serviceBenefitAmount +
-      otherAddition +
-      pfPayoutAmount
-  );
-  const totalDeduction = round2(attendanceDeduction + loanRecoveryAmount + taxDeduction + otherDeduction);
-  const netPayable = round2(grossSettlement - totalDeduction);
-
   const finalize = Boolean(input.finalize);
   const status: SettlementStatus = finalize ? 'finalized' : 'draft';
   let loansSettled = false;
   let pfSettled = false;
   let employeeDeactivated = false;
   let savedId = input.id || 0;
+  let pfPayoutAmount = 0;
+  let loanRecoveryAmount = 0;
 
-  if (finalize) {
-    const otherFinalized = db
-      .prepare("SELECT id FROM employee_settlements WHERE employeeId = ? AND status = 'finalized' AND id != ? LIMIT 1")
-      .get(emp.employeeId, savedId) as {id: number} | undefined;
-    if (otherFinalized) {
-      throw new Error('A finalized Full & Final settlement already exists for this employee.');
-    }
-  }
-
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    if (finalize) {
+      const otherFinalized = db
+        .prepare("SELECT id FROM employee_settlements WHERE employeeId = ? AND status = 'finalized' AND id != ? LIMIT 1")
+        .get(emp.employeeId, savedId) as {id: number} | undefined;
+      if (otherFinalized) {
+        throw new Error('A finalized Full & Final settlement already exists for this employee.');
+      }
+    }
+
+    const preview = computeSettlementPreview(emp.employeeId, input.lastWorkingDay, leaveEncashmentDivisor);
+    const totalCalendarDays = getDaysInMonth(parsedLwd.year, parsedLwd.month);
+    const validated = validateSettlementAmounts(
+      {
+        workedDaysInMonth: input.workedDaysInMonth,
+        payableDaysInMonth: input.payableDaysInMonth,
+        proRataGross: input.proRataGross,
+        overtimeAmount: input.overtimeAmount,
+        bonusAmount: input.bonusAmount,
+        leaveEncashmentDays: input.leaveEncashmentDays,
+        leaveEncashmentDivisor,
+        leaveEncashmentAmount: input.leaveEncashmentAmount,
+        serviceBenefitAmount: input.serviceBenefitAmount,
+        otherAddition: input.otherAddition,
+        pfPayoutAmount: input.pfPayoutAmount ?? 0,
+        attendanceDeduction: input.attendanceDeduction,
+        loanRecoveryAmount: input.loanRecoveryAmount,
+        taxDeduction: input.taxDeduction ?? 0,
+        otherDeduction: input.otherDeduction,
+      },
+      {
+        basicSalary: emp.basicSalary,
+        fullMonthlyGross: calculateGrossSalary(emp),
+        totalCalendarDays,
+        outstandingLoanBalance: preview.outstandingLoanBalance,
+        pfTotalBalance: preview.pfTotalBalance ?? 0,
+      }
+    );
+    pfPayoutAmount = validated.pfPayoutAmount;
+    loanRecoveryAmount = validated.loanRecoveryAmount;
+
     if (savedId > 0) {
       const existing = getSettlementById(savedId);
       if (!existing) throw new Error('Settlement record not found.');
+      if (existing.employeeId !== emp.employeeId) {
+        throw new Error('Settlement record does not belong to this employee.');
+      }
       if (existing.status === 'finalized') {
         throw new Error('This settlement has already been finalized and cannot be edited.');
       }
@@ -737,25 +752,25 @@ export function saveSettlement(input: {
         input.separationType,
         input.lastWorkingDay,
         monthKey,
-        round2(Math.max(0, input.workedDaysInMonth)),
-        round2(Math.max(1, input.payableDaysInMonth)),
-        proRataBasic,
-        proRataGross,
-        overtimeAmount,
-        bonusAmount,
-        leaveEncashmentDays,
-        leaveEncashmentDivisor,
-        leaveEncashmentAmount,
-        serviceBenefitAmount,
-        otherAddition,
-        pfPayoutAmount,
-        attendanceDeduction,
-        loanRecoveryAmount,
-        taxDeduction,
-        otherDeduction,
-        grossSettlement,
-        totalDeduction,
-        netPayable,
+        validated.workedDaysInMonth,
+        validated.payableDaysInMonth,
+        validated.proRataBasic,
+        validated.proRataGross,
+        validated.overtimeAmount,
+        validated.bonusAmount,
+        validated.leaveEncashmentDays,
+        validated.leaveEncashmentDivisor,
+        validated.leaveEncashmentAmount,
+        validated.serviceBenefitAmount,
+        validated.otherAddition,
+        validated.pfPayoutAmount,
+        validated.attendanceDeduction,
+        validated.loanRecoveryAmount,
+        validated.taxDeduction,
+        validated.otherDeduction,
+        validated.grossSettlement,
+        validated.totalDeduction,
+        validated.netPayable,
         String(input.note || '').trim().slice(0, 400),
         status,
         finalize ? actor : '',
@@ -786,25 +801,25 @@ export function saveSettlement(input: {
           input.separationType,
           input.lastWorkingDay,
           monthKey,
-          round2(Math.max(0, input.workedDaysInMonth)),
-          round2(Math.max(1, input.payableDaysInMonth)),
-          proRataBasic,
-          proRataGross,
-          overtimeAmount,
-          bonusAmount,
-          leaveEncashmentDays,
-          leaveEncashmentDivisor,
-          leaveEncashmentAmount,
-          serviceBenefitAmount,
-          otherAddition,
-          pfPayoutAmount,
-          attendanceDeduction,
-          loanRecoveryAmount,
-          taxDeduction,
-          otherDeduction,
-          grossSettlement,
-          totalDeduction,
-          netPayable,
+          validated.workedDaysInMonth,
+          validated.payableDaysInMonth,
+          validated.proRataBasic,
+          validated.proRataGross,
+          validated.overtimeAmount,
+          validated.bonusAmount,
+          validated.leaveEncashmentDays,
+          validated.leaveEncashmentDivisor,
+          validated.leaveEncashmentAmount,
+          validated.serviceBenefitAmount,
+          validated.otherAddition,
+          validated.pfPayoutAmount,
+          validated.attendanceDeduction,
+          validated.loanRecoveryAmount,
+          validated.taxDeduction,
+          validated.otherDeduction,
+          validated.grossSettlement,
+          validated.totalDeduction,
+          validated.netPayable,
           String(input.note || '').trim().slice(0, 400),
           status,
           finalize ? actor : '',
@@ -821,7 +836,7 @@ export function saveSettlement(input: {
         let remainingToApply = loanRecoveryAmount;
         const loanRows = db
           .prepare(
-            `SELECT id, employeeId, principalAmount, paidAmount, status
+            `SELECT id, employeeId, principalAmount, COALESCE(totalPayableAmount, 0) AS totalPayableAmount, paidAmount, status
              FROM employee_loans
              WHERE employeeId = ? AND status IN ('active', 'paused')
              ORDER BY id ASC`
@@ -830,13 +845,18 @@ export function saveSettlement(input: {
             id: number;
             employeeId: string;
             principalAmount: number;
+            totalPayableAmount: number;
             paidAmount: number;
             status: string;
           }>;
 
         for (const lr of loanRows) {
           if (remainingToApply <= 0.005) break;
-          const owed = round2(Math.max(0, Number(lr.principalAmount) - Number(lr.paidAmount)));
+          const totalPayable =
+            Number(lr.totalPayableAmount) > 0
+              ? Math.max(Number(lr.principalAmount), Number(lr.totalPayableAmount))
+              : Number(lr.principalAmount);
+          const owed = round2(Math.max(0, totalPayable - Number(lr.paidAmount)));
           if (owed <= 0) continue;
           const payAmt = round2(Math.min(owed, remainingToApply));
           db.prepare(
@@ -860,7 +880,16 @@ export function saveSettlement(input: {
 
       if (input.settlePf !== false && pfPayoutAmount > 0) {
         const pfBal = getEmployeePfBalance(emp.employeeId);
+        if (pfPayoutAmount > pfBal.totalBalance + 0.01) {
+          throw new Error(
+            `PF payout (${pfPayoutAmount.toFixed(2)}) exceeds available PF balance (${pfBal.totalBalance.toFixed(2)}).`
+          );
+        }
         if (pfBal.totalBalance > 0) {
+          const payout = round2(Math.min(pfPayoutAmount, pfBal.totalBalance));
+          const empRatio = pfBal.employeeShare / pfBal.totalBalance;
+          const empDed = round2(Math.min(pfBal.employeeShare, payout * empRatio));
+          const erDed = round2(Math.min(pfBal.employerShare, payout - empDed));
           db.prepare(
             `INSERT INTO pf_ledger (
               monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt
@@ -868,8 +897,8 @@ export function saveSettlement(input: {
           ).run(
             monthKey,
             emp.employeeId,
-            -pfBal.employeeShare,
-            -pfBal.employerShare,
+            empDed > 0 ? -empDed : 0,
+            erDed > 0 ? -erDed : 0,
             `PF Payout in Final Settlement #${savedId}`,
             actor,
             now

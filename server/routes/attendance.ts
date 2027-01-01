@@ -7,14 +7,22 @@ import {
   requireReauth,
   type AuthenticatedRequest,
 } from '../auth.ts';
-import {isValidMonthKey, sanitizeString} from '../httpHelpers.ts';
+import {
+  getEmployeeVisibilityForUser,
+  isValidMonthKey,
+  redactEmployeeByPermissions,
+  sanitizeString,
+} from '../httpHelpers.ts';
 import {
   addAuditLog,
   bumpDataRevision,
   clearFutureAttendance,
   db,
+  getEmployeeByEmployeeId,
+  getEmployeeMonthRosterEntries,
   getMonthRosterEntries,
   getOrCreateMonthConfig,
+  listAttendancePaged,
   listEmployees,
   listShifts,
   syncAttendanceCompOffCredit,
@@ -126,8 +134,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       const [yStr, mStr] = monthKey.split('-');
       const year = Number(yStr);
       const month = Number(mStr);
-      const allEmps = listEmployees();
-      const emp = allEmps.find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -149,6 +156,26 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       const existingRow = db
         .prepare('SELECT status, inTime, outTime, COALESCE(compOffDays, 0) as compOffDays FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ?')
         .get(monthKey, employeeId, day) as {status: AttendanceStatus; inTime: string; outTime: string; compOffDays: number} | undefined;
+      const shifts = listShifts();
+      const shiftById = new Map<number, ShiftDefinition>();
+      shifts.forEach((s) => shiftById.set(s.id, s));
+      const roster = getEmployeeMonthRosterEntries(monthKey, employeeId);
+      const rosterEntry = roster.find((r) => r.day === day);
+      isRosterWeeklyOff = Boolean(rosterEntry?.isWeeklyOff);
+
+      const resolvedDayRoster =
+        Number.isInteger(year) && Number.isInteger(month)
+          ? resolveEmployeeDayRoster({
+              year,
+              month,
+              day,
+              employee: emp,
+              monthWeeklyHolidays: getOrCreateMonthConfig(year, month).weeklyHolidays,
+              rosterEntry,
+              shiftById,
+            })
+          : null;
+
       if (!canManageAttendance) {
         // Overtime-only user: keep existing attendance status, punch times & comp-off credit intact
         if (existingRow) {
@@ -156,12 +183,17 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           inTime = existingRow.inTime || '';
           outTime = existingRow.outTime || '';
           compOffDays = Number(existingRow.compOffDays) || 0;
-        } else if (status !== 'P' && status !== 'W') {
-          res.status(403).json({
-            error: msg('হাজিরার স্ট্যাটাস পরিবর্তনের অনুমতি আপনার রোলে নেই।', 'Your role cannot modify attendance status.'),
-          });
-          return;
         } else {
+          if ((status !== 'P' && status !== 'W') || inTime || outTime || compOffDays > 0) {
+            res.status(403).json({
+              error: msg('হাজিরার স্ট্যাটাস, পাঞ্চ টাইম বা কম্প-অফ পরিবর্তনের অনুমতি আপনার রোলে নেই।', 'Your role cannot modify attendance status, punch times, or comp-off credits.'),
+            });
+            return;
+          }
+          // Force authoritative roster day type when creating an OT-only cell
+          status = resolvedDayRoster?.isWeeklyOff ? 'W' : 'P';
+          inTime = '';
+          outTime = '';
           compOffDays = 0;
         }
       }
@@ -174,13 +206,6 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         holidayOtHours = 0;
       }
 
-      const shifts = listShifts();
-      const shiftById = new Map<number, ShiftDefinition>();
-      shifts.forEach((s) => shiftById.set(s.id, s));
-      const roster = getMonthRosterEntries(monthKey).filter((r) => r.employeeId === employeeId);
-      const rosterEntry = roster.find((r) => r.day === day);
-      isRosterWeeklyOff = Boolean(rosterEntry?.isWeeklyOff);
-
       let lateMinutes = 0;
       if (status === 'A') {
         inTime = '';
@@ -189,22 +214,12 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         regularOtHours = 0;
         holidayOtHours = 0;
         compOffDays = 0;
-      } else if (Number.isInteger(year) && Number.isInteger(month)) {
-        const cfg = getOrCreateMonthConfig(year, month);
-        const resolved = resolveEmployeeDayRoster({
-          year,
-          month,
-          day,
-          employee: emp,
-          monthWeeklyHolidays: cfg.weeklyHolidays,
-          rosterEntry,
-          shiftById,
-        });
-        if (resolved.isWeeklyOff && rosterEntry?.isWeeklyOff) {
+      } else if (resolvedDayRoster) {
+        if (resolvedDayRoster.isWeeklyOff && rosterEntry?.isWeeklyOff) {
           isRosterWeeklyOff = true;
         }
         const effectiveShift =
-          resolved.shift ||
+          resolvedDayRoster.shift ||
           ((status === 'P' || status === 'H') && emp.defaultShiftId != null
             ? shiftById.get(emp.defaultShiftId) || null
             : null);
@@ -279,11 +294,11 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         holidayOtHours?: unknown;
       }>;
 
-      if (!monthKey || !Number.isInteger(day) || day < 1 || day > 31) {
+      if (!isValidMonthKey(monthKey) || !Number.isInteger(day) || day < 1 || day > 31) {
         res.status(400).json({error: msg('সঠিক মাস ও তারিখ নির্বাচন করুন।', 'Select a valid month and day.')});
         return;
       }
-      if (!Array.isArray(entries) || entries.length === 0 || entries.length > 5000) {
+      if (!Array.isArray(entries) || entries.length === 0 || entries.length > 10000) {
         res.status(400).json({error: msg('সংরক্ষণের জন্য বৈধ ইন-আউট শীট এন্ট্রি প্রদান করুন।', 'Provide valid in-out time sheet entries to save.')});
         return;
       }
@@ -389,6 +404,9 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         });
       }
 
+      const existingCompOffStmt = db.prepare(
+        'SELECT COALESCE(compOffDays, 0) as compOffDays FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ?'
+      );
       const upsertStmt = db.prepare(
         `INSERT INTO attendance (
            monthKey, employeeId, day, status, regularOtHours, holidayOtHours, inTime, outTime, lateMinutes, compOffDays
@@ -401,42 +419,59 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
            inTime = excluded.inTime,
            outTime = excluded.outTime,
            lateMinutes = excluded.lateMinutes,
-           compOffDays = 0`
+           compOffDays = CASE
+             WHEN excluded.status IN ('W', 'G') THEN attendance.compOffDays
+             ELSE 0
+           END`
       );
 
       db.exec('BEGIN');
       try {
         for (const row of sanitizedRows) {
+          const prev = existingCompOffStmt.get(monthKey, row.employeeId, day) as
+            | {compOffDays: number}
+            | undefined;
+          const prevCompOff = Number(prev?.compOffDays) || 0;
+          const preserveCompOff = (row.status === 'W' || row.status === 'G') && prevCompOff > 0;
+          const effectiveRegOt = preserveCompOff ? 0 : row.regularOtHours;
+          const effectiveHolOt = preserveCompOff ? 0 : row.holidayOtHours;
+
           upsertStmt.run(
             monthKey,
             row.employeeId,
             day,
             row.status,
-            row.regularOtHours,
-            row.holidayOtHours,
+            effectiveRegOt,
+            effectiveHolOt,
             row.inTime,
             row.outTime,
             row.lateMinutes
           );
-          syncAttendanceCompOffCredit({
-            monthKey,
-            employeeId: row.employeeId,
-            day,
-            status: row.status,
-            compOffDays: 0,
-          });
+          if (!preserveCompOff) {
+            syncAttendanceCompOffCredit({
+              monthKey,
+              employeeId: row.employeeId,
+              day,
+              status: row.status,
+              compOffDays: 0,
+            });
+          }
         }
 
         if (nightShiftIds.size > 0) {
+          const nightRosterEmpIds = new Set<string>();
+          for (const r of monthRoster) {
+            if (r.shiftId != null && nightShiftIds.has(r.shiftId)) {
+              nightRosterEmpIds.add(r.employeeId);
+            }
+          }
           const affectedNightIds = sanitizedRows
             .map((r) => r.employeeId)
             .filter((eid) => {
               const emp = empById.get(eid);
               return (
                 (emp?.defaultShiftId != null && nightShiftIds.has(emp.defaultShiftId)) ||
-                monthRoster.some(
-                  (r) => r.employeeId === eid && r.shiftId != null && nightShiftIds.has(r.shiftId)
-                )
+                nightRosterEmpIds.has(eid)
               );
             });
           if (affectedNightIds.length > 0) {
@@ -454,7 +489,8 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           msg(
             `${monthKey}-${String(day).padStart(2, '0')} তারিখের ${sanitizedRows.length} জন কর্মীর ইন-আউট টাইম শীট আপডেট করা হয়েছে`,
             `Updated daily in-out time sheet for ${sanitizedRows.length} employees on ${monthKey}-${String(day).padStart(2, '0')}`
-          )
+          ),
+          req.authUser?.username || ''
         );
         refreshMonthHashIfUnlocked(monthKey);
         db.exec('COMMIT');
@@ -479,6 +515,13 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     try {
       const conflictMode =
         req.body?.conflictMode === 'skip_existing' ? 'skip_existing' : 'overwrite';
+      const deferHashRefresh = req.body?.deferHashRefresh === true;
+      const summaryUpdatedTotal = Number.isFinite(Number(req.body?.summaryUpdatedTotal))
+        ? Math.max(0, Math.floor(Number(req.body.summaryUpdatedTotal)))
+        : null;
+      const summarySkippedTotal = Number.isFinite(Number(req.body?.summarySkippedTotal))
+        ? Math.max(0, Math.floor(Number(req.body.summarySkippedTotal)))
+        : null;
       const items = req.body.items as Array<{
         date?: unknown;
         monthKey?: unknown;
@@ -552,7 +595,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         }
 
         const mkMatch = /^(\d{4})-(\d{2})$/.exec(monthKey);
-        if (!mkMatch || !Number.isInteger(day) || day < 1 || day > 31) {
+        if (!mkMatch || !isValidMonthKey(monthKey) || !Number.isInteger(day) || day < 1 || day > 31) {
           res.status(400).json({
             error: msg(`${employeeId} এর জন্য সঠিক মাস ও তারিখ (১-৩১) আবশ্যক।`, `Valid month and day (1-31) required for ${employeeId}.`),
           });
@@ -683,6 +726,9 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         });
       }
 
+      const existingCompOffStmt = db.prepare(
+        'SELECT COALESCE(compOffDays, 0) as compOffDays FROM attendance WHERE monthKey = ? AND employeeId = ? AND day = ?'
+      );
       const upsertStmt = db.prepare(
         conflictMode === 'skip_existing'
           ? `INSERT INTO attendance (
@@ -701,7 +747,10 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
                inTime = excluded.inTime,
                outTime = excluded.outTime,
                lateMinutes = excluded.lateMinutes,
-               compOffDays = 0`
+               compOffDays = CASE
+                 WHEN excluded.status IN ('W', 'G') THEN attendance.compOffDays
+                 ELSE 0
+               END`
       );
 
       let updatedCount = 0;
@@ -712,13 +761,27 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       db.exec('BEGIN');
       try {
         for (const row of sanitizedRows) {
+          const prev =
+            conflictMode !== 'skip_existing'
+              ? (existingCompOffStmt.get(row.monthKey, row.employeeId, row.day) as
+                  | {compOffDays: number}
+                  | undefined)
+              : undefined;
+          const prevCompOff = Number(prev?.compOffDays) || 0;
+          const preserveCompOff =
+            conflictMode !== 'skip_existing' &&
+            (row.status === 'W' || row.status === 'G') &&
+            prevCompOff > 0;
+          const effectiveRegOt = preserveCompOff ? 0 : row.regularOtHours;
+          const effectiveHolOt = preserveCompOff ? 0 : row.holidayOtHours;
+
           const result = upsertStmt.run(
             row.monthKey,
             row.employeeId,
             row.day,
             row.status,
-            row.regularOtHours,
-            row.holidayOtHours,
+            effectiveRegOt,
+            effectiveHolOt,
             row.inTime,
             row.outTime,
             row.lateMinutes
@@ -727,7 +790,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           if (changed > 0) {
             updatedCount += 1;
             updatedByMonth.set(row.monthKey, (updatedByMonth.get(row.monthKey) || 0) + 1);
-            if (conflictMode !== 'skip_existing') {
+            if (conflictMode !== 'skip_existing' && !preserveCompOff) {
               syncAttendanceCompOffCredit({
                 monthKey: row.monthKey,
                 employeeId: row.employeeId,
@@ -754,24 +817,26 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
               employeeIds: Array.from(nightSet),
             });
           }
-          const mkUpdated = updatedByMonth.get(mk) || 0;
-          const mkSkipped = skippedByMonth.get(mk) || 0;
-          addAuditLog(
-            mk,
-            'EXCEL_ATTENDANCE_IMPORT',
-            mkSkipped > 0
-              ? msg(
-                  `${mk} মাসে Excel/CSV থেকে ${mkUpdated}টি হাজিরা সংরক্ষণ ও ${mkSkipped}টি বিদ্যমান এন্ট্রি অপরিবর্তিত রাখা হয়েছে`,
-                  `Imported ${mkUpdated} attendance rows from Excel/CSV for ${mk} (${mkSkipped} existing kept)`
-                )
-              : msg(
-                  `${mk} মাসে Excel/CSV থেকে ${mkUpdated}টি হাজিরা এন্ট্রি ইমপোর্ট করা হয়েছে`,
-                  `Imported ${mkUpdated} attendance entries from Excel/CSV for ${mk}`
-                )
-          );
-          refreshMonthHashIfUnlocked(mk);
+          if (!deferHashRefresh) {
+            const mkUpdated = summaryUpdatedTotal ?? (updatedByMonth.get(mk) || 0);
+            const mkSkipped = summarySkippedTotal ?? (skippedByMonth.get(mk) || 0);
+            addAuditLog(
+              mk,
+              'EXCEL_ATTENDANCE_IMPORT',
+              mkSkipped > 0
+                ? msg(
+                    `${mk} মাসে Excel/CSV থেকে ${mkUpdated}টি হাজিরা সংরক্ষণ ও ${mkSkipped}টি বিদ্যমান এন্ট্রি অপরিবর্তিত রাখা হয়েছে`,
+                    `Imported ${mkUpdated} attendance rows from Excel/CSV for ${mk} (${mkSkipped} existing kept)`
+                  )
+                : msg(
+                    `${mk} মাসে Excel/CSV থেকে ${mkUpdated}টি হাজিরা এন্ট্রি ইমপোর্ট করা হয়েছে`,
+                    `Imported ${mkUpdated} attendance entries from Excel/CSV for ${mk}`
+                  ),
+              req.authUser?.username || ''
+            );
+            refreshMonthHashIfUnlocked(mk);
+          }
         }
-
         db.exec('COMMIT');
       } catch (e) {
         db.exec('ROLLBACK');
@@ -800,7 +865,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         ? req.body.employeeIds.map((x: unknown) => sanitizeString(x, 40)).filter(Boolean)
         : [];
 
-      if (!monthKey || !Number.isInteger(day) || day < 1 || day > 31 || !VALID_ATTENDANCE_STATUSES.has(status)) {
+      if (!isValidMonthKey(monthKey) || !Number.isInteger(day) || day < 1 || day > 31 || !VALID_ATTENDANCE_STATUSES.has(status)) {
         res.status(400).json({error: msg('অবৈধ তারিখ বা হাজিরা স্ট্যাটাস।', 'Invalid date or attendance status.')});
         return;
       }
@@ -818,7 +883,11 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       if (employeeIds.length > 0) {
         for (const eid of employeeIds) {
           const emp = empById.get(eid);
-          if (emp && !assertDepartmentAccess(req, res, emp.department)) return;
+          if (!emp) {
+            res.status(404).json({error: msg(`কর্মী খুঁজে পাওয়া যায়নি: ${eid}`, `Employee not found: ${eid}`)});
+            return;
+          }
+          if (!assertDepartmentAccess(req, res, emp.department)) return;
         }
       }
 
@@ -903,11 +972,17 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           const nightShiftIds = new Set(shifts.filter((s) => s.isNightShift).map((s) => s.id));
           if (nightShiftIds.size > 0) {
             const roster = getMonthRosterEntries(monthKey);
+            const nightRosterEmpIds = new Set<string>();
+            for (const r of roster) {
+              if (r.shiftId != null && nightShiftIds.has(r.shiftId)) {
+                nightRosterEmpIds.add(r.employeeId);
+              }
+            }
             const nightTargetIds = targets.filter((eid) => {
               const emp = empById.get(eid);
               return (
                 (emp?.defaultShiftId != null && nightShiftIds.has(emp.defaultShiftId)) ||
-                roster.some((r) => r.employeeId === eid && r.shiftId != null && nightShiftIds.has(r.shiftId))
+                nightRosterEmpIds.has(eid)
               );
             });
             if (nightTargetIds.length > 0) {
@@ -956,7 +1031,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
 
       const cfg = getOrCreateMonthConfig(year, month);
       const totalDays = getDaysInMonth(year, month);
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -966,7 +1041,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       const shifts = listShifts();
       const shiftById = new Map<number, ShiftDefinition>();
       shifts.forEach((s) => shiftById.set(s.id, s));
-      const empRoster = getMonthRosterEntries(monthKey).filter((r) => r.employeeId === employeeId);
+      const empRoster = getEmployeeMonthRosterEntries(monthKey, employeeId);
       const rosterByDay = new Map<number, RosterEntry>();
       empRoster.forEach((r) => rosterByDay.set(r.day, r));
 
@@ -1043,10 +1118,14 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       const y = Number(year) || now.getFullYear();
       const m = Number(month) || now.getMonth() + 1;
       const monthKey = getMonthKey(y, m);
+      if (!isValidMonthKey(monthKey)) {
+        res.status(400).json({error: msg('অবৈধ মাস বা বছর।', 'Invalid month or year.')});
+        return;
+      }
 
       const unlockCheck = checkMonthUnlocked(monthKey);
       if (!unlockCheck.ok) {
-        res.status(403).json({error: unlockCheck.message});
+        res.status(423).json({error: unlockCheck.message});
         return;
       }
 
@@ -1091,6 +1170,14 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       const monthKey = sanitizeString(req.body.monthKey, 10);
       const conflictPolicy =
         req.body.conflictPolicy === 'fill_missing' ? 'fill_missing' : 'overwrite';
+      const deferHashRefresh = req.body?.deferHashRefresh === true;
+      const compactResponse = req.body?.compactResponse === true || deferHashRefresh;
+      const summaryUpdatedTotal = Number.isFinite(Number(req.body?.summaryUpdatedTotal))
+        ? Math.max(0, Math.floor(Number(req.body.summaryUpdatedTotal)))
+        : null;
+      const summarySkippedTotal = Number.isFinite(Number(req.body?.summarySkippedTotal))
+        ? Math.max(0, Math.floor(Number(req.body.summarySkippedTotal)))
+        : null;
       const summaries = req.body.summaries as Array<{
         employeeId?: unknown;
         date?: unknown;
@@ -1098,8 +1185,12 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         outTime?: unknown;
       }>;
 
-      if (!monthKey || !Array.isArray(summaries) || summaries.length === 0) {
+      if (!isValidMonthKey(monthKey) || !Array.isArray(summaries) || summaries.length === 0) {
         res.status(400).json({error: msg('সঠিক মাস ও পাঞ্চ সামারি ডাটা প্রদান করুন।', 'Provide a valid month and punch summary data.')});
+        return;
+      }
+      if (summaries.length > 20000) {
+        res.status(400).json({error: msg('একবারে সর্বোচ্চ ২০,০০০টি পাঞ্চ রেকর্ড ইমপোর্ট করা যাবে।', 'Maximum 20,000 punch summary records per import.')});
         return;
       }
 
@@ -1136,8 +1227,12 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
 
       const monthRoster = getMonthRosterEntries(monthKey);
       const rosterByEmpDay = new Map<string, RosterEntry>();
+      const nightRosterEmpIds = new Set<string>();
       monthRoster.forEach((r) => {
         rosterByEmpDay.set(`${r.employeeId}_${r.day}`, r);
+        if (r.shiftId != null && nightShiftIds.has(r.shiftId)) {
+          nightRosterEmpIds.add(r.employeeId);
+        }
       });
 
       const existingRows = db
@@ -1257,7 +1352,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
             const emp = empMap.get(eid);
             return (
               (emp?.defaultShiftId != null && nightShiftIds.has(emp.defaultShiftId)) ||
-              monthRoster.some((r) => r.employeeId === eid && r.shiftId != null && nightShiftIds.has(r.shiftId))
+              nightRosterEmpIds.has(eid)
             );
           });
           if (nightTargetIds.length > 0) {
@@ -1269,21 +1364,34 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           }
         }
 
-        addAuditLog(
-          monthKey,
-          'BIOMETRIC_PUNCH_IMPORT',
-          msg(
-            `${monthKey} মাসে বায়োমেট্রিক পাঞ্চ মেশিন থেকে ${updatedCount}টি হাজিরা রেকর্ড ইমপোর্ট করা হয়েছে${skippedCount > 0 ? ` (${skippedCount}টি বিদ্যমান রেকর্ড অপরিবর্তিত)` : ''}`,
-            `Imported ${updatedCount} attendance records from biometric punch machine for ${monthKey}${skippedCount > 0 ? ` (${skippedCount} existing skipped)` : ''}`
-          )
-        );
-        refreshMonthHashIfUnlocked(monthKey);
+        if (!deferHashRefresh) {
+          const logUpdated = summaryUpdatedTotal ?? updatedCount;
+          const logSkipped = summarySkippedTotal ?? skippedCount;
+          addAuditLog(
+            monthKey,
+            'BIOMETRIC_PUNCH_IMPORT',
+            msg(
+              `${monthKey} মাসে বায়োমেট্রিক পাঞ্চ মেশিন থেকে ${logUpdated}টি হাজিরা রেকর্ড ইমপোর্ট করা হয়েছে${logSkipped > 0 ? ` (${logSkipped}টি বিদ্যমান রেকর্ড অপরিবর্তিত)` : ''}`,
+              `Imported ${logUpdated} attendance records from biometric punch machine for ${monthKey}${logSkipped > 0 ? ` (${logSkipped} existing skipped)` : ''}`
+            ),
+            req.authUser?.username || ''
+          );
+          refreshMonthHashIfUnlocked(monthKey);
+        }
         db.exec('COMMIT');
       } catch (e) {
         db.exec('ROLLBACK');
         throw e;
       }
 
+      if (compactResponse) {
+        res.json({
+          updatedCount,
+          skippedCount,
+          deferred: deferHashRefresh,
+        });
+        return;
+      }
       res.json({
         updatedCount,
         skippedCount,
@@ -1363,6 +1471,53 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       res.status(400).json({
         error: err instanceof Error ? err.message : msg('মাসের রেকর্ড মুছে ফেলা যায়নি।', 'Failed to clear month records.'),
       });
+    }
+  });
+
+  app.get('/api/attendance/paged', (req: AuthenticatedRequest, res) => {
+    try {
+      const now = new Date();
+      const year = Math.min(2100, Math.max(2000, Number(req.query.year) || now.getFullYear()));
+      const month = Math.min(12, Math.max(1, Number(req.query.month) || now.getMonth() + 1));
+      const monthKey = getMonthKey(year, month);
+      const rawPageSize = String(req.query.pageSize || '25').trim().toLowerCase();
+      const pageSize: number | 'all' = rawPageSize === 'all' ? 'all' : Number(rawPageSize);
+      const page = Number(req.query.page) || 1;
+      const search = sanitizeString(req.query.search, 120);
+      const department = sanitizeString(req.query.department, 80);
+      const section = sanitizeString(req.query.section, 80);
+      const designation = sanitizeString(req.query.designation, 80);
+      const category = sanitizeString(req.query.category, 20);
+      const shift = sanitizeString(req.query.shift, 24);
+      const condition = sanitizeString(req.query.condition, 24);
+
+      const allowedDepartments = getAllowedDepartmentSet(req.authUser);
+      const empVisibility = getEmployeeVisibilityForUser(req.authUser);
+      const result = listAttendancePaged({
+        monthKey,
+        page,
+        pageSize,
+        search,
+        department,
+        section,
+        designation,
+        category,
+        shift,
+        condition,
+        allowedDepartments,
+      });
+
+      res.json({
+        employees: result.employees.map((e) => redactEmployeeByPermissions(e, empVisibility)),
+        attendance: result.attendance,
+        rosterEntries: result.rosterEntries,
+        total: result.total,
+        page: result.page,
+        pageSize: result.pageSize,
+        totalPages: result.totalPages,
+      });
+    } catch {
+      res.status(500).json({error: msg('হাজিরা ডাটা লোড করা যায়নি।', 'Failed to load attendance data.')});
     }
   });
 }

@@ -11,9 +11,9 @@ import {
   Sliders,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
-import {usePagination} from '../hooks/usePagination';
+import type {PageSizeOption} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {
@@ -166,6 +166,16 @@ export default function RosterPanel({
     return map;
   }, [rosterEntries]);
 
+  const rosterByEmp = useMemo(() => {
+    const map = new Map<string, RosterEntry[]>();
+    for (const r of rosterEntries) {
+      const list = map.get(r.employeeId);
+      if (list) list.push(r);
+      else map.set(r.employeeId, [r]);
+    }
+    return map;
+  }, [rosterEntries]);
+
   const attendanceByEmp = useMemo(() => {
     const map = new Map<string, AttendanceRecord[]>();
     for (const rec of attendance) {
@@ -176,11 +186,136 @@ export default function RosterPanel({
     return map;
   }, [attendance]);
 
+  const [debouncedSearch, setDebouncedSearch] = useState(() => (initialSearch || '').trim());
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(25);
+  const [serverEmployees, setServerEmployees] = useState<Employee[]>(() =>
+    employees.filter((e) => e.status === 'Active').slice(0, 25)
+  );
+  const [serverRosterEntries, setServerRosterEntries] = useState<RosterEntry[] | null>(null);
+  const [serverAttendance, setServerAttendance] = useState<AttendanceRecord[] | null>(null);
+  const [serverTotal, setServerTotal] = useState<number>(() =>
+    employees.filter((e) => e.status === 'Active').length
+  );
+  const [serverTotalPages, setServerTotalPages] = useState<number>(() =>
+    Math.max(1, Math.ceil(employees.filter((e) => e.status === 'Active').length / 25))
+  );
+  const [serverDepartments, setServerDepartments] = useState<string[]>([]);
+  const [isLoadingPage, setIsLoadingPage] = useState<boolean>(false);
+  const rosterAbortRef = useRef<AbortController | null>(null);
+  const rosterReqSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const rosterResetKey = `${monthConfig.monthKey}|${viewMode}|${selectedWeek}|${debouncedSearch}|${deptFilter}|${shiftFilter}`;
+  const prevResetKeyRef = useRef<string>(rosterResetKey);
+  useEffect(() => {
+    if (prevResetKeyRef.current !== rosterResetKey) {
+      prevResetKeyRef.current = rosterResetKey;
+      setPage(1);
+    }
+  }, [rosterResetKey]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    rosterAbortRef.current?.abort();
+    rosterAbortRef.current = controller;
+    const seq = ++rosterReqSeqRef.current;
+
+    const params = new URLSearchParams({
+      year: String(monthConfig.year),
+      month: String(monthConfig.month),
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (deptFilter !== 'ALL') params.set('department', deptFilter);
+    if (shiftFilter !== 'ALL') params.set('shift', shiftFilter);
+
+    setIsLoadingPage(true);
+    apiFetch(`/api/roster/paged?${params.toString()}`, {signal: controller.signal})
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          employees: Employee[];
+          rosterEntries: RosterEntry[];
+          attendance: AttendanceRecord[];
+          total: number;
+          page: number;
+          totalPages: number;
+          departments?: string[];
+        };
+        if (seq !== rosterReqSeqRef.current) return;
+        setServerEmployees(Array.isArray(data.employees) ? data.employees : []);
+        setServerRosterEntries(Array.isArray(data.rosterEntries) ? data.rosterEntries : []);
+        setServerAttendance(Array.isArray(data.attendance) ? data.attendance : []);
+        setServerTotal(Number(data.total) || 0);
+        setServerTotalPages(Math.max(1, Number(data.totalPages) || 1));
+        if (Array.isArray(data.departments)) setServerDepartments(data.departments);
+        if (typeof data.page === 'number' && data.page !== page) setPage(data.page);
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      })
+      .finally(() => {
+        if (seq === rosterReqSeqRef.current) setIsLoadingPage(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    monthConfig.year,
+    monthConfig.month,
+    page,
+    pageSize,
+    debouncedSearch,
+    deptFilter,
+    shiftFilter,
+    employees,
+    rosterEntries,
+    attendance,
+  ]);
+
+  const activeRosterSource = serverRosterEntries ?? rosterEntries;
+  const activeAttendanceSource = serverAttendance ?? attendance;
+
+  const pagedRosterByEmpDay = useMemo(() => {
+    const map = new Map<string, RosterEntry>();
+    for (const r of activeRosterSource) {
+      map.set(`${r.employeeId}__${r.day}`, r);
+    }
+    return map;
+  }, [activeRosterSource]);
+
+  const pagedRosterByEmp = useMemo(() => {
+    const map = new Map<string, RosterEntry[]>();
+    for (const r of activeRosterSource) {
+      const list = map.get(r.employeeId);
+      if (list) list.push(r);
+      else map.set(r.employeeId, [r]);
+    }
+    return map;
+  }, [activeRosterSource]);
+
+  const pagedAttendanceByEmp = useMemo(() => {
+    const map = new Map<string, AttendanceRecord[]>();
+    for (const rec of activeAttendanceSource) {
+      const list = map.get(rec.employeeId);
+      if (list) list.push(rec);
+      else map.set(rec.employeeId, [rec]);
+    }
+    return map;
+  }, [activeAttendanceSource]);
+
   const departments = useMemo(() => {
-    const s = new Set<string>();
+    const s = new Set<string>(serverDepartments);
     employees.forEach((e) => s.add(e.department));
     return Array.from(s);
-  }, [employees]);
+  }, [serverDepartments, employees]);
 
   const visibleEmployees = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -205,17 +340,39 @@ export default function RosterPanel({
   }, [employees, search, deptFilter, shiftFilter]);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
-  const rosterResetKey = `${monthConfig.monthKey}|${viewMode}|${selectedWeek}|${search}|${deptFilter}|${shiftFilter}`;
-  const rosterPagination = usePagination(visibleEmployees, {
-    resetKey: rosterResetKey,
-    scrollContainerRef: tableScrollRef,
-  });
+
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.min(Math.max(1, nextPage), serverTotalPages);
+      setPage(clamped);
+      if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+        tableScrollRef.current.scrollTop = 0;
+      }
+    },
+    [serverTotalPages]
+  );
+
+  const handlePageSizeChange = useCallback((nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    setPage(1);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  const startIndex = serverTotal === 0 || pageSize === 'all' ? 0 : (page - 1) * pageSize;
+  const endIndex =
+    serverTotal === 0
+      ? 0
+      : pageSize === 'all'
+        ? serverTotal
+        : Math.min(serverTotal, startIndex + serverEmployees.length);
 
   const totalNightSummary = useMemo(() => {
     let totalNightShifts = 0;
     let totalNightAllowance = 0;
     for (const emp of visibleEmployees) {
-      const empRoster = rosterEntries.filter((r) => r.employeeId === emp.employeeId);
+      const empRoster = rosterByEmp.get(emp.employeeId) || [];
       const summary = calculateEmployeeRosterNightSummary({
         employee: emp,
         config: monthConfig,
@@ -230,7 +387,7 @@ export default function RosterPanel({
       totalNightShifts: Math.round(totalNightShifts * 100) / 100,
       totalNightAllowance: Math.round(totalNightAllowance * 100) / 100,
     };
-  }, [visibleEmployees, rosterEntries, monthConfig, attendanceByEmp, shifts]);
+  }, [visibleEmployees, rosterByEmp, monthConfig, attendanceByEmp, shifts]);
 
   const handleCellClick = async (emp: Employee, day: number) => {
     setErrorMsg('');
@@ -254,7 +411,7 @@ export default function RosterPanel({
       day,
       employee: emp,
       monthWeeklyHolidays: monthConfig.weeklyHolidays,
-      rosterEntry: rosterByEmpDay.get(`${emp.employeeId}__${day}`),
+      rosterEntry: pagedRosterByEmpDay.get(`${emp.employeeId}__${day}`),
       shiftById,
     });
 
@@ -390,7 +547,22 @@ export default function RosterPanel({
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const targetEmpIds = visibleEmployees.map((e) => e.employeeId);
+      let targetEmpIds = visibleEmployees.map((e) => e.employeeId);
+      const idParams = new URLSearchParams({
+        year: String(monthConfig.year),
+        month: String(monthConfig.month),
+        idsOnly: '1',
+      });
+      if (debouncedSearch) idParams.set('search', debouncedSearch);
+      if (deptFilter !== 'ALL') idParams.set('department', deptFilter);
+      if (shiftFilter !== 'ALL') idParams.set('shift', shiftFilter);
+      const idRes = await apiFetch(`/api/roster/paged?${idParams.toString()}`);
+      if (idRes.ok) {
+        const idData = (await idRes.json()) as {employeeIds?: string[]};
+        if (Array.isArray(idData.employeeIds)) {
+          targetEmpIds = idData.employeeIds;
+        }
+      }
       const daysToApply =
         mode === 'assign_days'
           ? bulkScope === 'week' && activeWeek
@@ -890,7 +1062,7 @@ export default function RosterPanel({
 
       {/* Roster Grid */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        {visibleEmployees.length === 0 ? (
+        {serverTotal === 0 && !isLoadingPage ? (
           <div className="p-8 text-center text-sm text-slate-500">
             {isEn
               ? 'No active employees match the selected filters.'
@@ -932,14 +1104,14 @@ export default function RosterPanel({
                   </th>
                 </tr>
               </thead>
-              <tbody className="[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0">
-                {rosterPagination.pagedItems.map((emp) => {
+              <tbody className={`[&_td]:border-b [&_td]:border-b-slate-100 [&_tr:last-child_td]:border-b-0 transition-opacity ${isLoadingPage ? 'opacity-70' : 'opacity-100'}`}>
+                {serverEmployees.map((emp) => {
                   const empShift = emp.defaultShiftId ? shiftById.get(emp.defaultShiftId) : null;
-                  const empRoster = rosterEntries.filter((r) => r.employeeId === emp.employeeId);
+                  const empRoster = pagedRosterByEmp.get(emp.employeeId) || [];
                   const summary = calculateEmployeeRosterNightSummary({
                     employee: emp,
                     config: monthConfig,
-                    attendanceList: attendanceByEmp.get(emp.employeeId) || [],
+                    attendanceList: pagedAttendanceByEmp.get(emp.employeeId) || [],
                     rosterEntries: empRoster,
                     shifts,
                   });
@@ -985,7 +1157,7 @@ export default function RosterPanel({
                           day: d,
                           employee: emp,
                           monthWeeklyHolidays: monthConfig.weeklyHolidays,
-                          rosterEntry: rosterByEmpDay.get(`${emp.employeeId}__${d}`),
+                          rosterEntry: pagedRosterByEmpDay.get(`${emp.employeeId}__${d}`),
                           shiftById,
                         });
                         const cellClass = resolved.isWeeklyOff
@@ -1045,17 +1217,17 @@ export default function RosterPanel({
             </table>
           </div>
         )}
-        {visibleEmployees.length > 0 && (
+        {serverTotal > 0 && (
           <div className="px-3 pb-3 sm:px-4 print:hidden">
             <TablePagination
-              page={rosterPagination.page}
-              pageSize={rosterPagination.pageSize}
-              totalItems={rosterPagination.totalItems}
-              totalPages={rosterPagination.totalPages}
-              startIndex={rosterPagination.startIndex}
-              endIndex={rosterPagination.endIndex}
-              onPageChange={rosterPagination.setPage}
-              onPageSizeChange={rosterPagination.setPageSize}
+              page={page}
+              pageSize={pageSize}
+              totalItems={serverTotal}
+              totalPages={serverTotalPages}
+              startIndex={startIndex}
+              endIndex={endIndex}
+              onPageChange={handlePageChange}
+              onPageSizeChange={handlePageSizeChange}
               isEn={isEn}
               className="mt-0"
             />

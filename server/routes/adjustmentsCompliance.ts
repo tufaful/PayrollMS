@@ -15,6 +15,7 @@ import {
   deleteTdsChallan,
   distributePfProfit,
   getPfEntryById,
+  getEmployeeByEmployeeId,
   getRecurringItemById,
   getSalaryArrearById,
   getTdsChallanById,
@@ -27,7 +28,11 @@ import {
   saveRecurringItem,
   saveTdsChallan,
 } from '../db.ts';
-import {isValidMonthKey} from '../httpHelpers.ts';
+import {
+  isValidMonthKey,
+  isValidYmdDate,
+  validateRecurringMonthWindow,
+} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {type AuthUser, type Employee} from '../../src/shared/payrollEngine.ts';
 
@@ -65,11 +70,11 @@ export function registerAdjustmentsComplianceRoutes(
       const allowedDepts = getAllowedDepartmentSet(req.authUser);
       res.json({
         items: allowedDepts
-          ? items.filter((i) => !i.department || isDepartmentAllowed(req.authUser, i.department))
+          ? items.filter((i) => (i.department ? isDepartmentAllowed(req.authUser, i.department) : false))
           : items,
       });
-    } catch (err) {
-      res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load recurring items.'});
+    } catch {
+      res.status(500).json({error: msg('রিকারিং আইটেম লোড করা যায়নি।', 'Failed to load recurring items.')});
     }
   });
 
@@ -77,27 +82,70 @@ export function registerAdjustmentsComplianceRoutes(
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
       }
       if (!assertDepartmentAccess(req, res, emp.department)) return;
+
+      let editId: number | undefined;
+      if (body.id !== undefined && body.id !== null && body.id !== '') {
+        const parsedId = Number(body.id);
+        if (!Number.isInteger(parsedId) || parsedId <= 0) {
+          res.status(400).json({error: msg('অবৈধ রিকারিং আইটেম আইডি।', 'Invalid recurring item ID.')});
+          return;
+        }
+        const existing = getRecurringItemById(parsedId);
+        if (!existing) {
+          res.status(404).json({error: msg('রিকারিং আইটেম পাওয়া যায়নি।', 'Recurring item not found.')});
+          return;
+        }
+        if (!existing.department) {
+          if (getAllowedDepartmentSet(req.authUser)) {
+            res.status(403).json({
+              error: msg(
+                'এই রেকর্ডটি সম্পাদনা করতে গ্লোবাল অনুমতি প্রয়োজন।',
+                'Global access is required to modify this orphaned record.'
+              ),
+            });
+            return;
+          }
+        } else if (!assertDepartmentAccess(req, res, existing.department)) {
+          return;
+        }
+        if (existing.employeeId !== employeeId) {
+          res.status(400).json({error: msg('এই রিকারিং আইটেমটি নির্বাচিত কর্মীর নয়।', 'Recurring item does not belong to the selected employee.')});
+          return;
+        }
+        editId = parsedId;
+      }
+
+      const calcMode = body.calcMode === 'percent_basic' ? 'percent_basic' : 'fixed';
+      const amount = assertNonNegativeNumber(body.amount, 'Amount');
+      const startMonthKey = String(body.startMonthKey || new Date().toISOString().slice(0, 7));
+      const endMonthKey = body.endMonthKey ? String(body.endMonthKey) : null;
+      const windowCheck = validateRecurringMonthWindow(startMonthKey, endMonthKey, calcMode, amount);
+      if (!windowCheck.ok) {
+        res.status(400).json({error: windowCheck.message});
+        return;
+      }
+
       const item = saveRecurringItem({
-        id: body.id ? Number(body.id) : undefined,
+        id: editId,
         employeeId,
         itemType: body.itemType === 'deduction' ? 'deduction' : 'allowance',
         name: String(body.name || ''),
-        calcMode: body.calcMode === 'percent_basic' ? 'percent_basic' : 'fixed',
-        amount: assertNonNegativeNumber(body.amount, 'Amount'),
-        startMonthKey: String(body.startMonthKey || new Date().toISOString().slice(0, 7)),
-        endMonthKey: body.endMonthKey ? String(body.endMonthKey) : null,
+        calcMode,
+        amount,
+        startMonthKey: windowCheck.startMonthKey,
+        endMonthKey: windowCheck.endMonthKey,
         isActive: body.isActive !== false,
         note: String(body.note || ''),
         actorUsername: req.authUser?.username || '',
       });
       addAuditLog(item.startMonthKey, 'RECURRING_ITEM_SAVED', `Recurring ${item.itemType} "${item.name}" (${item.amount}) for ${employeeId}`, req.authUser?.username || '');
-      res.status(body.id ? 200 : 201).json({item});
+      res.status(editId ? 200 : 201).json({item});
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save recurring item.'});
     }
@@ -115,7 +163,19 @@ export function registerAdjustmentsComplianceRoutes(
         res.status(404).json({error: msg('রিকারিং আইটেম পাওয়া যায়নি।', 'Recurring item not found.')});
         return;
       }
-      if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+      if (!existing.department) {
+        if (getAllowedDepartmentSet(req.authUser)) {
+          res.status(403).json({
+            error: msg(
+              'এই রেকর্ডটি মুছতে গ্লোবাল অনুমতি প্রয়োজন।',
+              'Global access is required to delete this orphaned record.'
+            ),
+          });
+          return;
+        }
+      } else if (!assertDepartmentAccess(req, res, existing.department)) {
+        return;
+      }
       deleteRecurringItem(id);
       res.json({success: true});
     } catch (err) {
@@ -134,11 +194,11 @@ export function registerAdjustmentsComplianceRoutes(
       const allowedDepts = getAllowedDepartmentSet(req.authUser);
       res.json({
         arrears: allowedDepts
-          ? items.filter((a) => !a.department || isDepartmentAllowed(req.authUser, a.department))
+          ? items.filter((a) => (a.department ? isDepartmentAllowed(req.authUser, a.department) : false))
           : items,
       });
-    } catch (err) {
-      res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load salary arrears.'});
+    } catch {
+      res.status(500).json({error: msg('বকেয়া তালিকা লোড করা যায়নি।', 'Failed to load salary arrears.')});
     }
   });
 
@@ -146,7 +206,7 @@ export function registerAdjustmentsComplianceRoutes(
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -162,13 +222,23 @@ export function registerAdjustmentsComplianceRoutes(
         res.status(409).json({error: lock.message});
         return;
       }
+      const monthlyDiff = Number(body.monthlyDiff ?? 0);
+      if (!Number.isFinite(monthlyDiff)) {
+        res.status(400).json({error: msg('মাসিক পার্থক্যের পরিমাণ সঠিক নয়।', 'Monthly difference must be a valid number.')});
+        return;
+      }
+      const amount = assertNonNegativeNumber(body.amount, 'Amount');
+      if (amount <= 0) {
+        res.status(400).json({error: msg('বকেয়ার পরিমাণ শূন্যের বেশি হতে হবে।', 'Arrear amount must be greater than zero.')});
+        return;
+      }
       const arrear = createSalaryArrear({
         employeeId,
         fromDate: String(body.fromDate || ''),
         toDate: String(body.toDate || ''),
         monthsCount: assertNonNegativeNumber(body.monthsCount ?? 1, 'Months'),
-        monthlyDiff: Number(body.monthlyDiff) || 0,
-        amount: assertNonNegativeNumber(body.amount, 'Amount'),
+        monthlyDiff,
+        amount,
         targetMonthKey,
         note: String(body.note || ''),
         createdBy: req.authUser?.username || '',
@@ -192,7 +262,19 @@ export function registerAdjustmentsComplianceRoutes(
         res.status(404).json({error: msg('বকেয়া রেকর্ড পাওয়া যায়নি।', 'Salary arrear not found.')});
         return;
       }
-      if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+      if (!existing.department) {
+        if (getAllowedDepartmentSet(req.authUser)) {
+          res.status(403).json({
+            error: msg(
+              'এই রেকর্ডটি মুছতে গ্লোবাল অনুমতি প্রয়োজন।',
+              'Global access is required to delete this orphaned record.'
+            ),
+          });
+          return;
+        }
+      } else if (!assertDepartmentAccess(req, res, existing.department)) {
+        return;
+      }
       if (isValidMonthKey(existing.targetMonthKey)) {
         const lock = checkMonthUnlocked(existing.targetMonthKey);
         if (!lock.ok) {
@@ -218,11 +300,11 @@ export function registerAdjustmentsComplianceRoutes(
       const allowedDepts = getAllowedDepartmentSet(req.authUser);
       res.json({
         entries: allowedDepts
-          ? entries.filter((e) => !e.department || isDepartmentAllowed(req.authUser, e.department))
+          ? entries.filter((e) => (e.department ? isDepartmentAllowed(req.authUser, e.department) : false))
           : entries,
       });
-    } catch (err) {
-      res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load PF ledger.'});
+    } catch {
+      res.status(500).json({error: msg('PF লেজার লোড করা যায়নি।', 'Failed to load PF ledger.')});
     }
   });
 
@@ -230,7 +312,7 @@ export function registerAdjustmentsComplianceRoutes(
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -246,11 +328,17 @@ export function registerAdjustmentsComplianceRoutes(
         res.status(409).json({error: lock.message});
         return;
       }
+      const employeeShare = assertNonNegativeNumber(body.employeeShare ?? 0, 'Employee PF Share');
+      const employerShare = assertNonNegativeNumber(body.employerShare ?? 0, 'Employer PF Share');
+      if (employeeShare <= 0 && employerShare <= 0) {
+        res.status(400).json({error: msg('অন্তত একটি PF অংশ শূন্যের বেশি হতে হবে।', 'At least one PF share must be greater than zero.')});
+        return;
+      }
       const entry = addManualPfEntry({
         monthKey,
         employeeId,
-        employeeShare: Number(body.employeeShare) || 0,
-        employerShare: Number(body.employerShare) || 0,
+        employeeShare,
+        employerShare,
         note: String(body.note || ''),
         recordedBy: req.authUser?.username || '',
       });
@@ -337,7 +425,7 @@ export function registerAdjustmentsComplianceRoutes(
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -353,11 +441,17 @@ export function registerAdjustmentsComplianceRoutes(
         res.status(409).json({error: lock.message});
         return;
       }
+      const employeeShare = assertNonNegativeNumber(body.employeeShare ?? 0, 'Employee PF Withdrawal');
+      const employerShare = assertNonNegativeNumber(body.employerShare ?? 0, 'Employer PF Withdrawal');
+      if (employeeShare <= 0 && employerShare <= 0) {
+        res.status(400).json({error: msg('অন্তত একটি PF উত্তোলনের অংশ শূন্যের বেশি হতে হবে।', 'At least one PF withdrawal share must be greater than zero.')});
+        return;
+      }
       const entry = recordPfWithdrawal({
         monthKey,
         employeeId,
-        employeeShare: Number(body.employeeShare) || 0,
-        employerShare: Number(body.employerShare) || 0,
+        employeeShare,
+        employerShare,
         note: String(body.note || ''),
         recordedBy: req.authUser?.username || '',
       });
@@ -385,7 +479,19 @@ export function registerAdjustmentsComplianceRoutes(
         res.status(404).json({error: msg('PF এন্ট্রি পাওয়া যায়নি।', 'PF ledger entry not found.')});
         return;
       }
-      if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+      if (!existing.department) {
+        if (getAllowedDepartmentSet(req.authUser)) {
+          res.status(403).json({
+            error: msg(
+              'এই রেকর্ডটি মুছতে গ্লোবাল অনুমতি প্রয়োজন।',
+              'Global access is required to delete this orphaned record.'
+            ),
+          });
+          return;
+        }
+      } else if (!assertDepartmentAccess(req, res, existing.department)) {
+        return;
+      }
       if (isValidMonthKey(existing.monthKey)) {
         const lock = checkMonthUnlocked(existing.monthKey);
         if (!lock.ok) {
@@ -421,8 +527,8 @@ export function registerAdjustmentsComplianceRoutes(
         return;
       }
       res.json({challans: listTdsChallans({monthKey})});
-    } catch (err) {
-      res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load TDS challans.'});
+    } catch {
+      res.status(500).json({error: msg('TDS চালান তালিকা লোড করা যায়নি।', 'Failed to load TDS challans.')});
     }
   });
 
@@ -444,13 +550,21 @@ export function registerAdjustmentsComplianceRoutes(
         return;
       }
       const depositDate = String(body.depositDate || '').trim();
-      if (depositDate && !/^\d{4}-\d{2}-\d{2}$/.test(depositDate)) {
+      if (depositDate && !isValidYmdDate(depositDate)) {
         res.status(400).json({error: msg('সঠিক জমার তারিখ (YYYY-MM-DD) দিন।', 'Provide a valid deposit date (YYYY-MM-DD).')});
         return;
       }
       const amount = Number(body.amount);
       if (!Number.isFinite(amount) || amount < 0) {
         res.status(400).json({error: msg('সঠিক জমার পরিমাণ লিখুন।', 'Enter a valid non-negative deposit amount.')});
+        return;
+      }
+      const employeeCount =
+        body.employeeCount !== undefined && body.employeeCount !== null && body.employeeCount !== ''
+          ? Number(body.employeeCount)
+          : 0;
+      if (!Number.isInteger(employeeCount) || employeeCount < 0) {
+        res.status(400).json({error: msg('কর্মী সংখ্যা সঠিক পূর্ণসংখ্যা হতে হবে।', 'Employee count must be a non-negative integer.')});
         return;
       }
       const status = body.status === 'pending' ? 'pending' : 'deposited';
@@ -473,7 +587,7 @@ export function registerAdjustmentsComplianceRoutes(
         bankName: String(body.bankName || ''),
         branchName: String(body.branchName || ''),
         amount,
-        employeeCount: Number(body.employeeCount) || 0,
+        employeeCount,
         status,
         note: String(body.note || ''),
         recordedBy: req.authUser?.username || '',

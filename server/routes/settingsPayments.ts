@@ -8,10 +8,12 @@ import {
   addAuditLog,
   bumpDataRevision,
   db,
+  getAuthoritativeMonthNetSalaryMap,
   getMonthDisbursements,
   getPaymentMethodById,
   getSettings,
   listCompanyPaymentAccounts,
+  listDisbursementsPaged,
   listEmployees,
   listPaymentMethods,
   normalizeIdleTimeoutMinutes,
@@ -22,7 +24,15 @@ import {
   saveSettings,
   upsertDisbursementsBatch,
 } from '../db.ts';
-import {sanitizeImageDataUrl, sanitizeString} from '../httpHelpers.ts';
+import {
+  getEmployeeVisibilityForUser,
+  isValidMonthKey,
+  isValidYmdDate,
+  redactEmployeeByPermissions,
+  sanitizeImageDataUrl,
+  sanitizeString,
+  validateDisbursementPaidAmount,
+} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
   getMonthKey,
@@ -46,10 +56,23 @@ export function registerSettingsPaymentsRoutes(
   deps: SettingsPaymentsRouteDeps
 ): void {
   const {msg, assertNonNegativeNumber, filterEmployeesForUser} = deps;
+  const denyScopedGlobalChange = (req: AuthenticatedRequest, res: import('express').Response): boolean => {
+    if (getAllowedDepartmentSet(req.authUser)) {
+      res.status(403).json({
+        error: msg(
+          'ডিপার্টমেন্ট-সীমিত ব্যবহারকারীরা গ্লোবাল প্রতিষ্ঠান সেটিংস বা পেমেন্ট অ্যাকাউন্ট পরিবর্তন করতে পারবেন না।',
+          'Department-scoped users cannot modify global company settings or payment accounts.'
+        ),
+      });
+      return true;
+    }
+    return false;
+  };
 
   // 3. Settings
-  app.put('/api/settings', (req, res) => {
+  app.put('/api/settings', requireReauth(), (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const body = req.body as Partial<AppSettings>;
       const factoryName = sanitizeString(body.factoryName, 160);
       const factoryAddress = sanitizeString(body.factoryAddress, 250);
@@ -75,7 +98,10 @@ export function registerSettingsPaymentsRoutes(
       const saved = saveSettings({
         factoryName,
         factoryAddress,
-        factoryLogo: sanitizeImageDataUrl(body.factoryLogo, 1_500_000),
+        factoryLogo:
+          body.factoryLogo !== undefined
+            ? sanitizeImageDataUrl(body.factoryLogo, 1_500_000)
+            : currentSettings.factoryLogo,
         defaultWeeklyHolidays: weeklyHolidays,
         regularOtRate,
         holidayOtRate,
@@ -142,6 +168,31 @@ export function registerSettingsPaymentsRoutes(
     }
   });
 
+  app.put('/api/settings/language', (req: AuthenticatedRequest, res) => {
+    try {
+      if (denyScopedGlobalChange(req, res)) return;
+      const requestedLang = (req.body as {language?: unknown})?.language;
+      if (requestedLang !== 'en' && requestedLang !== 'bn') {
+        res.status(400).json({error: msg('সঠিক ভাষা (en বা bn) নির্বাচন করুন।', 'Valid language (en or bn) is required.')});
+        return;
+      }
+      const currentSettings = getSettings();
+      if (currentSettings.language === requestedLang) {
+        res.json({settings: currentSettings});
+        return;
+      }
+      const saved = saveSettings({
+        ...currentSettings,
+        language: requestedLang,
+      });
+      res.json({settings: saved});
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : msg('ভাষা সংরক্ষণ করা যায়নি।', 'Failed to save language preference.'),
+      });
+    }
+  });
+
   // 3b. Payment Methods CRUD (Custom & System)
   app.get('/api/payment-methods', (_req, res) => {
     try {
@@ -153,6 +204,7 @@ export function registerSettingsPaymentsRoutes(
 
   app.post('/api/payment-methods', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const body = req.body as Partial<{
         code: string;
         nameEn: string;
@@ -220,6 +272,7 @@ export function registerSettingsPaymentsRoutes(
 
   app.put('/api/payment-methods/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const id = Number(req.params.id);
       const existing = getPaymentMethodById(id);
       if (!existing) {
@@ -276,6 +329,7 @@ export function registerSettingsPaymentsRoutes(
 
   app.delete('/api/payment-methods/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const id = Number(req.params.id);
       const existing = getPaymentMethodById(id);
       if (!existing) {
@@ -323,6 +377,7 @@ export function registerSettingsPaymentsRoutes(
 
   app.post('/api/company-payment-accounts', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const body = req.body as Partial<{
         label: string;
         paymentMethodId: number;
@@ -398,6 +453,7 @@ export function registerSettingsPaymentsRoutes(
 
   app.put('/api/company-payment-accounts/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const id = Number(req.params.id);
       const existing = listCompanyPaymentAccounts().find((a) => a.id === id);
       if (!existing) {
@@ -475,6 +531,7 @@ export function registerSettingsPaymentsRoutes(
 
   app.delete('/api/company-payment-accounts/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const id = Number(req.params.id);
       const existing = listCompanyPaymentAccounts().find((a) => a.id === id);
       if (!existing) {
@@ -508,6 +565,7 @@ export function registerSettingsPaymentsRoutes(
   // 3d. Bank Advice Signatory Settings (accessible to payroll:manage and system:manage)
   app.put('/api/bank-advice-settings', requireReauth(), (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedGlobalChange(req, res)) return;
       const body = req.body as Partial<BankAdviceSettings>;
       const current = getSettings();
       const saved = saveSettings({
@@ -557,6 +615,66 @@ export function registerSettingsPaymentsRoutes(
     }
   });
 
+  app.get('/api/disbursements/paged', (req: AuthenticatedRequest, res) => {
+    try {
+      const now = new Date();
+      const rawMonthKey = sanitizeString(req.query.monthKey, 10);
+      const year = Math.min(2100, Math.max(2000, Number(req.query.year) || now.getFullYear()));
+      const month = Math.min(12, Math.max(1, Number(req.query.month) || now.getMonth() + 1));
+      const monthKey = /^\d{4}-\d{2}$/.test(rawMonthKey) ? rawMonthKey : getMonthKey(year, month);
+      if (!isValidMonthKey(monthKey)) {
+        res.status(400).json({error: msg('সঠিক মাস নির্বাচন করুন।', 'Valid monthKey (YYYY-MM) is required.')});
+        return;
+      }
+
+      const rawPageSize = String(req.query.pageSize || '25').trim().toLowerCase();
+      const pageSize: number | 'all' = rawPageSize === 'all' ? 'all' : Number(rawPageSize);
+      const page = Number(req.query.page) || 1;
+      const allowedDepartments = getAllowedDepartmentSet(req.authUser);
+      const empVisibility = getEmployeeVisibilityForUser(req.authUser);
+
+      const result = listDisbursementsPaged({
+        monthKey,
+        page,
+        pageSize,
+        channel: sanitizeString(req.query.channel, 40) || 'ALL',
+        status: sanitizeString(req.query.status, 20) || 'ALL',
+        search: sanitizeString(req.query.search, 120),
+        department: sanitizeString(req.query.department, 80),
+        section: sanitizeString(req.query.section, 80),
+        designation: sanitizeString(req.query.designation, 80),
+        category: sanitizeString(req.query.category, 20),
+        shift: sanitizeString(req.query.shift, 24),
+        condition: sanitizeString(req.query.condition, 24),
+        allowedDepartments,
+      });
+
+      res.json({
+        items: result.items.map((item) => ({
+          ...item,
+          row: {
+            ...item.row,
+            employee: redactEmployeeByPermissions(item.row.employee, empVisibility),
+          },
+        })),
+        channelSummary: result.channelSummary,
+        filteredTotalNet: result.filteredTotalNet,
+        total: result.total,
+        workerFilteredTotal: result.workerFilteredTotal,
+        overallTotal: result.overallTotal,
+        page: result.page,
+        pageSize: result.pageSize,
+        totalPages: result.totalPages,
+        departments: result.departments,
+        sections: result.sections,
+        designations: result.designations,
+        isLocked: result.isLocked,
+      });
+    } catch {
+      res.status(500).json({error: msg('পেমেন্ট তালিকা লোড করা যায়নি।', 'Failed to load disbursement list.')});
+    }
+  });
+
   app.put('/api/disbursements/batch', requireReauth(), (req: AuthenticatedRequest, res) => {
     try {
       const body = req.body as {
@@ -573,7 +691,7 @@ export function registerSettingsPaymentsRoutes(
         }>;
       };
       const monthKey = sanitizeString(body.monthKey, 10);
-      if (!/^\d{4}-\d{2}$/.test(monthKey)) {
+      if (!isValidMonthKey(monthKey)) {
         res.status(400).json({error: msg('সঠিক মাস নির্বাচন করুন।', 'Valid monthKey (YYYY-MM) is required.')});
         return;
       }
@@ -584,7 +702,12 @@ export function registerSettingsPaymentsRoutes(
         return;
       }
 
-      const paymentDate = sanitizeString(body.paymentDate, 20) || new Date().toISOString().slice(0, 10);
+      const rawPaymentDate = sanitizeString(body.paymentDate, 20);
+      const paymentDate = rawPaymentDate || new Date().toISOString().slice(0, 10);
+      if (status === 'paid' && !isValidYmdDate(paymentDate)) {
+        res.status(400).json({error: msg('সঠিক পেমেন্ট তারিখ (YYYY-MM-DD) দিন।', 'Valid payment date (YYYY-MM-DD) is required.')});
+        return;
+      }
       const referenceNo = sanitizeString(body.referenceNo, 100);
       const note = sanitizeString(body.note, 250);
       let companyAccountId: number | null = null;
@@ -596,35 +719,81 @@ export function registerSettingsPaymentsRoutes(
       const allowedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
       const allowedEmpMap = new Map(allowedEmployees.map((e) => [e.employeeId, e]));
       const pmIds = new Set(listPaymentMethods().map((m) => m.id));
+      const authoritativeNetMap =
+        status === 'paid' ? getAuthoritativeMonthNetSalaryMap(monthKey) : null;
 
-      const entries = items
-        .map((item) => {
-          const empId = sanitizeString(item.employeeId, 40);
-          const emp = allowedEmpMap.get(empId);
-          if (!emp) return null;
-          const rawPmId = item.paymentMethodId != null ? Number(item.paymentMethodId) : emp.paymentMethodId ?? null;
-          const paymentMethodId = rawPmId && pmIds.has(rawPmId) ? rawPmId : emp.paymentMethodId ?? null;
-          return {
-            monthKey,
-            employeeId: empId,
-            status,
-            paidAmount: status === 'paid' ? Math.max(0, round2(Number(item.paidAmount) || 0)) : 0,
-            paymentMethodId,
-            companyAccountId: status === 'paid' ? companyAccountId : null,
-            paymentDate: status === 'paid' ? paymentDate : '',
-            referenceNo: status === 'paid' ? referenceNo : '',
-            note,
-            updatedBy: req.authUser?.username || '',
-          };
-        })
-        .filter((x): x is NonNullable<typeof x> => x !== null);
+      const entries: Array<{
+        monthKey: string;
+        employeeId: string;
+        status: DisbursementStatus;
+        paidAmount: number;
+        paymentMethodId: number | null;
+        companyAccountId: number | null;
+        paymentDate: string;
+        referenceNo: string;
+        note: string;
+        updatedBy: string;
+      }> = [];
+
+      for (const item of items) {
+        const empId = sanitizeString(item.employeeId, 40);
+        const emp = allowedEmpMap.get(empId);
+        if (!emp) continue;
+
+        let paidAmount = 0;
+        if (status === 'paid') {
+          const check = validateDisbursementPaidAmount(
+            item.paidAmount,
+            authoritativeNetMap?.get(empId)
+          );
+          if (!check.ok) {
+            if (check.reason === 'invalid') {
+              res.status(400).json({
+                error: msg(
+                  `কর্মী ${empId}-এর পরিশোধিত টাকার পরিমাণ শূন্যের বেশি সঠিক সংখ্যা হতে হবে।`,
+                  `Paid amount for ${empId} must be a valid number greater than zero.`
+                ),
+              });
+              return;
+            }
+            if (check.reason === 'no_payable') {
+              res.status(400).json({
+                error: msg(
+                  `${monthKey} মাসে কর্মী ${empId}-এর কোনো প্রদেয় নিট বেতন নেই।`,
+                  `Employee ${empId} has no payable net salary for ${monthKey}.`
+                ),
+              });
+              return;
+            }
+            res.status(400).json({
+              error: msg(
+                `কর্মী ${empId}-এর পরিশোধিত টাকা (${check.paid?.toFixed(2)}) প্রদেয় নিট বেতন (${check.maxNet?.toFixed(2)})-এর বেশি হতে পারবে না।`,
+                `Paid amount (${check.paid?.toFixed(2)}) for ${empId} exceeds payable net salary (${check.maxNet?.toFixed(2)}).`
+              ),
+            });
+            return;
+          }
+          paidAmount = check.paidAmount;
+        }
+
+        const rawPmId = item.paymentMethodId != null ? Number(item.paymentMethodId) : emp.paymentMethodId ?? null;
+        const paymentMethodId = rawPmId && pmIds.has(rawPmId) ? rawPmId : emp.paymentMethodId ?? null;
+        entries.push({
+          monthKey,
+          employeeId: empId,
+          status,
+          paidAmount,
+          paymentMethodId,
+          companyAccountId: status === 'paid' ? companyAccountId : null,
+          paymentDate: status === 'paid' ? paymentDate : '',
+          referenceNo: status === 'paid' ? referenceNo : '',
+          note,
+          updatedBy: req.authUser?.username || '',
+        });
+      }
 
       if (entries.length === 0) {
         res.status(403).json({error: msg('নির্বাচিত কর্মীদের পেমেন্ট আপডেট করার অনুমতি নেই।', 'No permitted employees found in selection.')});
-        return;
-      }
-      if (status === 'paid' && entries.some((e) => e.paidAmount <= 0)) {
-        res.status(400).json({error: msg('পরিশোধিত টাকার পরিমাণ শূন্যের বেশি হতে হবে।', 'Paid amount must be greater than zero.')});
         return;
       }
 

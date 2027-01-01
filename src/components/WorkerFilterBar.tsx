@@ -114,6 +114,9 @@ interface WorkerFilterBarProps {
   onReset: () => void;
   employees: Employee[];
   shifts?: ShiftDefinition[];
+  departmentsList?: string[];
+  sectionsList?: string[];
+  designationsList?: string[];
   language?: AppLanguage;
   conditionOptions?: ConditionFilterOption[];
   conditionDefaultLabel?: string;
@@ -129,6 +132,9 @@ export default function WorkerFilterBar({
   onReset,
   employees,
   shifts = [],
+  departmentsList,
+  sectionsList,
+  designationsList,
   language = 'en',
   conditionOptions = [],
   conditionDefaultLabel,
@@ -141,28 +147,31 @@ export default function WorkerFilterBar({
   const resolvedConditionDefault = conditionDefaultLabel ?? (isEn ? 'All Statuses' : 'সকল অবস্থা');
   const resolvedCountUnit = countUnitLabel ?? (isEn ? 'employees' : 'জন কর্মী');
   const departments = useMemo(() => {
+    if (departmentsList && departmentsList.length > 0) return departmentsList;
     const s = new Set<string>();
     employees.forEach((e) => {
       if (e.department && e.department.trim()) s.add(e.department.trim());
     });
     return Array.from(s);
-  }, [employees]);
+  }, [employees, departmentsList]);
 
   const sections = useMemo(() => {
+    if (sectionsList && sectionsList.length > 0) return sectionsList;
     const s = new Set<string>();
     employees.forEach((e) => {
       if (e.section && e.section.trim()) s.add(e.section.trim());
     });
     return Array.from(s).sort((a, b) => a.localeCompare(b));
-  }, [employees]);
+  }, [employees, sectionsList]);
 
   const designations = useMemo(() => {
+    if (designationsList && designationsList.length > 0) return designationsList;
     const s = new Set<string>();
     employees.forEach((e) => {
       if (e.designation && e.designation.trim()) s.add(e.designation.trim());
     });
     return Array.from(s).sort((a, b) => a.localeCompare(b));
-  }, [employees]);
+  }, [employees, designationsList]);
 
   const secondaryActiveCount =
     (filters.shiftFilter !== 'ALL' ? 1 : 0) +

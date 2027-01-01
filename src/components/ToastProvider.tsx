@@ -41,7 +41,7 @@ const DEFAULT_DURATION_BY_VARIANT: Record<ToastVariant, number> = {
   success: 4000,
   info: 4500,
   warning: 5500,
-  error: 0, // Stay open until dismissed or replaced
+  error: 8000,
 };
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -151,7 +151,7 @@ export function ToastProvider({children}: {children: ReactNode}) {
         <div
           aria-live="polite"
           aria-relevant="additions text"
-          className="pointer-events-none fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-[90] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 no-print"
+          className="pointer-events-none fixed top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-[90] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 no-print"
         >
           {toasts.map((toast) => {
             const isError = toast.variant === 'error';

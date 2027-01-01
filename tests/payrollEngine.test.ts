@@ -337,5 +337,86 @@ describe('payrollEngine core calculations', () => {
     assert.equal(holidayOtRow.totalOtAmount, 1040);
     assert.equal(round2(compOffRow.netSalary + holidayOtRow.totalOtAmount), holidayOtRow.netSalary);
   });
-});
 
+  it('prorates salary and blocks auto attendance bonus for mid-month and future-month joiners', () => {
+    const config = makeMonthConfig({defaultAttendanceBonus: 500});
+    const midJoiner = makeEmployee({joiningDate: '2025-04-16', basicSalary: 10000});
+    const midRow = calculateEmployeeSalary(1, midJoiner, config, [], undefined);
+    assert.equal(midRow.preJoiningDays, 15);
+    assert.equal(midRow.attendanceBonus, 0);
+    assert.equal(midRow.attendanceDeduction, 5000);
+    assert.equal(midRow.netSalary, 12000);
+
+    const futureJoiner = makeEmployee({joiningDate: '2025-05-01', basicSalary: 10000});
+    const futureRow = calculateEmployeeSalary(1, futureJoiner, config, [], undefined);
+    assert.equal(futureRow.preJoiningDays, 30);
+    assert.equal(futureRow.attendanceBonus, 0);
+    assert.equal(futureRow.attendanceDeduction, 17000);
+    assert.equal(futureRow.netSalary, 0);
+  });
+
+  it('floors net salary at 0 and records deduction deficit when deductions exceed earnings', () => {
+    const emp = makeEmployee({basicSalary: 10000});
+    const config = makeMonthConfig();
+    const row = calculateEmployeeSalary(1, emp, config, [], undefined, {
+      loanDeduction: 20000,
+    });
+    assert.equal(row.grossSalary, 17000);
+    assert.equal(row.rawNetSalary, -3000);
+    assert.equal(row.netSalary, 0);
+    assert.equal(row.deficitAmount, 3000);
+  });
+
+  it('supports female exemption, bonus/OT inclusion, rebate %, and attendance proration in TDS', () => {
+    const femaleEmp = makeEmployee({gender: 'Female', basicSalary: 32000});
+    const taxCfg = {
+      ...DEFAULT_TAX_CONFIG,
+      enabled: true,
+      basis: 'basic' as const,
+      annualExemptionAmount: 350000,
+      femaleAnnualExemptionAmount: 400000,
+      includeBonusAndOtInAnnual: true,
+      rebatePercent: 10,
+      prorateByAttendance: true,
+      slabs: [{upToAnnualAmount: null, ratePercent: 10}],
+    };
+    // Annual basic = 384,000 <= 400,000 female exemption -> 0
+    assert.equal(computeMonthlyTds(femaleEmp, taxCfg, 45000, {bonusAndOtThisMonth: 0, earnedRatio: 1}), 0);
+    // Adding 20,000 bonus/OT -> annual 404,000 -> taxable 4,000 -> tax 400 -> 10% rebate => 360/yr => 30/mo
+    assert.equal(computeMonthlyTds(femaleEmp, taxCfg, 45000, {bonusAndOtThisMonth: 20000, earnedRatio: 1}), 30);
+    // Prorated at 0.5 earnedRatio => 15/mo
+    assert.equal(computeMonthlyTds(femaleEmp, taxCfg, 45000, {bonusAndOtThisMonth: 20000, earnedRatio: 0.5}), 15);
+  });
+
+  it('supports attendance-prorated PF contributions', () => {
+    const emp = makeEmployee({basicSalary: 10000, isPfEnrolled: true});
+    const pfCfg = {
+      ...DEFAULT_PF_CONFIG,
+      enabled: true,
+      basis: 'basic' as const,
+      employeeContributionPercent: 10,
+      employerContributionPercent: 10,
+      prorateByAttendance: true,
+    };
+    assert.deepEqual(computeMonthlyPfContribution(emp, pfCfg, 17000, {earnedRatio: 0.5}), {
+      employeeShare: 500,
+      employerShare: 500,
+    });
+  });
+
+  it('uses totalPayableAmount (principal + flat interest) for loan EMI deductions', () => {
+    const loan = {
+      principalAmount: 10000,
+      totalPayableAmount: 11000, // 10% flat interest
+      monthlyInstallment: 3000,
+      paidAmount: 9500,
+      startMonthKey: '2025-03',
+      status: 'active' as const,
+    };
+    assert.deepEqual(computeLoanDeductionForMonth(loan, '2025-04'), {
+      amount: 1500,
+      posted: false,
+      remainingAfter: 0,
+    });
+  });
+});

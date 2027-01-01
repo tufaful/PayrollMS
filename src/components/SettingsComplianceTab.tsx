@@ -11,7 +11,7 @@ import {
   type TaxConfig,
   type TaxSlab,
 } from '../shared/payrollEngine';
-import {apiFetch} from '../utils/authClient';
+import {apiFetch, ensureReauthenticated} from '../utils/authClient';
 
 interface SettingsComplianceTabProps {
   settings: AppSettings;
@@ -107,6 +107,13 @@ export default function SettingsComplianceTab({
           ? 'Late days per penalty must be at least 1.'
           : 'পেনাল্টির জন্য ন্যূনতম ১ দিন দেরি নির্ধারণ করুন।'
       );
+      return;
+    }
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn ? 'Save Compliance & Tax Rules' : 'কমপ্লায়েন্স ও কর নিয়ম সংরক্ষণ',
+    });
+    if (!verified) {
+      setErr(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
       return;
     }
     setSaving(true);
@@ -211,7 +218,7 @@ export default function SettingsComplianceTab({
           </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700">
               {isEn ? 'Taxable Salary Basis' : 'করযোগ্য বেতনের ভিত্তি'}
@@ -250,6 +257,78 @@ export default function SettingsComplianceTab({
               className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
             />
           </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {isEn
+                ? `Female Exemption (${currSym})`
+                : `মহিলা করমুক্ত সীমা (${currSym})`}
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="1000"
+              value={taxConfig.femaleAnnualExemptionAmount ?? ''}
+              placeholder={String(taxConfig.annualExemptionAmount)}
+              onChange={(e) =>
+                setTaxConfig({
+                  ...taxConfig,
+                  femaleAnnualExemptionAmount:
+                    e.target.value.trim() === ''
+                      ? undefined
+                      : Math.max(0, Number(e.target.value) || 0),
+                })
+              }
+              className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {isEn ? 'Tax Rebate (%)' : 'কর রেয়াত / রিবেট (%)'}
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              value={taxConfig.rebatePercent ?? 0}
+              onChange={(e) =>
+                setTaxConfig({
+                  ...taxConfig,
+                  rebatePercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                })
+              }
+              className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs text-slate-700">
+          <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+            <input
+              type="checkbox"
+              checked={Boolean(taxConfig.includeBonusAndOtInAnnual)}
+              onChange={(e) =>
+                setTaxConfig({...taxConfig, includeBonusAndOtInAnnual: e.target.checked})
+              }
+              className="h-4 w-4 rounded border-slate-300 text-teal-700"
+            />
+            {isEn
+              ? 'Include this month OT & Bonus in annual projection'
+              : 'বার্ষিক আয়ের প্রক্ষেপণে চলতি মাসের ওটি ও বোনাস যোগ করুন'}
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+            <input
+              type="checkbox"
+              checked={Boolean(taxConfig.prorateByAttendance)}
+              onChange={(e) =>
+                setTaxConfig({...taxConfig, prorateByAttendance: e.target.checked})
+              }
+              className="h-4 w-4 rounded border-slate-300 text-teal-700"
+            />
+            {isEn
+              ? 'Prorate TDS by attendance / earned days'
+              : 'হাজিরা / অর্জিত দিন অনুযায়ী TDS আনুপাতিক হারে কাটুন'}
+          </label>
         </div>
 
         <div className="space-y-2">
@@ -426,6 +505,20 @@ export default function SettingsComplianceTab({
             />
           </div>
         </div>
+
+        <label className="inline-flex items-center gap-2 cursor-pointer pt-1 text-xs font-medium text-slate-700">
+          <input
+            type="checkbox"
+            checked={Boolean(pfConfig.prorateByAttendance)}
+            onChange={(e) =>
+              setPfConfig({...pfConfig, prorateByAttendance: e.target.checked})
+            }
+            className="h-4 w-4 rounded border-slate-300 text-teal-700"
+          />
+          {isEn
+            ? 'Prorate PF contribution by attendance / earned days (synced with Salary Sheet & Lock auto-posting)'
+            : 'হাজিরা / অর্জিত দিন অনুযায়ী PF আনুপাতিক হারে হিসাব করুন (স্যালারি শিট ও লক অটো-পোস্টিংয়ে সমন্বিত)'}
+        </label>
       </section>
 
       {/* 3. Late Penalty Policy */}

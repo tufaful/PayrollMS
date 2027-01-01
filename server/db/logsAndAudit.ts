@@ -67,6 +67,11 @@ export function pruneAllLogs(): void {
 }
 
 
+const PRUNE_EVERY_N_WRITES = 50;
+let securityAuditWritesSincePrune = 0;
+let generalAuditWritesSincePrune = 0;
+let loginHistoryWritesSincePrune = 0;
+
 export function addAuditLog(
   monthKey: string,
   action: string,
@@ -78,12 +83,19 @@ export function addAuditLog(
     'INSERT INTO audit_logs (monthKey, action, details, actorUsername, targetUsername, createdAt) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(monthKey, action, details, actorUsername, targetUsername, new Date().toISOString());
   if (isSecurityAuditAction(action)) {
-    pruneSecurityAuditLogs();
+    securityAuditWritesSincePrune += 1;
+    if (securityAuditWritesSincePrune >= PRUNE_EVERY_N_WRITES) {
+      securityAuditWritesSincePrune = 0;
+      pruneSecurityAuditLogs();
+    }
   } else {
-    pruneGeneralAuditLogs();
+    generalAuditWritesSincePrune += 1;
+    if (generalAuditWritesSincePrune >= PRUNE_EVERY_N_WRITES) {
+      generalAuditWritesSincePrune = 0;
+      pruneGeneralAuditLogs();
+    }
   }
 }
-
 
 export function recordLoginHistory(params: {
   userId?: number | null;
@@ -105,7 +117,11 @@ export function recordLoginHistory(params: {
     (params.userAgent || '').slice(0, 220),
     new Date().toISOString()
   );
-  pruneLoginHistory();
+  loginHistoryWritesSincePrune += 1;
+  if (loginHistoryWritesSincePrune >= PRUNE_EVERY_N_WRITES) {
+    loginHistoryWritesSincePrune = 0;
+    pruneLoginHistory();
+  }
 }
 
 export function listLoginHistory(

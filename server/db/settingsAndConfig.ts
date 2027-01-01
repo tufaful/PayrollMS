@@ -72,10 +72,26 @@ export function normalizeTaxConfig(raw: unknown): AppSettings['taxConfig'] {
         })
         .slice(0, 12)
     : DEFAULT_TAX_CONFIG.slabs.map((s) => ({...s}));
+  const femaleRaw =
+    obj.femaleAnnualExemptionAmount !== undefined &&
+    obj.femaleAnnualExemptionAmount !== null &&
+    String(obj.femaleAnnualExemptionAmount).trim() !== ''
+      ? Math.max(0, Number(obj.femaleAnnualExemptionAmount) || 0)
+      : undefined;
+  const rebateRaw =
+    obj.rebatePercent !== undefined &&
+    obj.rebatePercent !== null &&
+    String(obj.rebatePercent).trim() !== ''
+      ? Math.max(0, Math.min(100, Number(obj.rebatePercent) || 0))
+      : 0;
   return {
     enabled: Boolean(obj.enabled),
     basis: obj.basis === 'basic' ? 'basic' : 'gross',
     annualExemptionAmount: Math.max(0, Number(obj.annualExemptionAmount) || 0),
+    femaleAnnualExemptionAmount: femaleRaw,
+    includeBonusAndOtInAnnual: Boolean(obj.includeBonusAndOtInAnnual),
+    rebatePercent: rebateRaw,
+    prorateByAttendance: Boolean(obj.prorateByAttendance),
     slabs: slabs.length > 0 ? slabs : DEFAULT_TAX_CONFIG.slabs.map((s) => ({...s})),
   };
 }
@@ -88,6 +104,7 @@ export function normalizePfConfig(raw: unknown): AppSettings['pfConfig'] {
     basis: obj.basis === 'gross' ? 'gross' : 'basic',
     employeeContributionPercent: Math.max(0, Math.min(100, Number(obj.employeeContributionPercent) || 0)),
     employerContributionPercent: Math.max(0, Math.min(100, Number(obj.employerContributionPercent) || 0)),
+    prorateByAttendance: Boolean(obj.prorateByAttendance),
   };
 }
 
@@ -170,30 +187,66 @@ export function saveSettings(next: AppSettings): AppSettings {
 }
 
 
+const monthHashCache = new Map<string, string>();
+
+export function invalidateMonthHashCache(monthKey?: string): void {
+  if (monthKey) {
+    monthHashCache.delete(monthKey);
+  } else {
+    monthHashCache.clear();
+  }
+}
+
 export function computeMonthDataHash(monthKey: string): string {
   const cfg = db
     .prepare(
       'SELECT monthKey, year, month, weeklyHolidays, regularOtRate, holidayOtRate, holidayOtMode, holidayOtMultiplier, payableDaysMode, customPayableDays, attendanceDeductionEnabled, deductionBasis, otFormulaMode FROM month_configs WHERE monthKey = ?'
     )
     .get(monthKey);
-  const att = db
-    .prepare(
-      "SELECT employeeId, day, status, regularOtHours, holidayOtHours, COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes, COALESCE(compOffDays, 0) as compOffDays FROM attendance WHERE monthKey = ? ORDER BY employeeId, day"
-    )
-    .all(monthKey);
-  const adj = db
-    .prepare(
-      'SELECT employeeId, extraRegularOtHours, extraHolidayOtHours, attendanceBonus, festivalBonus, productionBonus, nightAllowance, otherBonus, otherDeduction, deductionNote FROM monthly_adjustments WHERE monthKey = ? ORDER BY employeeId'
-    )
-    .all(monthKey);
 
-  return crypto.createHash('sha256').update(JSON.stringify({cfg, att, adj})).digest('hex');
+  // Stream rows directly into SHA-256 so 150k+ attendance rows never allocate a giant JS array/JSON string,
+  // while remaining byte-for-byte identical to JSON.stringify({cfg, att, adj}).
+  const hash = crypto.createHash('sha256');
+  hash.update('{');
+  if (cfg !== undefined) {
+    hash.update('"cfg":');
+    hash.update(JSON.stringify(cfg));
+    hash.update(',');
+  }
+  hash.update('"att":[');
+
+  const attStmt = db.prepare(
+    "SELECT employeeId, day, status, regularOtHours, holidayOtHours, COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes, COALESCE(compOffDays, 0) as compOffDays FROM attendance WHERE monthKey = ? ORDER BY employeeId, day"
+  );
+  let firstAtt = true;
+  for (const row of attStmt.iterate(monthKey)) {
+    if (!firstAtt) hash.update(',');
+    else firstAtt = false;
+    hash.update(JSON.stringify(row));
+  }
+
+  hash.update('],"adj":[');
+  const adjStmt = db.prepare(
+    'SELECT employeeId, extraRegularOtHours, extraHolidayOtHours, attendanceBonus, festivalBonus, productionBonus, nightAllowance, otherBonus, otherDeduction, deductionNote FROM monthly_adjustments WHERE monthKey = ? ORDER BY employeeId'
+  );
+  let firstAdj = true;
+  for (const row of adjStmt.iterate(monthKey)) {
+    if (!firstAdj) hash.update(',');
+    else firstAdj = false;
+    hash.update(JSON.stringify(row));
+  }
+
+  hash.update(']}');
+  const digest = hash.digest('hex');
+  monthHashCache.set(monthKey, digest);
+  return digest;
 }
 
 export function refreshMonthHashIfUnlocked(monthKey: string): void {
   const row = db
     .prepare('SELECT isLocked FROM month_configs WHERE monthKey = ?')
     .get(monthKey) as {isLocked: number} | undefined;
+  monthHashCache.delete(monthKey);
   if (row && !row.isLocked) {
     const hash = computeMonthDataHash(monthKey);
     db.prepare('UPDATE month_configs SET dataHash = ? WHERE monthKey = ?').run(hash, monthKey);
@@ -239,7 +292,7 @@ export function getOrCreateMonthConfig(year: number, month: number): MonthConfig
 
   const isLocked = Boolean(row.isLocked);
   const storedHash = String(row.dataHash || '');
-  const currentHash = computeMonthDataHash(monthKey);
+  const currentHash = monthHashCache.get(monthKey) ?? computeMonthDataHash(monthKey);
   const integrityValid = !storedHash || storedHash === currentHash;
 
   return {

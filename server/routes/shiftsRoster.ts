@@ -7,11 +7,17 @@ import {
   getMonthRosterEntries,
   getOrCreateMonthConfig,
   listEmployees,
+  listRosterPaged,
   listShifts,
   normalizeShiftColor,
   syncRosterToAttendanceAndNightAllowance,
 } from '../db.ts';
-import {sanitizeString} from '../httpHelpers.ts';
+import {
+  getEmployeeVisibilityForUser,
+  isValidMonthKey,
+  redactEmployeeByPermissions,
+  sanitizeString,
+} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
   getDaysInMonth,
@@ -76,8 +82,17 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
     }
   });
 
-  app.post('/api/shifts', (req, res) => {
+  app.post('/api/shifts', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল শিফট তৈরি করা যাবে না।',
+            'Department-scoped roles cannot create global shifts.'
+          ),
+        });
+        return;
+      }
       const body = req.body as Partial<ShiftDefinition>;
       const code = sanitizeString(body.code, 6).toUpperCase();
       const name = sanitizeString(body.name, 80);
@@ -140,7 +155,8 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'SHIFT_ADD',
-        msg(`নতুন কাস্টম শিফট যুক্ত হয়েছে: ${code} (${name})`, `Added custom shift: ${code} (${name})`)
+        msg(`নতুন কাস্টম শিফট যুক্ত হয়েছে: ${code} (${name})`, `Added custom shift: ${code} (${name})`),
+        req.authUser?.username || ''
       );
 
       const shifts = listShifts();
@@ -151,8 +167,17 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
     }
   });
 
-  app.put('/api/shifts/:id', (req, res) => {
+  app.put('/api/shifts/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল শিফট পরিবর্তন করা যাবে না।',
+            'Department-scoped roles cannot modify global shifts.'
+          ),
+        });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({error: msg('অবৈধ শিফট আইডি।', 'Invalid shift ID.')});
@@ -222,7 +247,8 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       addAuditLog(
         getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
         'SHIFT_UPDATE',
-        msg(`শিফট "${code} (${name})" আপডেট করা হয়েছে`, `Updated shift "${code} (${name})"`)
+        msg(`শিফট "${code} (${name})" আপডেট করা হয়েছে`, `Updated shift "${code} (${name})"`),
+        req.authUser?.username || ''
       );
 
       const shifts = listShifts();
@@ -233,8 +259,17 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
     }
   });
 
-  app.delete('/api/shifts/:id', (req, res) => {
+  app.delete('/api/shifts/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমাবদ্ধ রোলের মাধ্যমে গ্লোবাল শিফট মুছে ফেলা যাবে না।',
+            'Department-scoped roles cannot delete global shifts.'
+          ),
+        });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({error: msg('অবৈধ শিফট আইডি।', 'Invalid shift ID.')});
@@ -257,7 +292,8 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
         addAuditLog(
           getMonthKey(new Date().getFullYear(), new Date().getMonth() + 1),
           'SHIFT_DELETE',
-          msg(`শিফট মুছে ফেলা হয়েছে: ${current.code} (${current.name})`, `Deleted shift: ${current.code} (${current.name})`)
+          msg(`শিফট মুছে ফেলা হয়েছে: ${current.code} (${current.name})`, `Deleted shift: ${current.code} (${current.name})`),
+          req.authUser?.username || ''
         );
         db.exec('COMMIT');
       } catch (e) {
@@ -314,7 +350,8 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
         msg(
           `${result.updatedCount} জন কর্মীর ডিফল্ট শিফট ও সাপ্তাহিক ছুটি পরিবর্তন করা হয়েছে`,
           `Updated default shift and weekly off days for ${result.updatedCount} employees`
-        )
+        ),
+        req.authUser?.username || ''
       );
 
       res.json({
@@ -339,7 +376,7 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       const note = sanitizeString(req.body.note, 120);
       const rawShiftId = req.body.shiftId != null ? Number(req.body.shiftId) : null;
 
-      if (!monthKey || !employeeId || !Number.isInteger(day) || day < 1 || day > 31) {
+      if (!isValidMonthKey(monthKey) || !employeeId || !Number.isInteger(day) || day < 1 || day > 31) {
         res.status(400).json({error: msg('সঠিক মাস, শ্রমিক ও তারিখ নির্বাচন করুন।', 'Select a valid month, employee, and day.')});
         return;
       }
@@ -406,7 +443,7 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       const employeeId = sanitizeString(req.body?.employeeId ?? req.query?.employeeId, 40);
       const day = Number(req.body?.day ?? req.query?.day);
 
-      if (!monthKey || !employeeId || !Number.isInteger(day) || day < 1 || day > 31) {
+      if (!isValidMonthKey(monthKey) || !employeeId || !Number.isInteger(day) || day < 1 || day > 31) {
         res.status(400).json({error: msg('সঠিক মাস, শ্রমিক ও তারিখ নির্বাচন করুন।', 'Select a valid month, employee, and day.')});
         return;
       }
@@ -574,7 +611,8 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
           msg(
             `${monthKey} মাসে ${targetEmployees.length} জন কর্মীর রোস্টার আপডেট করা হয়েছে (${mode})`,
             `Updated roster for ${targetEmployees.length} employees in ${monthKey} (${mode})`
-          )
+          ),
+          req.authUser?.username || ''
         );
         db.exec('COMMIT');
       } catch (e) {
@@ -642,7 +680,8 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
           msg(
             `${monthKey} মাসে রোস্টার থেকে হাজিরা (${result.updatedAttendanceCells} সেল) ও নাইট ভাতা (${result.updatedNightEmployees} জন) সিঙ্ক করা হয়েছে`,
             `Synced attendance (${result.updatedAttendanceCells} cells) and night allowance (${result.updatedNightEmployees} employees) from roster for ${monthKey}`
-          )
+          ),
+          req.authUser?.username || ''
         );
         db.exec('COMMIT');
       } catch (e) {
@@ -658,6 +697,49 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       });
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : msg('রোস্টার সিঙ্ক করা যায়নি।', 'Failed to sync roster.')});
+    }
+  });
+
+  app.get('/api/roster/paged', (req: AuthenticatedRequest, res) => {
+    try {
+      const now = new Date();
+      const year = Math.min(2100, Math.max(2000, Number(req.query.year) || now.getFullYear()));
+      const month = Math.min(12, Math.max(1, Number(req.query.month) || now.getMonth() + 1));
+      const monthKey = getMonthKey(year, month);
+      const rawPageSize = String(req.query.pageSize || '25').trim().toLowerCase();
+      const pageSize: number | 'all' = rawPageSize === 'all' ? 'all' : Number(rawPageSize);
+      const page = Number(req.query.page) || 1;
+      const search = sanitizeString(req.query.search, 120);
+      const department = sanitizeString(req.query.department, 80);
+      const shift = sanitizeString(req.query.shift, 24);
+      const idsOnly = req.query.idsOnly === '1' || req.query.idsOnly === 'true';
+
+      const allowedDepartments = getAllowedDepartmentSet(req.authUser);
+      const empVisibility = getEmployeeVisibilityForUser(req.authUser);
+      const result = listRosterPaged({
+        monthKey,
+        page,
+        pageSize,
+        search,
+        department,
+        shift,
+        allowedDepartments,
+        idsOnly,
+      });
+
+      res.json({
+        employees: result.employees.map((e) => redactEmployeeByPermissions(e, empVisibility)),
+        employeeIds: result.employeeIds,
+        rosterEntries: result.rosterEntries,
+        attendance: result.attendance,
+        total: result.total,
+        page: result.page,
+        pageSize: result.pageSize,
+        totalPages: result.totalPages,
+        departments: result.departments,
+      });
+    } catch {
+      res.status(500).json({error: msg('রোস্টার ডাটা লোড করা যায়নি।', 'Failed to load roster data.')});
     }
   });
 }

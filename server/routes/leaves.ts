@@ -14,6 +14,7 @@ import {
   deleteLeaveRequest,
   deleteLeaveType,
   executeAnnualLeaveCarryForward,
+  getEmployeeByEmployeeId,
   getLeaveCreditById,
   getLeaveQuotaConfig,
   getLeaveRequestById,
@@ -28,6 +29,7 @@ import {
   updateLeaveRequestStatus,
 } from '../db.ts';
 import type {MessageFn} from '../rbac.ts';
+import {isValidYmdDate, parseValidYear} from '../httpHelpers.ts';
 import {
   getMonthKey,
   type AuthUser,
@@ -78,10 +80,19 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
 
   app.put('/api/leaves/quotas', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমিত ব্যবহারকারীরা গ্লোবাল ছুটির কোটা পরিবর্তন করতে পারবেন না।',
+            'Department-scoped users cannot modify global leave quotas.'
+          ),
+        });
+        return;
+      }
       const body = req.body || {};
-      const year = Number(body.year);
-      if (!Number.isInteger(year) || year < 2000 || year > 2100) {
-        res.status(400).json({error: msg('সঠিক বছর নির্বাচন করুন।', 'Valid year is required.')});
+      const year = parseValidYear(body.year);
+      if (year === null) {
+        res.status(400).json({error: msg('সঠিক বছর নির্বাচন করুন (২০০০–২১০০)।', 'Valid year (2000–2100) is required.')});
         return;
       }
       const annualQuota = assertNonNegativeNumber(body.annualQuota ?? 18, 'Annual Quota');
@@ -103,16 +114,35 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
 
   app.get('/api/leaves/carry-forward/preview', (req: AuthenticatedRequest, res) => {
     try {
-      const rawTarget = Number(req.query.targetYear) || new Date().getFullYear();
-      const rawSource = Number(req.query.sourceYear) || rawTarget - 1;
+      const hasTarget = req.query.targetYear !== undefined && String(req.query.targetYear).trim() !== '';
+      const targetYear = hasTarget ? parseValidYear(req.query.targetYear) : new Date().getFullYear();
+      if (targetYear === null) {
+        res.status(400).json({error: msg('সঠিক টার্গেট বছর নির্বাচন করুন (২০০০–২১০০)।', 'Valid target year (2000–2100) is required.')});
+        return;
+      }
+      const hasSource = req.query.sourceYear !== undefined && String(req.query.sourceYear).trim() !== '';
+      const sourceYear = hasSource ? parseValidYear(req.query.sourceYear) : targetYear - 1;
+      if (sourceYear === null || sourceYear >= targetYear) {
+        res.status(400).json({
+          error: msg(
+            'সোর্স বছর অবশ্যই টার্গেট বছরের আগের একটি বৈধ বছর (২০০০–২১০০) হতে হবে।',
+            'Source year must be a valid year (2000–2100) earlier than target year.'
+          ),
+        });
+        return;
+      }
       const rawMax = req.query.maxCarryDays !== undefined ? Number(req.query.maxCarryDays) : 0;
+      if (req.query.maxCarryDays !== undefined && (!Number.isFinite(rawMax) || rawMax < 0)) {
+        res.status(400).json({error: msg('সর্বোচ্চ ক্যারি-ফরওয়ার্ড দিন অবৈধ।', 'Invalid max carry-forward days.')});
+        return;
+      }
       const maxCarryDays = Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : 0;
 
       const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
       const allowedDepts = getAllowedDepartmentSet(req.authUser);
       const allowedEmpIds = allowedDepts ? new Set(scopedEmployees.map((e) => e.employeeId)) : undefined;
 
-      const preview = previewAnnualLeaveCarryForward(rawSource, rawTarget, maxCarryDays, allowedEmpIds);
+      const preview = previewAnnualLeaveCarryForward(sourceYear, targetYear, maxCarryDays, allowedEmpIds);
       res.json({preview});
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : msg('ক্যারি-ফরওয়ার্ড হিসাব করা যায়নি।', 'Failed to preview leave carry-forward.')});
@@ -122,8 +152,23 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
   app.post('/api/leaves/carry-forward', (req: AuthenticatedRequest, res) => {
     try {
       const body = req.body || {};
-      const targetYear = Number(body.targetYear) || new Date().getFullYear();
-      const sourceYear = Number(body.sourceYear) || targetYear - 1;
+      const hasTarget = body.targetYear !== undefined && String(body.targetYear).trim() !== '';
+      const targetYear = hasTarget ? parseValidYear(body.targetYear) : new Date().getFullYear();
+      if (targetYear === null) {
+        res.status(400).json({error: msg('সঠিক টার্গেট বছর নির্বাচন করুন (২০০০–২১০০)।', 'Valid target year (2000–2100) is required.')});
+        return;
+      }
+      const hasSource = body.sourceYear !== undefined && String(body.sourceYear).trim() !== '';
+      const sourceYear = hasSource ? parseValidYear(body.sourceYear) : targetYear - 1;
+      if (sourceYear === null || sourceYear >= targetYear) {
+        res.status(400).json({
+          error: msg(
+            'সোর্স বছর অবশ্যই টার্গেট বছরের আগের একটি বৈধ বছর (২০০০–২১০০) হতে হবে।',
+            'Source year must be a valid year (2000–2100) earlier than target year.'
+          ),
+        });
+        return;
+      }
       const maxCarryDays =
         body.maxCarryDays !== undefined && body.maxCarryDays !== ''
           ? assertNonNegativeNumber(body.maxCarryDays, 'Max Carry-Forward Days')
@@ -159,7 +204,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -169,6 +214,15 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       const leaveType: LeaveType = String(body.leaveType || 'casual').trim().toLowerCase() || 'casual';
       const startDate = String(body.startDate || '').trim();
       const endDate = String(body.endDate || '').trim();
+      if (!isValidYmdDate(startDate) || !isValidYmdDate(endDate) || endDate < startDate) {
+        res.status(400).json({
+          error: msg(
+            'শুরুর ও শেষের তারিখ সঠিক YYYY-MM-DD ফরম্যাটে দিন এবং শেষের তারিখ শুরুর আগে হতে পারবে না।',
+            'Provide valid start and end dates (YYYY-MM-DD), with end date on or after start date.'
+          ),
+        });
+        return;
+      }
       const isHalfDay = Boolean(body.isHalfDay);
       const excludeHolidays = body.excludeHolidays !== false;
 
@@ -190,7 +244,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -200,6 +254,15 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       const leaveType: LeaveType = String(body.leaveType || 'casual').trim().toLowerCase() || 'casual';
       const startDate = String(body.startDate || '').trim();
       const endDate = String(body.endDate || '').trim();
+      if (!isValidYmdDate(startDate) || !isValidYmdDate(endDate) || endDate < startDate) {
+        res.status(400).json({
+          error: msg(
+            'শুরুর ও শেষের তারিখ সঠিক YYYY-MM-DD ফরম্যাটে দিন এবং শেষের তারিখ শুরুর আগে হতে পারবে না।',
+            'Provide valid start and end dates (YYYY-MM-DD), with end date on or after start date.'
+          ),
+        });
+        return;
+      }
       const isHalfDay = Boolean(body.isHalfDay);
       const excludeHolidays = body.excludeHolidays !== false;
       const totalDays =
@@ -310,14 +373,34 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
     try {
       const activeOnly = req.query.activeOnly === '1' || req.query.activeOnly === 'true';
       res.json({leaveTypes: listLeaveTypes(activeOnly)});
-    } catch (err) {
-      res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load leave types.'});
+    } catch {
+      res.status(500).json({error: msg('ছুটির ধরন লোড করা যায়নি।', 'Failed to load leave types.')});
     }
   });
 
   app.post('/api/leave-types', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমিত ব্যবহারকারীরা গ্লোবাল ছুটির ধরন পরিবর্তন করতে পারবেন না।',
+            'Department-scoped users cannot manage global leave types.'
+          ),
+        });
+        return;
+      }
       const body = req.body || {};
+      let sortOrder: number | undefined;
+      if (body.sortOrder !== undefined && body.sortOrder !== null && String(body.sortOrder).trim() !== '') {
+        const parsedSort = Number(body.sortOrder);
+        if (!Number.isInteger(parsedSort) || parsedSort < 0 || parsedSort > 10000) {
+          res.status(400).json({
+            error: msg('সর্ট অর্ডার ০ থেকে ১০০০০ এর মধ্যে একটি পূর্ণসংখ্যা হতে হবে।', 'Sort order must be an integer between 0 and 10000.'),
+          });
+          return;
+        }
+        sortOrder = parsedSort;
+      }
       const saved = saveLeaveType({
         id: body.id ? Number(body.id) : undefined,
         code: String(body.code || ''),
@@ -328,7 +411,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
         genderRule: body.genderRule === 'female' || body.genderRule === 'male' ? body.genderRule : 'all',
         allowHalfDay: body.allowHalfDay !== false,
         isActive: body.isActive !== false,
-        sortOrder: body.sortOrder !== undefined ? Number(body.sortOrder) : undefined,
+        sortOrder,
       });
       addAuditLog(new Date().toISOString().slice(0, 7), 'LEAVE_TYPE_SAVED', `Leave type ${saved.code} (${saved.nameEn}) saved`, req.authUser?.username || '');
       res.status(body.id ? 200 : 201).json({leaveType: saved});
@@ -339,12 +422,32 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
 
   app.delete('/api/leave-types/:id', (req: AuthenticatedRequest, res) => {
     try {
+      if (getAllowedDepartmentSet(req.authUser)) {
+        res.status(403).json({
+          error: msg(
+            'ডিপার্টমেন্ট-সীমিত ব্যবহারকারীরা গ্লোবাল ছুটির ধরন মুছতে পারবেন না।',
+            'Department-scoped users cannot delete global leave types.'
+          ),
+        });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({error: 'Invalid ID.'});
         return;
       }
+      const existing = listLeaveTypes(false).find((t) => t.id === id);
+      if (!existing) {
+        res.status(404).json({error: msg('ছুটির ধরন পাওয়া যায়নি।', 'Leave type not found.')});
+        return;
+      }
       deleteLeaveType(id);
+      addAuditLog(
+        new Date().toISOString().slice(0, 7),
+        'LEAVE_TYPE_DELETED',
+        `Deleted leave type ${existing.code} (${existing.nameEn})`,
+        req.authUser?.username || ''
+      );
       res.json({success: true});
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete leave type.'});
@@ -353,17 +456,25 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
 
   app.get('/api/leave-credits', (req: AuthenticatedRequest, res) => {
     try {
-      const year = req.query.year ? Number(req.query.year) : undefined;
+      let year: number | undefined;
+      if (req.query.year !== undefined && String(req.query.year).trim() !== '') {
+        const parsedYear = parseValidYear(req.query.year);
+        if (parsedYear === null) {
+          res.status(400).json({error: msg('সঠিক বছর নির্বাচন করুন (২০০০–২১০০)।', 'Select a valid year (2000–2100).')});
+          return;
+        }
+        year = parsedYear;
+      }
       const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
       const credits = listLeaveCredits({year, employeeId});
       const allowedDepts = getAllowedDepartmentSet(req.authUser);
       res.json({
         credits: allowedDepts
-          ? credits.filter((c) => !c.department || isDepartmentAllowed(req.authUser, c.department))
+          ? credits.filter((c) => (c.department ? isDepartmentAllowed(req.authUser, c.department) : false))
           : credits,
       });
-    } catch (err) {
-      res.status(500).json({error: err instanceof Error ? err.message : 'Failed to load leave credits.'});
+    } catch {
+      res.status(500).json({error: msg('ছুটির ক্রেডিট লোড করা যায়নি।', 'Failed to load leave credits.')});
     }
   });
 
@@ -371,12 +482,18 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
     try {
       const body = req.body || {};
       const employeeId = String(body.employeeId || '').trim();
-      const emp = listEmployees().find((e) => e.employeeId === employeeId);
+      const emp = getEmployeeByEmployeeId(employeeId);
       if (!emp) {
         res.status(404).json({error: msg('কর্মী পাওয়া যায়নি।', 'Employee not found.')});
         return;
       }
       if (!assertDepartmentAccess(req, res, emp.department)) return;
+      const hasYear = body.year !== undefined && String(body.year).trim() !== '';
+      const year = hasYear ? parseValidYear(body.year) : new Date().getFullYear();
+      if (year === null) {
+        res.status(400).json({error: msg('সঠিক বছর নির্বাচন করুন (২০০০–২১০০)।', 'Select a valid year (2000–2100).')});
+        return;
+      }
       const rawDays = Number(body.days);
       if (!Number.isFinite(rawDays) || rawDays === 0 || Math.abs(rawDays) > 365) {
         res.status(400).json({
@@ -389,7 +506,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       }
       const credit = addLeaveCredit({
         employeeId,
-        year: Number(body.year) || new Date().getFullYear(),
+        year,
         leaveTypeCode: String(body.leaveTypeCode || 'comp_off'),
         days: rawDays,
         reason: String(body.reason || ''),
@@ -482,8 +599,26 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
         res.status(404).json({error: msg('ছুটি ক্রেডিট রেকর্ড পাওয়া যায়নি।', 'Leave credit record not found.')});
         return;
       }
-      if (existing.department && !assertDepartmentAccess(req, res, existing.department)) return;
+      if (!existing.department) {
+        if (getAllowedDepartmentSet(req.authUser)) {
+          res.status(403).json({
+            error: msg(
+              'এই লিভ ক্রেডিট রেকর্ডটি মুছতে গ্লোবাল অনুমতি প্রয়োজন।',
+              'Global access is required to delete this orphaned leave credit record.'
+            ),
+          });
+          return;
+        }
+      } else if (!assertDepartmentAccess(req, res, existing.department)) {
+        return;
+      }
       deleteLeaveCredit(id);
+      addAuditLog(
+        `${existing.year}-01`,
+        'LEAVE_CREDIT_DELETED',
+        `Deleted leave credit #${id} (${existing.employeeId}, ${existing.days}d ${existing.leaveTypeCode})`,
+        req.authUser?.username || ''
+      );
       res.json({success: true});
     } catch (err) {
       res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete leave credit.'});

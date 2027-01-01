@@ -6,7 +6,7 @@ initializeDatabaseSchema();
 pruneAllLogs();
 
 export {seedInitialDataIfNeeded} from './db/seed.ts';
-export {db, bumpDataRevision, getCurrentDataRevision} from './db/connection.ts';
+export {db, DATA_DOMAINS, type DataDomain, bumpDataRevision, getCurrentDataRevision} from './db/connection.ts';
 export {
   LOG_RETENTION_LIMITS,
   LOG_DISPLAY_LIMITS,
@@ -37,6 +37,7 @@ export {
   ensureShiftsInitialized,
   listShifts,
   getMonthRosterEntries,
+  getEmployeeMonthRosterEntries,
   parseDefaultOffDays,
   syncRosterToAttendanceAndNightAllowance,
 } from './db/shiftsRoster.ts';
@@ -49,6 +50,7 @@ export {
   getSettings,
   saveSettings,
   computeMonthDataHash,
+  invalidateMonthHashCache,
   refreshMonthHashIfUnlocked,
   getOrCreateMonthConfig,
 } from './db/settingsAndConfig.ts';
@@ -64,14 +66,54 @@ export {
 } from './db/payments.ts';
 export {
   listEmployees,
+  listEmployeesPaged,
+  type ListEmployeesPagedParams,
+  type ListEmployeesPagedResult,
+  listRosterPaged,
+  type ListRosterPagedParams,
+  type ListRosterPagedResult,
+  listAttendancePaged,
+  type ListAttendancePagedParams,
+  type ListAttendancePagedResult,
+  listSalaryPaged,
+  type ListSalaryPagedParams,
+  type ListSalaryPagedResult,
+  type SalarySheetTotals,
+  listOtPaged,
+  type OtTotals,
+  type ListOtPagedResult,
+  listBonusPaged,
+  type BonusTotals,
+  type ListBonusPagedResult,
+  listDisbursementsPaged,
+  type DisbursementEnrichedItem,
+  type DisbursementChannelBreakdown,
+  type DisbursementSummaryData,
+  type ListDisbursementsPagedParams,
+  type ListDisbursementsPagedResult,
+  getSingleEmployeePayslipData,
+  type SingleEmployeePayslipResult,
+  getDashboardSummaryData,
+  type DashboardAlertItem,
+  type DashboardDeptBreakdownRow,
+  type DashboardShiftBreakdownRow,
+  type DashboardDailySummary,
+  type DashboardMonthlyDeptRow,
+  type DashboardMonthlySummary,
+  type DashboardSummaryResult,
+  getEmployeeByEmployeeId,
+  getEmployeeById,
   getMonthAttendance,
+  getEmployeeMonthAttendance,
   getMonthAdjustments,
+  getEmployeeMonthAdjustment,
   bulkAssignDefaultShiftAndOffDays,
   clearFutureAttendance,
   deleteEmployeeCascade,
   syncRenamedEmployeeIdTables,
   clearMonthPayrollSnapshots,
   freezeMonthPayrollSnapshots,
+  getAuthoritativeMonthNetSalaryMap,
   getMonthPayrollSnapshotMap,
   getEmployeePayrollSnapshotMap,
 } from './db/workforceAndPayroll.ts';
@@ -195,6 +237,7 @@ export {
   getPfEntryById,
   deletePfEntry,
   applyMonthPfContributions,
+  reverseMonthAutoPostedLedgersTx,
   rollbackMonthPayrollAdjustmentsTx,
 } from './db/compliance.ts';
 export {

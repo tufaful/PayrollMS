@@ -164,6 +164,26 @@ export function getMonthRosterEntries(monthKey: string): RosterEntry[] {
   }));
 }
 
+export function getEmployeeMonthRosterEntries(
+  monthKey: string,
+  employeeId: string
+): RosterEntry[] {
+  const rows = db
+    .prepare(
+      'SELECT monthKey, employeeId, day, shiftId, isWeeklyOff, note FROM roster_entries WHERE monthKey = ? AND employeeId = ? ORDER BY day'
+    )
+    .all(monthKey, employeeId) as unknown as Record<string, unknown>[];
+
+  return rows.map((r) => ({
+    monthKey: String(r.monthKey),
+    employeeId: String(r.employeeId),
+    day: Number(r.day),
+    shiftId: r.shiftId != null ? Number(r.shiftId) : null,
+    isWeeklyOff: Boolean(r.isWeeklyOff),
+    note: String(r.note || ''),
+  }));
+}
+
 export function parseDefaultOffDays(val: unknown): number[] {
   if (Array.isArray(val)) {
     return Array.from(
@@ -218,8 +238,12 @@ export function syncRosterToAttendanceAndNightAllowance(
 
   const rosterEntries = getMonthRosterEntries(monthKey);
   const rosterByEmpDay = new Map<string, RosterEntry>();
+  const rosterByEmp = new Map<string, RosterEntry[]>();
   for (const r of rosterEntries) {
     rosterByEmpDay.set(`${r.employeeId}__${r.day}`, r);
+    const list = rosterByEmp.get(r.employeeId);
+    if (list) list.push(r);
+    else rosterByEmp.set(r.employeeId, [r]);
   }
 
   let updatedAttendanceCells = 0;
@@ -328,7 +352,7 @@ export function syncRosterToAttendanceAndNightAllowance(
     );
 
     for (const emp of targetEmployees) {
-      const empRoster = rosterEntries.filter((r) => r.employeeId === emp.employeeId);
+      const empRoster = rosterByEmp.get(emp.employeeId) || [];
       const summary = calculateEmployeeRosterNightSummary({
         employee: emp,
         config: cfg,

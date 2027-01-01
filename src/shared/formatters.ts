@@ -1,4 +1,4 @@
-import type {AppLanguage, AttendanceStatus} from './payrollEngine';
+import type {AppLanguage, AttendanceStatus} from './payrollEngine.ts';
 
 export const BENGALI_MONTHS = [
   'জানুয়ারি',

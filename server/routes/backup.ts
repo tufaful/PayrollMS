@@ -1,5 +1,6 @@
 import express, {type Express} from 'express';
 import {
+  getAllowedDepartmentSet,
   REAUTH_DESTRUCTIVE_TTL_MS,
   requireReauth,
   type AuthenticatedRequest,
@@ -21,12 +22,30 @@ import {
   type PayrollBackupData,
   type RestoreMode,
 } from '../db.ts';
+import {isValidMonthKey} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 
 export function registerBackupRoutes(app: Express, msg: MessageFn): void {
+  const denyScopedSystemAccess = (
+    req: AuthenticatedRequest,
+    res: import('express').Response
+  ): boolean => {
+    if (getAllowedDepartmentSet(req.authUser)) {
+      res.status(403).json({
+        error: msg(
+          'ডিপার্টমেন্ট-সীমিত ব্যবহারকারীরা সম্পূর্ণ ডাটাবেস ব্যাকআপ, রিস্টোর বা রিসেট করতে পারবেন না।',
+          'Department-scoped users cannot access full-database backup, restore, reset, or onboarding operations.'
+        ),
+      });
+      return true;
+    }
+    return false;
+  };
+
   // 8. Backup & Restore
-  app.get('/api/backup', requireReauth(), (_req, res) => {
+  app.get('/api/backup', requireReauth(), (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedSystemAccess(req, res)) return;
       const settings = getSettings();
       const departments = db.prepare('SELECT * FROM departments ORDER BY id ASC').all();
       const designations = db.prepare('SELECT * FROM designations ORDER BY id ASC').all();
@@ -128,8 +147,9 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
     }
   });
 
-  app.get('/api/backup/db', requireReauth(), async (_req, res) => {
+  app.get('/api/backup/db', requireReauth(), async (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedSystemAccess(req, res)) return;
       const dbBuffer = await exportDatabaseSnapshotBuffer();
       const dateStamp = new Date().toISOString().slice(0, 10);
       res.setHeader('Content-Type', 'application/vnd.sqlite3');
@@ -159,6 +179,7 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
     }),
     (req: AuthenticatedRequest, res) => {
       try {
+        if (denyScopedSystemAccess(req, res)) return;
         if (!Buffer.isBuffer(req.body)) {
           res.status(400).json({
             error: msg(
@@ -192,14 +213,16 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
         });
       } catch (err) {
         console.error('SQLite DB restore error:', err);
+        const rawMsg = err instanceof Error ? err.message : '';
+        const isSafeValidationMsg =
+          /^(Invalid |SQLite integrity|Uploaded \.db file|Backup file)/.test(rawMsg);
         res.status(400).json({
-          error:
-            err instanceof Error
-              ? err.message
-              : msg(
-                  'ডাটাবেস ফাইল (.db) রিস্টোর করতে ব্যর্থ হয়েছে। ফাইলটি সঠিক কিনা যাচাই করুন।',
-                  'Failed to restore SQLite (.db) backup. Please verify the file.'
-                ),
+          error: isSafeValidationMsg
+            ? rawMsg
+            : msg(
+                'ডাটাবেস ফাইল (.db) রিস্টোর করতে ব্যর্থ হয়েছে। ফাইলটি সঠিক কিনা যাচাই করুন।',
+                'Failed to restore SQLite (.db) backup. Please verify the file.'
+              ),
         });
       }
     }
@@ -211,6 +234,7 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
     express.json({limit: '100mb'}),
     (req: AuthenticatedRequest, res) => {
       try {
+        if (denyScopedSystemAccess(req, res)) return;
         const payload = req.body as {
           mode?: RestoreMode;
           data?: PayrollBackupData;
@@ -264,8 +288,9 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
   app.post(
     '/api/system/reset-all',
     requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
-    (_req, res) => {
+    (req: AuthenticatedRequest, res) => {
       try {
+        if (denyScopedSystemAccess(req, res)) return;
         resetAllApplicationData();
         res.json({
           success: true,
@@ -290,6 +315,7 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
     requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
     (req: AuthenticatedRequest, res) => {
       try {
+        if (denyScopedSystemAccess(req, res)) return;
         const result = loadDemoDatabase(req.authUser?.username || '');
         res.json({
           success: true,
@@ -314,6 +340,7 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
 
   app.post('/api/system/onboarding/skip', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedSystemAccess(req, res)) return;
       markOnboardingChoice('skipped_clean', req.authUser?.username || '');
       res.json({
         success: true,
@@ -332,8 +359,9 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
   });
 
   // 8C. Custom Data Reset Summary & Selective Zero-Record Reset
-  app.get('/api/system/reset-summary', (_req, res) => {
+  app.get('/api/system/reset-summary', (req: AuthenticatedRequest, res) => {
     try {
+      if (denyScopedSystemAccess(req, res)) return;
       res.json(getDatabaseResetSummary());
     } catch (err) {
       console.error('Reset summary error:', err);
@@ -349,8 +377,9 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
   app.post(
     '/api/system/custom-reset',
     requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
-    (req, res) => {
+    (req: AuthenticatedRequest, res) => {
       try {
+        if (denyScopedSystemAccess(req, res)) return;
         const rawCats = (req.body?.categories || {}) as Partial<CustomResetCategories>;
         const categories: CustomResetCategories = {
           attendance: Boolean(rawCats.attendance),
@@ -361,7 +390,7 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
           auditAndLocks: Boolean(rawCats.auditAndLocks),
         };
         const monthKey = typeof req.body?.monthKey === 'string' ? req.body.monthKey.trim() : null;
-        if (monthKey && !/^\d{4}-\d{2}$/.test(monthKey)) {
+        if (monthKey && !isValidMonthKey(monthKey)) {
           res.status(400).json({
             error: msg('সঠিক মাস নির্বাচন করুন।', 'Invalid month filter specified.'),
           });

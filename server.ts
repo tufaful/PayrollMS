@@ -18,8 +18,10 @@ import {
   getMonthAttendance,
   getMonthRosterEntries,
   getSettings,
+  invalidateMonthHashCache,
   listEmployees,
   seedInitialDataIfNeeded,
+  type DataDomain,
 } from './server/db.ts';
 import {createGzipMiddleware} from './server/httpHelpers.ts';
 import {createRbacMiddleware} from './server/rbac.ts';
@@ -54,9 +56,19 @@ app.use(securityHeadersMiddleware);
 // Lightweight gzip compression for JSON/text responses (zero extra dependencies)
 app.use(createGzipMiddleware());
 const defaultJsonParser = express.json({limit: '10mb'});
+const heavyImportJsonParser = express.json({limit: '50mb'});
+const HEAVY_IMPORT_PATHS = new Set([
+  '/api/attendance/import-punch',
+  '/api/attendance/bulk-cells',
+  '/api/attendance/bulk-time-sheet',
+]);
 app.use((req, res, next) => {
   if (req.path === '/api/restore' || req.path === '/api/restore/db') {
     next();
+    return;
+  }
+  if (HEAVY_IMPORT_PATHS.has(req.path)) {
+    heavyImportJsonParser(req, res, next);
     return;
   }
   defaultJsonParser(req, res, next);
@@ -145,15 +157,100 @@ registerPublicAuthRoutes(app, msg);
 
 const rbacMiddleware = createRbacMiddleware(msg);
 
+function resolveDataDomainsForMutation(reqPath: string): DataDomain[] | 'all' | 'none' {
+  const p = reqPath;
+  if (
+    p.startsWith('/auth/') ||
+    p.startsWith('/sync') ||
+    p.startsWith('/users') ||
+    p.startsWith('/roles') ||
+    p.startsWith('/sessions')
+  ) {
+    return 'none';
+  }
+  if (p.startsWith('/restore') || p.startsWith('/system/')) {
+    return 'all';
+  }
+  if (p.startsWith('/month-config')) {
+    return ['settings', 'attendance', 'adjustments', 'loans', 'compliance', 'audit'];
+  }
+  if (p.startsWith('/attendance')) {
+    return ['attendance', 'adjustments', 'leaves', 'settings', 'audit'];
+  }
+  if (p.startsWith('/roster')) {
+    return ['roster', 'attendance', 'adjustments', 'settings', 'audit'];
+  }
+  if (p.startsWith('/shifts')) {
+    return ['org', 'roster', 'audit'];
+  }
+  if (
+    p.startsWith('/departments') ||
+    p.startsWith('/designations') ||
+    p.startsWith('/salary-grades')
+  ) {
+    return ['org', 'employees', 'audit'];
+  }
+  if (p.startsWith('/employee-documents')) {
+    return ['employees', 'audit'];
+  }
+  if (p.startsWith('/employees')) {
+    return ['employees', 'leaves', 'audit'];
+  }
+  if (p.startsWith('/adjustments')) {
+    return ['adjustments', 'settings', 'audit'];
+  }
+  if (p.startsWith('/disbursements')) {
+    return ['disbursements', 'audit'];
+  }
+  if (p.startsWith('/loans')) {
+    return ['loans', 'audit'];
+  }
+  if (p.startsWith('/leave')) {
+    return ['leaves', 'attendance', 'settings', 'audit'];
+  }
+  if (p.startsWith('/increments')) {
+    return ['increments', 'employees', 'audit'];
+  }
+  if (p.startsWith('/settlements')) {
+    return ['settlements', 'employees', 'loans', 'compliance', 'audit'];
+  }
+  if (
+    p.startsWith('/recurring-items') ||
+    p.startsWith('/arrears') ||
+    p.startsWith('/salary-arrears') ||
+    p.startsWith('/pf-ledger') ||
+    p.startsWith('/tds-challans')
+  ) {
+    return ['compliance', 'audit'];
+  }
+  if (
+    p.startsWith('/settings') ||
+    p.startsWith('/payment-methods') ||
+    p.startsWith('/company-payment-accounts') ||
+    p.startsWith('/bank-advice-settings')
+  ) {
+    return ['settings', 'audit'];
+  }
+  return 'all';
+}
+
 app.use('/api', (req, res, next) => {
   const method = req.method.toUpperCase();
   if (method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH') {
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        const p = req.path;
-        if (!p.startsWith('/auth/login') && !p.startsWith('/auth/logout') && !p.startsWith('/sync')) {
-          bumpDataRevision();
+        const target = resolveDataDomainsForMutation(req.path);
+        if (target === 'none') return;
+        if (
+          target === 'all' ||
+          req.path.startsWith('/month-config') ||
+          req.path.startsWith('/attendance') ||
+          req.path.startsWith('/roster') ||
+          req.path.startsWith('/adjustments')
+        ) {
+          invalidateMonthHashCache();
         }
+        bumpDataRevision(target === 'all' ? undefined : target);
       }
     });
   }

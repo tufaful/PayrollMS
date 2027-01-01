@@ -228,6 +228,8 @@ interface SalarySlipViewProps {
   salaryArrears?: SalaryArrear[];
   pfLedger?: PfLedgerEntry[];
   initialEmployeeId?: string;
+  revision?: number;
+  onRequestPrintAllData?: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
 
@@ -1284,6 +1286,16 @@ function PayslipCard({
   );
 }
 
+interface SingleEmployeePayslipPayload {
+  row: CalculatedSalaryRow;
+  disbursement: SalaryDisbursement | null;
+  leaveBalance: EmployeeLeaveBalance | null;
+  loans: EmployeeLoan[];
+  recurringItems: EmployeeRecurringItem[];
+  salaryArrears: SalaryArrear[];
+  pfLedger: PfLedgerEntry[];
+}
+
 export default function SalarySlipView({
   settings,
   monthConfig,
@@ -1299,6 +1311,8 @@ export default function SalarySlipView({
   salaryArrears = [],
   pfLedger = [],
   initialEmployeeId,
+  revision = 0,
+  onRequestPrintAllData,
   onOpenEmployeeProfile,
 }: SalarySlipViewProps) {
   const disbByEmpId = useMemo(() => {
@@ -1319,6 +1333,7 @@ export default function SalarySlipView({
   );
 
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [selectedEmpId, setSelectedEmpId] = useState<string>(
     initialEmployeeId || salaryRows[0]?.employee.employeeId || ''
   );
@@ -1326,8 +1341,21 @@ export default function SalarySlipView({
   const [customizationOpen, setCustomizationOpen] = useState(false);
   const [customization, setCustomization] = useState<PayslipCustomizationState>(loadSavedCustomization);
   const [ytdByEmpId, setYtdByEmpId] = useState<Map<string, PayslipYtdSummary>>(() => new Map());
+  const [serverRows, setServerRows] = useState<CalculatedSalaryRow[] | null>(null);
+  const [serverOverallTotal, setServerOverallTotal] = useState<number>(salaryRows.length);
+  const [serverDepartments, setServerDepartments] = useState<string[]>([]);
+  const [serverSections, setServerSections] = useState<string[]>([]);
+  const [serverDesignations, setServerDesignations] = useState<string[]>([]);
+  const [singlePayslipData, setSinglePayslipData] = useState<SingleEmployeePayslipPayload | null>(null);
 
   const customizationRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(filters.search.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [filters.search]);
 
   useEffect(() => {
     try {
@@ -1374,6 +1402,63 @@ export default function SalarySlipView({
     };
   }, [customizationOpen]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const params = new URLSearchParams({
+      year: String(monthConfig.year),
+      month: String(monthConfig.month),
+      page: '1',
+      pageSize: 'all',
+    });
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (filters.deptFilter !== 'ALL') params.set('department', filters.deptFilter);
+    if (filters.sectionFilter !== 'ALL') params.set('section', filters.sectionFilter);
+    if (filters.designationFilter !== 'ALL') params.set('designation', filters.designationFilter);
+    if (filters.categoryFilter !== 'ALL') params.set('category', filters.categoryFilter);
+    if (filters.shiftFilter !== 'ALL') params.set('shift', filters.shiftFilter);
+    if (filters.conditionFilter !== 'ALL') params.set('condition', filters.conditionFilter);
+
+    apiFetch(`/api/salary/paged?${params.toString()}`, {signal: controller.signal})
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          payload: {
+            rows?: CalculatedSalaryRow[];
+            overallTotal?: number;
+            departments?: string[];
+            sections?: string[];
+            designations?: string[];
+          } | null
+        ) => {
+          if (!active || !payload) return;
+          setServerRows(Array.isArray(payload.rows) ? payload.rows : []);
+          setServerOverallTotal(Number(payload.overallTotal) || 0);
+          setServerDepartments(Array.isArray(payload.departments) ? payload.departments : []);
+          setServerSections(Array.isArray(payload.sections) ? payload.sections : []);
+          setServerDesignations(Array.isArray(payload.designations) ? payload.designations : []);
+        }
+      )
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    monthConfig.year,
+    monthConfig.month,
+    debouncedSearch,
+    filters.deptFilter,
+    filters.sectionFilter,
+    filters.designationFilter,
+    filters.categoryFilter,
+    filters.shiftFilter,
+    filters.conditionFilter,
+    revision,
+  ]);
+
   const printTimestamp = useMemo(
     () => formatPrintTimestamp(monthConfig.updatedAt, isEn),
     [monthConfig.updatedAt, isEn]
@@ -1383,7 +1468,8 @@ export default function SalarySlipView({
   const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
   const hasActiveFilters = hasActiveWorkerFilters(filters);
 
-  const filteredRows = useMemo(() => {
+  const clientFilteredRows = useMemo(() => {
+    if (salaryRows.length === 0) return [];
     return salaryRows.filter((r) => {
       if (!matchesWorkerFilters(r.employee, filters, rosterShiftMap)) return false;
       if (filters.conditionFilter === 'STATUS_PAID') {
@@ -1419,6 +1505,10 @@ export default function SalarySlipView({
     });
   }, [salaryRows, filters, rosterShiftMap, paymentMethods, disbByEmpId]);
 
+  const filteredRows = serverRows !== null ? serverRows : clientFilteredRows;
+  const effectiveOverallTotal =
+    serverRows !== null ? serverOverallTotal : salaryRows.length;
+
   const payslipResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}|${printAllMode ? 'all' : 'single'}`;
   const payslipPagination = usePagination(filteredRows, {
     resetKey: payslipResetKey,
@@ -1440,6 +1530,33 @@ export default function SalarySlipView({
     filteredRows.findIndex((r) => r.employee.employeeId === selectedEmpId)
   );
   const currentRow = filteredRows[currentIndex] || filteredRows[0];
+
+  useEffect(() => {
+    if (printAllMode) return;
+    const empId = currentRow?.employee.employeeId;
+    if (!empId) {
+      setSinglePayslipData(null);
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    apiFetch(
+      `/api/payslip/${encodeURIComponent(empId)}?year=${monthConfig.year}&month=${monthConfig.month}`,
+      {signal: controller.signal}
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: SingleEmployeePayslipPayload | null) => {
+        if (!active || !payload || !payload.row) return;
+        setSinglePayslipData(payload);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [printAllMode, currentRow?.employee.employeeId, monthConfig.year, monthConfig.month, revision]);
 
   const toggleField = (key: BoolFieldKey) => {
     setCustomization((prev) => ({...prev, [key]: !prev[key]}));
@@ -1606,7 +1723,15 @@ export default function SalarySlipView({
 
             <button
               type="button"
-              onClick={() => setPrintAllMode((v) => !v)}
+              onClick={() => {
+                setPrintAllMode((v) => {
+                  const next = !v;
+                  if (next) {
+                    void onRequestPrintAllData?.();
+                  }
+                  return next;
+                });
+              }}
               disabled={filteredRows.length === 0}
               className={`col-span-2 sm:col-span-1 order-3 sm:order-2 inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap disabled:opacity-50 ${
                 printAllMode
@@ -1647,10 +1772,13 @@ export default function SalarySlipView({
           onChange={setFilters}
           onReset={() => setFilters(createDefaultWorkerFilters())}
           employees={allEmployees}
+          departmentsList={serverDepartments}
+          sectionsList={serverSections}
+          designationsList={serverDesignations}
           shifts={shifts}
           conditionOptions={conditionOptions}
           conditionDefaultLabel={isEn ? 'All Salary & Payment Statuses' : 'সকল বেতন ও পেমেন্ট অবস্থা'}
-          totalCount={salaryRows.length}
+          totalCount={effectiveOverallTotal}
           filteredCount={filteredRows.length}
           language={settings.language}
         />
@@ -1772,21 +1900,35 @@ export default function SalarySlipView({
             </div>
 
             {(() => {
-              const d = disbByEmpId.get(currentRow.employee.employeeId) || null;
+              const singleMatch =
+                singlePayslipData &&
+                singlePayslipData.row.employee.employeeId === currentRow.employee.employeeId
+                  ? singlePayslipData
+                  : null;
+              const activeRow = singleMatch ? singleMatch.row : currentRow;
+              const d = singleMatch
+                ? singleMatch.disbursement
+                : disbByEmpId.get(currentRow.employee.employeeId) || null;
               return (
                 <PayslipCard
-                  row={currentRow}
+                  row={activeRow}
                   settings={settings}
                   monthConfig={monthConfig}
                   customization={customization}
                   paymentMethods={paymentMethods}
                   disbursement={d}
                   companyAccount={d?.companyAccountId ? accById.get(d.companyAccountId) || null : null}
-                  leaveBalances={leaveBalances}
-                  loans={loans}
-                  recurringItems={recurringItems}
-                  salaryArrears={salaryArrears}
-                  pfLedger={pfLedger}
+                  leaveBalances={
+                    singleMatch
+                      ? singleMatch.leaveBalance
+                        ? [singleMatch.leaveBalance]
+                        : []
+                      : leaveBalances
+                  }
+                  loans={singleMatch ? singleMatch.loans : loans}
+                  recurringItems={singleMatch ? singleMatch.recurringItems : recurringItems}
+                  salaryArrears={singleMatch ? singleMatch.salaryArrears : salaryArrears}
+                  pfLedger={singleMatch ? singleMatch.pfLedger : pfLedger}
                   ytdSummary={ytdByEmpId.get(currentRow.employee.employeeId) || null}
                   printTimestamp={printTimestamp}
                   onOpenEmployeeProfile={onOpenEmployeeProfile}

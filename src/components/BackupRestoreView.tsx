@@ -10,7 +10,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent} from 'react';
-import {apiFetch} from '../utils/authClient';
+import {apiFetch, ensureReauthenticated} from '../utils/authClient';
 import type {AppSettings, AuditLog} from '../shared/payrollEngine';
 import {usePagination} from '../hooks/usePagination';
 import ConfirmDialog from './ConfirmDialog';
@@ -182,6 +182,15 @@ export default function BackupRestoreView({
   };
 
   const handleConfirmFactoryReset = async () => {
+    const verified = await ensureReauthenticated({
+      freshRequired: true,
+      actionLabel: isEn ? 'Factory Reset All Data' : 'সম্পূর্ণ ডাটা ফ্যাক্টরি রিসেট',
+    });
+    if (!verified) {
+      setErrorMsg(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      setResetConfirmOpen(false);
+      return;
+    }
     setResetting(true);
     setErrorMsg('');
     setMessage('');
@@ -227,6 +236,15 @@ export default function BackupRestoreView({
   };
 
   const handleConfirmLoadDemo = async () => {
+    const verified = await ensureReauthenticated({
+      freshRequired: true,
+      actionLabel: isEn ? 'Load Demo Showcase Data' : 'ডেমো ডাটাবেস লোড',
+    });
+    if (!verified) {
+      setErrorMsg(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      setDemoConfirmOpen(false);
+      return;
+    }
     setLoadingDemo(true);
     setErrorMsg('');
     setMessage('');
@@ -274,6 +292,15 @@ export default function BackupRestoreView({
 
   const handleExecuteCustomReset = async () => {
     if (selectedCount === 0) return;
+    const verified = await ensureReauthenticated({
+      freshRequired: true,
+      actionLabel: isEn ? 'Execute Selective Data Reset' : 'সিলেক্টিভ ডাটা রিসেট',
+    });
+    if (!verified) {
+      setErrorMsg(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      setCustomConfirmOpen(false);
+      return;
+    }
     setCustomResetting(true);
     setErrorMsg('');
     setMessage('');
@@ -356,6 +383,13 @@ export default function BackupRestoreView({
   const handleDownloadDbBackup = async () => {
     setErrorMsg('');
     setMessage('');
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn ? 'Download SQLite (.db) Backup' : 'ডাটাবেস ব্যাকআপ (.db) ডাউনলোড',
+    });
+    if (!verified) {
+      setErrorMsg(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      return;
+    }
     setDownloadingFormat('db');
     try {
       const res = await apiFetch('/api/backup/db');
@@ -399,6 +433,13 @@ export default function BackupRestoreView({
   const handleDownloadJsonBackup = async () => {
     setErrorMsg('');
     setMessage('');
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn ? 'Download JSON Backup' : 'JSON ব্যাকআপ ডাউনলোড',
+    });
+    if (!verified) {
+      setErrorMsg(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      return;
+    }
     setDownloadingFormat('json');
     try {
       const res = await apiFetch('/api/backup');
@@ -510,6 +551,15 @@ export default function BackupRestoreView({
 
   const handleConfirmRestore = async () => {
     if (!pendingRestore) return;
+    const verified = await ensureReauthenticated({
+      freshRequired: true,
+      actionLabel: isEn ? 'Restore Payroll Backup' : 'পেরোল ব্যাকআপ রিস্টোর',
+    });
+    if (!verified) {
+      setErrorMsg(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      setConfirmOpen(false);
+      return;
+    }
     setRestoring(true);
     setErrorMsg('');
     try {

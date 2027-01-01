@@ -1,11 +1,13 @@
 import {
   calculateGrossSalary,
   getDaysInMonth,
+  getMonthCalendarStats,
   getMonthKey,
   round2,
   computeMonthlyPfContribution,
   type Employee,
   type EmployeeRecurringItem,
+  type PayableDaysMode,
   type PfLedgerEntry,
   type PfLedgerSource,
   type RecurringCalcMode,
@@ -89,11 +91,16 @@ export function saveRecurringItem(input: {
   const note = String(input.note || '').trim().slice(0, 240);
 
   if (input.id && input.id > 0) {
-    db.prepare(
-      `UPDATE employee_recurring_items SET
-        itemType = ?, name = ?, calcMode = ?, amount = ?, startMonthKey = ?, endMonthKey = ?, isActive = ?, note = ?, updatedAt = ?
-       WHERE id = ?`
-    ).run(itemType, name, calcMode, amount, startMonthKey, endMonthKey, isActive, note, now, input.id);
+    const info = db
+      .prepare(
+        `UPDATE employee_recurring_items SET
+          itemType = ?, name = ?, calcMode = ?, amount = ?, startMonthKey = ?, endMonthKey = ?, isActive = ?, note = ?, updatedAt = ?
+         WHERE id = ? AND employeeId = ?`
+      )
+      .run(itemType, name, calcMode, amount, startMonthKey, endMonthKey, isActive, note, now, input.id, input.employeeId);
+    if (Number(info.changes) === 0) {
+      throw new Error('Recurring item not found for this employee.');
+    }
     bumpDataRevision();
     const row = db
       .prepare(
@@ -561,34 +568,43 @@ export function recordPfWithdrawal(input: {
   if (!Number.isFinite(empW) || !Number.isFinite(erW) || empW < 0 || erW < 0 || empW + erW <= 0) {
     throw new Error('Withdrawal amounts must be non-negative and total must be greater than zero.');
   }
-  const bal = getEmployeePfBalance(input.employeeId);
-  if (empW > bal.employeeShare + 0.005 || erW > bal.employerShare + 0.005) {
-    throw new Error(
-      `Insufficient PF balance. Available — Employee: ${bal.employeeShare.toFixed(2)}, Employer: ${bal.employerShare.toFixed(2)}.`
-    );
-  }
   const now = new Date().toISOString();
-  const info = db
-    .prepare(
-      `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
-       VALUES (?, ?, ?, ?, 'withdrawal', ?, ?, ?)`
-    )
-    .run(
-      input.monthKey,
-      input.employeeId,
-      empW > 0 ? -empW : 0,
-      erW > 0 ? -erW : 0,
-      String(input.note || '').trim().slice(0, 240) || `PF withdrawal (${input.monthKey})`,
-      String(input.recordedBy || ''),
-      now
-    );
+  let insertedId = 0;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const bal = getEmployeePfBalance(input.employeeId);
+    if (empW > bal.employeeShare + 0.005 || erW > bal.employerShare + 0.005) {
+      throw new Error(
+        `Insufficient PF balance. Available — Employee: ${bal.employeeShare.toFixed(2)}, Employer: ${bal.employerShare.toFixed(2)}.`
+      );
+    }
+    const info = db
+      .prepare(
+        `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
+         VALUES (?, ?, ?, ?, 'withdrawal', ?, ?, ?)`
+      )
+      .run(
+        input.monthKey,
+        input.employeeId,
+        empW > 0 ? -empW : 0,
+        erW > 0 ? -erW : 0,
+        String(input.note || '').trim().slice(0, 240) || `PF withdrawal (${input.monthKey})`,
+        String(input.recordedBy || ''),
+        now
+      );
+    insertedId = Number(info.lastInsertRowid);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
   bumpDataRevision();
   const row = db
     .prepare(
       `SELECT pf.*, e.name AS employeeName, e.department AS department
        FROM pf_ledger pf LEFT JOIN employees e ON e.employeeId = pf.employeeId WHERE pf.id = ?`
     )
-    .get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+    .get(insertedId) as Record<string, unknown>;
   return mapPfLedgerRow(row);
 }
 
@@ -743,7 +759,8 @@ export function deletePfEntry(id: number): boolean {
 export function applyMonthPfContributions(
   monthKey: string,
   actorUsername: string,
-  allowedEmployeeIds?: Set<string> | null
+  allowedEmployeeIds?: Set<string> | null,
+  options?: {useExistingTransaction?: boolean}
 ): {
   postedCount: number;
   totalEmployeeShare: number;
@@ -759,53 +776,186 @@ export function applyMonthPfContributions(
       e.isPfEnrolled !== false &&
       (!allowedEmployeeIds || allowedEmployeeIds.has(e.employeeId))
   );
-  const existingEmpIds = new Set(
-    (
-      db
-        .prepare("SELECT employeeId FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'")
-        .all(monthKey) as Array<{employeeId: string}>
-    ).map((r) => r.employeeId)
-  );
-  const now = new Date().toISOString();
-  const insertStmt = db.prepare(
-    `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
-     VALUES (?, ?, ?, ?, 'payroll', ?, ?, ?)`
-  );
   let postedCount = 0;
   let totalEmployeeShare = 0;
   let totalEmployerShare = 0;
-  for (const emp of activeEmployees) {
-    if (existingEmpIds.has(emp.employeeId)) continue;
-    const gross = calculateGrossSalary(emp);
-    const {employeeShare, employerShare} = computeMonthlyPfContribution(emp, settings.pfConfig, gross);
-    if (employeeShare <= 0 && employerShare <= 0) continue;
-    insertStmt.run(
-      monthKey,
-      emp.employeeId,
-      employeeShare,
-      employerShare,
-      `Auto PF posting for ${monthKey}`,
-      actorUsername || 'system',
-      now
+  const useOuterTx = Boolean(options?.useExistingTransaction);
+  if (!useOuterTx) db.exec('BEGIN IMMEDIATE;');
+  try {
+    const existingEmpIds = new Set(
+      (
+        db
+          .prepare("SELECT employeeId FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'")
+          .all(monthKey) as Array<{employeeId: string}>
+      ).map((r) => r.employeeId)
     );
-    postedCount++;
-    totalEmployeeShare = round2(totalEmployeeShare + employeeShare);
-    totalEmployerShare = round2(totalEmployerShare + employerShare);
+    const now = new Date().toISOString();
+    const insertStmt = db.prepare(
+      `INSERT INTO pf_ledger (monthKey, employeeId, employeeShare, employerShare, source, note, recordedBy, createdAt)
+       VALUES (?, ?, ?, ?, 'payroll', ?, ?, ?)`
+    );
+    const proratePf = Boolean(settings.pfConfig.prorateByAttendance);
+    let earnedRatioByEmp: Map<string, number> | null = null;
+    if (proratePf) {
+      earnedRatioByEmp = new Map();
+      const cfgRow = db
+        .prepare(
+          'SELECT year, month, weeklyHolidays, payableDaysMode, customPayableDays FROM month_configs WHERE monthKey = ?'
+        )
+        .get(monthKey) as
+        | {
+            year: number;
+            month: number;
+            weeklyHolidays: string;
+            payableDaysMode: string;
+            customPayableDays: number;
+          }
+        | undefined;
+      let year = Number(monthKey.slice(0, 4));
+      let month = Number(monthKey.slice(5, 7));
+      let weeklyHolidays: number[] = [5];
+      let payableDaysMode: PayableDaysMode = 'fixed_30';
+      let customPayableDays = 30;
+      if (cfgRow) {
+        year = Number(cfgRow.year);
+        month = Number(cfgRow.month);
+        try {
+          const parsed = JSON.parse(cfgRow.weeklyHolidays);
+          if (Array.isArray(parsed)) weeklyHolidays = parsed;
+        } catch {
+          weeklyHolidays = [5];
+        }
+        if (
+          cfgRow.payableDaysMode === 'fixed_30' ||
+          cfgRow.payableDaysMode === 'calendar_days' ||
+          cfgRow.payableDaysMode === 'working_days' ||
+          cfgRow.payableDaysMode === 'custom'
+        ) {
+          payableDaysMode = cfgRow.payableDaysMode;
+        }
+        customPayableDays = Number(cfgRow.customPayableDays) || 30;
+      }
+      const stats = getMonthCalendarStats(year, month, weeklyHolidays, payableDaysMode, customPayableDays);
+      const attRows = db
+        .prepare('SELECT employeeId, day, status FROM attendance WHERE monthKey = ?')
+        .all(monthKey) as Array<{employeeId: string; day: number; status: string}>;
+      const attMapByEmp = new Map<string, Map<number, string>>();
+      for (const ar of attRows) {
+        let dayMap = attMapByEmp.get(ar.employeeId);
+        if (!dayMap) {
+          dayMap = new Map();
+          attMapByEmp.set(ar.employeeId, dayMap);
+        }
+        dayMap.set(Number(ar.day), String(ar.status || ''));
+      }
+      for (const emp of activeEmployees) {
+        const dayMap = attMapByEmp.get(emp.employeeId);
+        let joinBeforeDay = 0;
+        const joinMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(emp.joiningDate || '').trim());
+        if (joinMatch) {
+          const jYear = Number(joinMatch[1]);
+          const jMonth = Number(joinMatch[2]);
+          const jDay = Number(joinMatch[3]);
+          const currentMonthVal = year * 12 + month;
+          const joinMonthVal = jYear * 12 + jMonth;
+          if (joinMonthVal > currentMonthVal) {
+            joinBeforeDay = stats.totalCalendarDays + 1;
+          } else if (joinMonthVal === currentMonthVal && jDay > 1) {
+            joinBeforeDay = Math.min(stats.totalCalendarDays + 1, jDay);
+          }
+        }
+        let preJoiningDays = 0;
+        let absentDays = 0;
+        let halfDays = 0;
+        for (let d = 1; d <= stats.totalCalendarDays; d++) {
+          const st = dayMap?.get(d);
+          if (!st && d < joinBeforeDay) {
+            preJoiningDays++;
+            continue;
+          }
+          if (st === 'A') absentDays++;
+          else if (st === 'H') halfDays++;
+        }
+        const effectiveAbsentDays = round2(absentDays + halfDays * 0.5);
+        const unpaidDaysTotal =
+          preJoiningDays >= stats.totalCalendarDays
+            ? stats.payableDaysUsed
+            : round2(effectiveAbsentDays + preJoiningDays);
+        const ratio =
+          stats.payableDaysUsed > 0
+            ? Math.max(0, Math.min(1, (stats.payableDaysUsed - unpaidDaysTotal) / stats.payableDaysUsed))
+            : 1;
+        earnedRatioByEmp.set(emp.employeeId, ratio);
+      }
+    }
+    for (const emp of activeEmployees) {
+      if (existingEmpIds.has(emp.employeeId)) continue;
+      const gross = calculateGrossSalary(emp);
+      const earnedRatio = earnedRatioByEmp ? (earnedRatioByEmp.get(emp.employeeId) ?? 1) : 1;
+      const {employeeShare, employerShare} = computeMonthlyPfContribution(
+        emp,
+        settings.pfConfig,
+        gross,
+        {earnedRatio}
+      );
+      if (employeeShare <= 0 && employerShare <= 0) continue;
+      insertStmt.run(
+        monthKey,
+        emp.employeeId,
+        employeeShare,
+        employerShare,
+        `Auto PF posting for ${monthKey}`,
+        actorUsername || 'system',
+        now
+      );
+      postedCount++;
+      totalEmployeeShare = round2(totalEmployeeShare + employeeShare);
+      totalEmployerShare = round2(totalEmployerShare + employerShare);
+    }
+    if (!useOuterTx) db.exec('COMMIT;');
+  } catch (err) {
+    if (!useOuterTx) db.exec('ROLLBACK;');
+    throw err;
   }
-  if (postedCount > 0) bumpDataRevision();
+  if (!useOuterTx && postedCount > 0) bumpDataRevision();
   return {postedCount, totalEmployeeShare, totalEmployerShare};
+}
+
+/**
+ * Reverses only auto-posted payroll ledger entries when a locked month is unlocked.
+ * Preserves manual monthly_adjustments and salary_disbursements.
+ */
+export function reverseMonthAutoPostedLedgersTx(monthKey: string): {
+  reversedPfCount: number;
+  reversedEmiCount: number;
+  reversedArrearCount: number;
+} {
+  const pfInfo = db
+    .prepare("DELETE FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'")
+    .run(monthKey);
+  const reversedPfCount = Number(pfInfo.changes) || 0;
+
+  const arrearInfo = db
+    .prepare("UPDATE salary_arrears SET status = 'pending' WHERE targetMonthKey = ? AND status = 'posted'")
+    .run(monthKey);
+  const reversedArrearCount = Number(arrearInfo.changes) || 0;
+
+  const affectedLoans = db
+    .prepare("SELECT DISTINCT loanId FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'")
+    .all(monthKey) as Array<{loanId: number}>;
+  const emiInfo = db
+    .prepare("DELETE FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'")
+    .run(monthKey);
+  const reversedEmiCount = Number(emiInfo.changes) || 0;
+  for (const row of affectedLoans) {
+    recalculateLoanPaidAmountTx(row.loanId);
+  }
+
+  return {reversedPfCount, reversedEmiCount, reversedArrearCount};
 }
 
 export function rollbackMonthPayrollAdjustmentsTx(monthKey: string): void {
   db.prepare('DELETE FROM monthly_adjustments WHERE monthKey = ?').run(monthKey);
   db.prepare('DELETE FROM salary_disbursements WHERE monthKey = ?').run(monthKey);
-  db.prepare("DELETE FROM pf_ledger WHERE monthKey = ? AND source = 'payroll'").run(monthKey);
-  db.prepare("UPDATE salary_arrears SET status = 'pending' WHERE targetMonthKey = ? AND status = 'posted'").run(monthKey);
-  const affectedLoans = db
-    .prepare("SELECT DISTINCT loanId FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'")
-    .all(monthKey) as Array<{loanId: number}>;
-  db.prepare("DELETE FROM loan_repayments WHERE monthKey = ? AND source = 'payroll'").run(monthKey);
-  for (const row of affectedLoans) {
-    recalculateLoanPaidAmountTx(row.loanId);
-  }
+  reverseMonthAutoPostedLedgersTx(monthKey);
 }

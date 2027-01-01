@@ -1,12 +1,9 @@
 import {
   Banknote,
   BarChart3,
-  Calendar,
   CalendarCheck,
   CalendarDays,
   CalendarRange,
-  ChevronDown,
-  ChevronRight,
   Clock,
   Database,
   FileCheck2,
@@ -15,33 +12,31 @@ import {
   Landmark,
   Layers,
   LayoutDashboard,
-  Lock,
-  LockOpen,
-  LogOut,
-  Menu,
   Receipt,
   RefreshCw,
   Settings,
   ShieldCheck,
   TrendingUp,
-  User,
   Users,
   X,
 } from 'lucide-react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import AuthGateView from './components/AuthGateView';
-import ChangePasswordModal from './components/ChangePasswordModal';
-import CleanInstallOnboardingModal from './components/CleanInstallOnboardingModal';
 import {type NavTab} from './components/DashboardView';
-import GlobalEmployeeProfileOverlay, {
-  type ProfileOverlaySubView,
-} from './components/GlobalEmployeeProfileOverlay';
-import ReauthModal from './components/ReauthModal';
+import {type ProfileOverlaySubView} from './components/GlobalEmployeeProfileOverlay';
 import {type SettingsTab} from './components/SettingsView';
 import {useToast} from './components/ToastProvider';
-import UnifiedUserAccountModal from './components/UnifiedUserAccountModal';
+import AppHeader from './components/layout/AppHeader';
+import AppSidebar from './components/layout/AppSidebar';
+import SessionTimeoutModal from './components/layout/SessionTimeoutModal';
 import {useGlobalModalFocusTrap} from './hooks/useGlobalModalFocusTrap';
+
+const ChangePasswordModal = lazy(() => import('./components/ChangePasswordModal'));
+const CleanInstallOnboardingModal = lazy(() => import('./components/CleanInstallOnboardingModal'));
+const GlobalEmployeeProfileOverlay = lazy(() => import('./components/GlobalEmployeeProfileOverlay'));
+const ReauthModal = lazy(() => import('./components/ReauthModal'));
+const UnifiedUserAccountModal = lazy(() => import('./components/UnifiedUserAccountModal'));
 
 const DashboardView = lazy(() => import('./components/DashboardView'));
 const EmployeeManagementView = lazy(() => import('./components/EmployeeManagementView'));
@@ -61,7 +56,7 @@ const PfTaxModuleView = lazy(() => import('./components/PfTaxModuleView'));
 const ReportsView = lazy(() => import('./components/ReportsView'));
 const SettingsView = lazy(() => import('./components/SettingsView'));
 const BackupRestoreView = lazy(() => import('./components/BackupRestoreView'));
-import {BENGALI_MONTHS, ENGLISH_MONTHS, setActiveCustomCurrencySymbol} from './shared/formatters';
+import {setActiveCustomCurrencySymbol} from './shared/formatters';
 import {
   calculateEmployeeSalary,
   computeLoanDeductionForMonth,
@@ -174,6 +169,8 @@ function buildRouteHash(tab: NavTab, settingsTab: SettingsTab, empId?: string): 
 interface BootstrapResponse {
   revision?: number;
   lastModifiedAt?: string;
+  revisions?: Record<string, number>;
+  sections?: string[];
   onboarding?: {
     needsOnboardingChoice: boolean;
     demoDbAvailable: boolean;
@@ -209,6 +206,147 @@ interface BootstrapResponse {
   auditLogs: AuditLog[];
 }
 
+const TAB_REQUIRED_SECTIONS: Record<NavTab, readonly string[]> = {
+  dashboard: ['settings', 'org'],
+  employees: ['settings', 'org', 'employees'],
+  attendance: ['settings', 'org', 'employees', 'attendance', 'roster', 'leaves'],
+  roster: ['settings', 'org', 'employees', 'attendance', 'roster'],
+  leaves: ['settings', 'org', 'employees', 'roster', 'leaves'],
+  ot: ['settings', 'org'],
+  bonus: ['settings', 'org'],
+  loans: ['settings', 'org', 'employees', 'loans'],
+  increments: ['settings', 'org', 'employees', 'increments'],
+  adjustments: [
+    'settings',
+    'org',
+    'employees',
+    'attendance',
+    'roster',
+    'adjustments',
+    'loans',
+    'settlements',
+    'compliance',
+  ],
+  settlements: ['settings', 'org', 'employees', 'settlements'],
+  'salary-sheet': ['settings', 'org'],
+  'salary-slip': ['settings', 'org'],
+  disbursement: ['settings', 'org'],
+  'pf-tax': [
+    'settings',
+    'org',
+    'employees',
+    'attendance',
+    'roster',
+    'adjustments',
+    'loans',
+    'settlements',
+    'compliance',
+  ],
+  reports: [
+    'settings',
+    'org',
+    'employees',
+    'attendance',
+    'roster',
+    'adjustments',
+    'disbursements',
+    'loans',
+    'leaves',
+    'increments',
+    'settlements',
+    'compliance',
+  ],
+  settings: ['settings', 'org', 'employees', 'audit'],
+  backup: ['settings', 'org', 'audit'],
+};
+
+const PROFILE_OVERLAY_REQUIRED_SECTIONS = [
+  'settings',
+  'org',
+  'employees',
+  'attendance',
+  'roster',
+  'adjustments',
+  'disbursements',
+  'loans',
+  'leaves',
+  'increments',
+  'settlements',
+  'compliance',
+] as const;
+
+const SALARY_SLIP_PRINT_ALL_SECTIONS = [
+  'settings',
+  'org',
+  'employees',
+  'attendance',
+  'roster',
+  'adjustments',
+  'disbursements',
+  'loans',
+  'leaves',
+  'increments',
+  'settlements',
+  'compliance',
+] as const;
+
+function getRequiredSectionsForState(
+  tab: NavTab,
+  hasProfileOverlay: boolean,
+  salarySlipPrintAll: boolean
+): string[] {
+  const set = new Set<string>(TAB_REQUIRED_SECTIONS[tab] || ['settings', 'org']);
+  if (hasProfileOverlay) {
+    for (const s of PROFILE_OVERLAY_REQUIRED_SECTIONS) set.add(s);
+  }
+  if (tab === 'salary-slip' && salarySlipPrintAll) {
+    for (const s of SALARY_SLIP_PRINT_ALL_SECTIONS) set.add(s);
+  }
+  return Array.from(set);
+}
+
+function normalizeBootstrapResponse(
+  json: Partial<BootstrapResponse>,
+  prev?: BootstrapResponse | null
+): BootstrapResponse {
+  const base: Partial<BootstrapResponse> = prev ? {...prev, ...json} : {...json};
+  return {
+    revision: typeof json.revision === 'number' ? json.revision : prev?.revision,
+    lastModifiedAt: json.lastModifiedAt ?? prev?.lastModifiedAt,
+    revisions: json.revisions ?? prev?.revisions,
+    sections: json.sections,
+    onboarding: json.onboarding ?? prev?.onboarding,
+    settings: (json.settings ?? prev?.settings) as AppSettings,
+    monthConfig: (json.monthConfig ?? prev?.monthConfig) as MonthConfig,
+    departments: base.departments || [],
+    designations: base.designations || [],
+    salaryGrades: base.salaryGrades || [],
+    shifts: base.shifts || [],
+    paymentMethods: base.paymentMethods || [],
+    companyPaymentAccounts: base.companyPaymentAccounts || [],
+    employees: base.employees || [],
+    attendance: base.attendance || [],
+    rosterEntries: base.rosterEntries || [],
+    adjustments: base.adjustments || [],
+    disbursements: base.disbursements || [],
+    loans: base.loans || [],
+    leaveQuota: base.leaveQuota,
+    leaveRequests: base.leaveRequests || [],
+    leaveBalances: base.leaveBalances || [],
+    leaveTypes: base.leaveTypes || [],
+    leaveCredits: base.leaveCredits || [],
+    recurringItems: base.recurringItems || [],
+    salaryArrears: base.salaryArrears || [],
+    pfLedger: base.pfLedger || [],
+    tdsChallans: base.tdsChallans || [],
+    frozenSalaryRows: base.frozenSalaryRows,
+    employeeDocumentSummary: base.employeeDocumentSummary || [],
+    increments: base.increments || [],
+    settlements: base.settlements || [],
+    auditLogs: base.auditLogs || [],
+  };
+}
+
 export default function App() {
   const now = new Date();
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
@@ -233,11 +371,14 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [selfAccountModalOpen, setSelfAccountModalOpen] = useState(false);
   const [logoutNotice, setLogoutNotice] = useState('');
-  const [reauthRequest, setReauthRequest] = useState<{
-    actionLabel?: string;
-    freshRequired?: boolean;
-    resolve: (res: {reauthToken: string; expiresAt: string} | null) => void;
-  } | null>(null);
+  const [reauthQueue, setReauthQueue] = useState<
+    Array<{
+      actionLabel?: string;
+      freshRequired?: boolean;
+      resolve: (res: {reauthToken: string; expiresAt: string} | null) => void;
+    }>
+  >([]);
+  const activeReauthRequest = reauthQueue[0] || null;
   const [idleCountdownSeconds, setIdleCountdownSeconds] = useState<number | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
   const inIdleWarningRef = useRef<boolean>(false);
@@ -250,6 +391,18 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('synced');
   const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
   const lastRevisionRef = useRef<number | null>(null);
+  const lastDomainRevisionsRef = useRef<Record<string, number> | null>(null);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchSeqRef = useRef(0);
+  const loadedMonthKeyRef = useRef<string | null>(null);
+  const loadedSectionsRef = useRef<Set<string>>(new Set());
+  const [salarySlipPrintAllRequested, setSalarySlipPrintAllRequested] = useState(false);
+  const activeTabRef = useRef<NavTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const profileEmployeeIdRef = useRef<string | null>(profileEmployeeId);
+  profileEmployeeIdRef.current = profileEmployeeId;
+  const salarySlipPrintAllRef = useRef<boolean>(salarySlipPrintAllRequested);
+  salarySlipPrintAllRef.current = salarySlipPrintAllRequested;
   const hashInitializedRef = useRef(false);
   const toast = useToast();
   const [expandedNavGroups, setExpandedNavGroups] = useState<Record<string, boolean>>(() => {
@@ -329,24 +482,28 @@ export default function App() {
       setSelfAccountModalOpen(false);
       setIdleCountdownSeconds(null);
       inIdleWarningRef.current = false;
-      setReauthRequest((prev) => {
-        prev?.resolve(null);
-        return null;
+      setReauthQueue((prev) => {
+        prev.forEach((item) => item.resolve(null));
+        return [];
       });
       lastRevisionRef.current = null;
+      lastDomainRevisionsRef.current = null;
+      loadedMonthKeyRef.current = null;
+      loadedSectionsRef.current = new Set();
+      fetchAbortRef.current?.abort();
       refreshAuthStatus();
     });
     const cleanupReauth = installReauthPromptHandler(
       (ctx) =>
         new Promise((resolve) => {
-          setReauthRequest((prev) => {
-            if (prev) prev.resolve(null);
-            return {
+          setReauthQueue((prev) => [
+            ...prev,
+            {
               actionLabel: ctx.actionLabel,
               freshRequired: ctx.freshRequired,
               resolve,
-            };
-          });
+            },
+          ]);
         })
     );
     refreshAuthStatus(true);
@@ -392,37 +549,98 @@ export default function App() {
   }, [currentUser]);
 
   const fetchData = useCallback(
-    async (options?: {silent?: boolean} | unknown) => {
+    async (options?: {silent?: boolean; sections?: string[]} | unknown) => {
       if (!currentUser || currentUser.mustChangePassword) return;
-      const isSilent =
-        typeof options === 'object' && options !== null && 'silent' in options
-          ? Boolean((options as {silent?: boolean}).silent)
-          : false;
+      const opts =
+        typeof options === 'object' && options !== null
+          ? (options as {silent?: boolean; sections?: string[]})
+          : {};
+      const isSilent = Boolean(opts.silent);
+      const monthKey = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+      const isSameMonth = loadedMonthKeyRef.current === monthKey;
+
+      let requestedSections: string[];
+      let isMergeIntoCurrentMonth = false;
+      if (Array.isArray(opts.sections) && opts.sections.length > 0) {
+        requestedSections = Array.from(
+          new Set(opts.sections.filter((s) => typeof s === 'string' && s.trim()))
+        );
+        isMergeIntoCurrentMonth = isSameMonth;
+      } else if (isSameMonth && loadedSectionsRef.current.size > 0) {
+        requestedSections = Array.from(loadedSectionsRef.current);
+        isMergeIntoCurrentMonth = true;
+      } else {
+        requestedSections = getRequiredSectionsForState(
+          activeTabRef.current,
+          Boolean(profileEmployeeIdRef.current),
+          salarySlipPrintAllRef.current
+        );
+        isMergeIntoCurrentMonth = false;
+      }
+
       if (!isSilent) {
         setLoading(true);
       }
+      // Cancel any superseded in-flight month load so stale responses never overwrite fresh data
+      if (!isMergeIntoCurrentMonth) {
+        fetchAbortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      if (!isMergeIntoCurrentMonth) {
+        fetchAbortRef.current = controller;
+      }
+      const seq = ++fetchSeqRef.current;
+
       try {
         setError('');
-        const res = await apiFetch(`/api/bootstrap?year=${selectedYear}&month=${selectedMonth}`);
+        const sectionParam =
+          requestedSections.length > 0
+            ? `&sections=${encodeURIComponent(requestedSections.join(','))}`
+            : '';
+        const res = await apiFetch(
+          `/api/bootstrap?year=${selectedYear}&month=${selectedMonth}${sectionParam}`,
+          {signal: controller.signal}
+        );
         if (!res.ok) {
           throw new Error('Failed to load application data.');
         }
-        const json = (await res.json()) as BootstrapResponse;
+        const json = (await res.json()) as Partial<BootstrapResponse>;
+        // Ignore out-of-order stale full/month-switch responses
+        if (!isMergeIntoCurrentMonth && seq !== fetchSeqRef.current) {
+          return;
+        }
         if (typeof json.revision === 'number') {
           lastRevisionRef.current = json.revision;
         }
-        setActiveCustomCurrencySymbol(json.settings?.currencySymbol);
-        setData(json);
+        if (json.revisions && typeof json.revisions === 'object') {
+          lastDomainRevisionsRef.current = {...json.revisions};
+        }
+        if (json.settings?.currencySymbol !== undefined) {
+          setActiveCustomCurrencySymbol(json.settings.currencySymbol);
+        }
+        if (isMergeIntoCurrentMonth) {
+          for (const sec of requestedSections) {
+            loadedSectionsRef.current.add(sec);
+          }
+          setData((prev) => (prev ? normalizeBootstrapResponse(json, prev) : prev));
+        } else {
+          loadedMonthKeyRef.current = monthKey;
+          loadedSectionsRef.current = new Set(requestedSections);
+          setData(normalizeBootstrapResponse(json));
+        }
         setSyncStatus('synced');
         setLastSyncTime(new Date());
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
         if (!isSilent) {
           setError(err instanceof Error ? err.message : 'Disconnected from server.');
         } else {
           setSyncStatus('offline');
         }
       } finally {
-        if (!isSilent) {
+        if (!isSilent && seq === fetchSeqRef.current) {
           setLoading(false);
         }
       }
@@ -434,6 +652,39 @@ export default function App() {
     if (!currentUser || currentUser.mustChangePassword) return;
     fetchData();
   }, [fetchData, currentUser]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.mustChangePassword) return;
+    const monthKey = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+    if (loadedMonthKeyRef.current !== monthKey) return;
+    const required = getRequiredSectionsForState(
+      activeTab,
+      Boolean(profileEmployeeId),
+      salarySlipPrintAllRequested
+    );
+    const missing = required.filter((s) => !loadedSectionsRef.current.has(s));
+    if (missing.length > 0) {
+      void fetchData({silent: true, sections: missing});
+    }
+  }, [
+    currentUser,
+    activeTab,
+    profileEmployeeId,
+    salarySlipPrintAllRequested,
+    selectedYear,
+    selectedMonth,
+    fetchData,
+  ]);
+
+  const handleRequestSalarySlipPrintAll = useCallback(async () => {
+    setSalarySlipPrintAllRequested(true);
+    const missing = SALARY_SLIP_PRINT_ALL_SECTIONS.filter(
+      (s) => !loadedSectionsRef.current.has(s)
+    );
+    if (missing.length > 0) {
+      await fetchData({silent: true, sections: missing});
+    }
+  }, [fetchData]);
 
   const checkSyncRevision = useCallback(
     async (forced = false) => {
@@ -462,15 +713,50 @@ export default function App() {
           }
           return;
         }
-        const {revision} = (await res.json()) as {revision: number; lastModifiedAt: string};
+        const {revision, revisions} = (await res.json()) as {
+          revision: number;
+          lastModifiedAt: string;
+          revisions?: Record<string, number>;
+        };
         if (lastRevisionRef.current === null) {
           lastRevisionRef.current = revision;
+          if (revisions) lastDomainRevisionsRef.current = {...revisions};
           setSyncStatus('synced');
           setLastSyncTime(new Date());
         } else if (revision !== lastRevisionRef.current || forced) {
+          const prevDomains = lastDomainRevisionsRef.current;
+          const monthKey = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+          let changedSections: string[] | undefined;
+          if (!forced && revisions && prevDomains && loadedMonthKeyRef.current === monthKey) {
+            const changed = Object.keys(revisions).filter(
+              (domain) => revisions[domain] !== prevDomains[domain]
+            );
+            if (changed.length === 0) {
+              lastRevisionRef.current = revision;
+              lastDomainRevisionsRef.current = {...revisions};
+              setSyncStatus('synced');
+              setLastSyncTime(new Date());
+              return;
+            }
+            const loadedSet = loadedSectionsRef.current;
+            const relevantChanged =
+              loadedSet.size > 0
+                ? changed.filter((domain) => loadedSet.has(domain))
+                : changed;
+            if (relevantChanged.length === 0) {
+              lastRevisionRef.current = revision;
+              lastDomainRevisionsRef.current = {...revisions};
+              setData((prev) => (prev ? {...prev, revision} : prev));
+              setSyncStatus('synced');
+              setLastSyncTime(new Date());
+              return;
+            }
+            changedSections = relevantChanged;
+          }
           setSyncStatus('syncing');
-          await fetchData({silent: true});
+          await fetchData({silent: true, sections: changedSections});
           lastRevisionRef.current = revision;
+          if (revisions) lastDomainRevisionsRef.current = {...revisions};
           setSyncStatus('synced');
           setLastSyncTime(new Date());
         } else {
@@ -481,7 +767,7 @@ export default function App() {
         setSyncStatus('offline');
       }
     },
-    [currentUser, fetchData]
+    [currentUser, fetchData, selectedYear, selectedMonth]
   );
 
   // Background Auto-Sync: 15-second periodic check with tab-visibility and focus awareness
@@ -529,8 +815,16 @@ export default function App() {
     }
   }, [currentUser, activeTab, settingsSubTab]);
 
+  const needsClientSalaryRows =
+    Boolean(profileEmployeeId) ||
+    activeTab === 'attendance' ||
+    activeTab === 'adjustments' ||
+    activeTab === 'pf-tax' ||
+    activeTab === 'reports' ||
+    (activeTab === 'salary-slip' && salarySlipPrintAllRequested);
+
   const salaryRows = useMemo(() => {
-    if (!data) return [];
+    if (!data || !needsClientSalaryRows) return [];
     if (data.monthConfig.isLocked && data.frozenSalaryRows && data.frozenSalaryRows.length > 0) {
       return data.frozenSalaryRows;
     }
@@ -541,6 +835,13 @@ export default function App() {
       const list = attByEmp.get(rec.employeeId);
       if (list) list.push(rec);
       else attByEmp.set(rec.employeeId, [rec]);
+    }
+
+    const rosterByEmp = new Map<string, RosterEntry[]>();
+    for (const entry of data.rosterEntries || []) {
+      const list = rosterByEmp.get(entry.employeeId);
+      if (list) list.push(entry);
+      else rosterByEmp.set(entry.employeeId, [entry]);
     }
 
     const adjByEmp = new Map<string, MonthlyAdjustment>();
@@ -573,10 +874,19 @@ export default function App() {
       }
     }
 
-    const allRecurring = data.recurringItems || [];
+    const recByEmp = new Map<string, EmployeeRecurringItem[]>();
+    for (const item of data.recurringItems || []) {
+      const list = recByEmp.get(item.employeeId);
+      if (list) list.push(item);
+      else recByEmp.set(item.employeeId, [item]);
+    }
 
     return activeEmployees.map((emp, idx) => {
-      const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
+      const recTotals = computeRecurringTotalsForMonth(
+        recByEmp.get(emp.employeeId) || [],
+        emp,
+        monthKey
+      );
       return calculateEmployeeSalary(
         idx + 1,
         emp,
@@ -584,7 +894,7 @@ export default function App() {
         attByEmp.get(emp.employeeId) || [],
         adjByEmp.get(emp.employeeId),
         {
-          rosterEntries: data.rosterEntries || [],
+          rosterEntries: rosterByEmp.get(emp.employeeId) || [],
           shifts: data.shifts || [],
           loanDeduction: loanDedByEmp.get(emp.employeeId) || 0,
           recurringAllowance: recTotals.recurringAllowance,
@@ -596,7 +906,7 @@ export default function App() {
         }
       );
     });
-  }, [data]);
+  }, [data, needsClientSalaryRows]);
 
   const allNavItems: {id: NavTab; labelBn: string; labelEn: string; icon: typeof LayoutDashboard}[] = [
     {id: 'dashboard', labelBn: 'ড্যাশবোর্ড', labelEn: 'Dashboard', icon: LayoutDashboard},
@@ -740,10 +1050,10 @@ export default function App() {
     setLangSaving(true);
     setLocalLangOverride(nextLang);
     try {
-      const res = await apiFetch('/api/settings', {
+      const res = await apiFetch('/api/settings/language', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({...data.settings, language: nextLang}),
+        body: JSON.stringify({language: nextLang}),
       });
       if (!res.ok) {
         setLocalLangOverride(prevOverride);
@@ -814,9 +1124,9 @@ export default function App() {
 
   const handleSignOut = useCallback(
     async (reason: 'user' | 'idle' = 'user') => {
-      setReauthRequest((prev) => {
-        prev?.resolve(null);
-        return null;
+      setReauthQueue((prev) => {
+        prev.forEach((item) => item.resolve(null));
+        return [];
       });
       setIdleCountdownSeconds(null);
       inIdleWarningRef.current = false;
@@ -836,6 +1146,10 @@ export default function App() {
       setProfileEmployeeId(null);
       setSelfAccountModalOpen(false);
       lastRevisionRef.current = null;
+      lastDomainRevisionsRef.current = null;
+      loadedMonthKeyRef.current = null;
+      loadedSectionsRef.current = new Set();
+      fetchAbortRef.current?.abort();
       refreshAuthStatus();
     },
     [data?.settings.language, authStatus.language, refreshAuthStatus]
@@ -961,23 +1275,25 @@ export default function App() {
   if (currentUser.mustChangePassword) {
     return (
       <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-6">
-        <ChangePasswordModal
-          open={true}
-          forced={true}
-          username={currentUser.username}
-          currentUser={currentUser}
-          language={lang}
-          onClose={() => {}}
-          onPasswordChanged={(_newToken, updatedUser) => {
-            setCurrentUser(updatedUser);
-            setActiveTab(getFirstAllowedNavTab(updatedUser));
-            setSettingsSubTab(getFirstAllowedSettingsTab(updatedUser));
-          }}
-          onUserUpdated={(updatedUser) => {
-            setCurrentUser(updatedUser);
-          }}
-          onSignOut={() => handleSignOut('user')}
-        />
+        <Suspense fallback={null}>
+          <ChangePasswordModal
+            open={true}
+            forced={true}
+            username={currentUser.username}
+            currentUser={currentUser}
+            language={lang}
+            onClose={() => {}}
+            onPasswordChanged={(_newToken, updatedUser) => {
+              setCurrentUser(updatedUser);
+              setActiveTab(getFirstAllowedNavTab(updatedUser));
+              setSettingsSubTab(getFirstAllowedSettingsTab(updatedUser));
+            }}
+            onUserUpdated={(updatedUser) => {
+              setCurrentUser(updatedUser);
+            }}
+            onSignOut={() => handleSignOut('user')}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -996,507 +1312,50 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full overflow-x-clip flex bg-slate-50 text-slate-900 print:block print:min-h-0 print:overflow-visible print:bg-white">
-      {/* Mobile Sidebar Backdrop */}
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden no-print"
-          onClick={() => setMobileMenuOpen(false)}
-        />
-      )}
-
-      {/* Sidebar Navigation */}
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 border-r border-slate-200 bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:z-20 lg:translate-x-0 no-print ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <div className="flex h-full flex-col">
-          {/* Brand Header */}
-          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {data?.settings.factoryLogo ? (
-                <img
-                  src={data.settings.factoryLogo}
-                  alt={data.settings.factoryName || 'Company Logo'}
-                  className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
-                />
-              ) : null}
-              <div className="min-w-0">
-                <div className="text-sm font-bold tracking-tight text-slate-900 truncate">
-                  {data?.settings.factoryName || (isEn ? 'Corporate Payroll' : 'কর্পোরেট পেরোল')}
-                </div>
-                <div className="text-[11px] font-medium text-slate-500 truncate">
-                  {isEn ? 'HR & Payroll System' : 'মানবসম্পদ ও বেতন সিস্টেম'}
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(false)}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
-              aria-label={isEn ? 'Close menu' : 'মেনু বন্ধ করুন'}
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-
-          {/* Nav Links — 5 Collapsible Category Groups */}
-          <nav
-            aria-label={isEn ? 'Main navigation' : 'প্রধান মেনু'}
-            className="flex-1 overflow-y-auto px-3 py-3 space-y-2"
-          >
-            {navGroups.map((group) => {
-              const isExpanded = Boolean(expandedNavGroups[group.id]);
-              const hasActiveChild = group.items.some((item) => item.id === activeTab);
-              const groupListId = `nav-group-${group.id}`;
-              return (
-                <div key={group.id} className="space-y-0.5">
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    aria-controls={groupListId}
-                    onClick={() => toggleNavGroup(group.id)}
-                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                      hasActiveChild
-                        ? 'text-teal-800 hover:bg-teal-50/70'
-                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
-                    }`}
-                  >
-                    <span className="truncate">
-                      {lang === 'en' ? group.labelEn : group.labelBn}
-                    </span>
-                    {isExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                    )}
-                  </button>
-                  {isExpanded && (
-                    <div id={groupListId} className="space-y-0.5 pl-1">
-                      {group.items.map((item) => {
-                        const Icon = item.icon;
-                        const isActive = activeTab === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            aria-current={isActive ? 'page' : undefined}
-                            onClick={() => handleSelectNav(item.id)}
-                            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                              isActive
-                                ? 'bg-teal-700 text-white'
-                                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <Icon
-                              className={`h-4 w-4 shrink-0 ${
-                                isActive ? 'text-white' : 'text-slate-500'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">
-                              {lang === 'en' ? item.labelEn : item.labelBn}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </nav>
-
-          {/* Factory Footer Note */}
-          <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
-            <div className="font-semibold text-slate-800 truncate">
-              {data?.settings.factoryName || (isEn ? 'Corporate HR & Payroll' : 'কর্পোরেট এইচআর ও পেরোল')}
-            </div>
-            <div className="mt-0.5 text-[11px] truncate">
-              {currentUser.displayName} · {roleLabel}
-              {deptScopeText ? ` · ${deptScopeText}` : ''}
-            </div>
-          </div>
-        </div>
-      </aside>
+      <AppSidebar
+        mobileMenuOpen={mobileMenuOpen}
+        onCloseMobileMenu={() => setMobileMenuOpen(false)}
+        factoryLogo={data?.settings.factoryLogo}
+        factoryName={data?.settings.factoryName}
+        navGroups={navGroups}
+        expandedNavGroups={expandedNavGroups}
+        onToggleNavGroup={toggleNavGroup}
+        activeTab={activeTab}
+        onSelectNav={handleSelectNav}
+        currentUser={currentUser}
+        roleLabel={roleLabel}
+        deptScopeText={deptScopeText}
+        lang={lang}
+      />
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-x-clip print:block print:overflow-visible">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-6 lg:py-3 no-print">
-          <div className="flex items-center justify-between gap-2 sm:gap-4">
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden"
-                aria-label={isEn ? 'Open menu' : 'মেনু খুলুন'}
-              >
-                <Menu className="h-5 w-5" />
-              </button>
-              <div className="min-w-0 flex-1">
-                <h1 className="text-sm font-bold text-slate-900 truncate sm:text-base lg:text-lg">
-                  {lang === 'en' ? currentNav?.labelEn : currentNav?.labelBn}
-                </h1>
-              </div>
-            </div>
-
-            {/* Right Controls: Full desktop bar (lg+) + compact Row 1 controls (< lg) */}
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-              {/* Desktop inline Month/Year/Lock/Sync controls */}
-              <div className="hidden lg:flex items-center gap-1.5">
-                {(activeTab !== 'backup' &&
-                  (activeTab !== 'settings' || settingsSubTab === 'monthly')) && (
-                  <>
-                    <Calendar className="h-4 w-4 text-slate-400" />
-                    <select
-                      aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
-                    >
-                      {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
-                        <option key={mName} value={idx + 1}>
-                          {mName}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
-                      value={selectedYear}
-                      onChange={(e) => setSelectedYear(Number(e.target.value))}
-                      className="font-mono-num rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
-                    >
-                      {Array.from(
-                        new Set([
-                          ...Array.from({length: 101}, (_, i) => 2000 + i),
-                          selectedYear,
-                        ])
-                      )
-                        .sort((a, b) => a - b)
-                        .map((y) => (
-                          <option key={y} value={y}>
-                            {y}
-                          </option>
-                        ))}
-                    </select>
-
-                    {data?.monthConfig && (() => {
-                      const isMonthLocked = Boolean(data.monthConfig.isLocked);
-                      const canOpenMonthly =
-                        canAccessNavTab(currentUser, 'settings') &&
-                        canAccessSettingsTab(currentUser, 'monthly');
-                      return (
-                        <button
-                          type="button"
-                          disabled={!canOpenMonthly}
-                          onClick={() => {
-                            if (!canOpenMonthly) return;
-                            setActiveTab('settings');
-                            setSettingsSubTab('monthly');
-                          }}
-                          title={
-                            isMonthLocked
-                              ? isEn
-                                ? 'This month is locked. Click to manage in Monthly Settings.'
-                                : 'এই মাসটি লক করা আছে। মাসিক সেটিংসে দেখতে ক্লিক করুন।'
-                              : isEn
-                                ? 'This month is open for edits. Click to manage lock status.'
-                                : 'এই মাসটি সম্পাদনার জন্য খোলা আছে। লক অবস্থা পরিচালনা করতে ক্লিক করুন।'
-                          }
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                            isMonthLocked
-                              ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                              : 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70'
-                          } ${canOpenMonthly ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
-                        >
-                          {isMonthLocked ? (
-                            <Lock className="h-3.5 w-3.5 shrink-0" />
-                          ) : (
-                            <LockOpen className="h-3.5 w-3.5 shrink-0" />
-                          )}
-                          <span>
-                            {isMonthLocked
-                              ? isEn
-                                ? 'Locked'
-                                : 'লকড'
-                              : isEn
-                                ? 'Open'
-                                : 'খোলা'}
-                          </span>
-                        </button>
-                      );
-                    })()}
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => checkSyncRevision(true)}
-                  disabled={syncStatus === 'syncing'}
-                  title={
-                    syncStatus === 'syncing'
-                      ? (isEn ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
-                      : syncStatus === 'offline'
-                        ? (isEn ? 'Offline / Reconnecting. Click to retry.' : 'অফলাইন। পুনরায় চেষ্টা করতে ক্লিক করুন।')
-                        : (isEn
-                            ? `Live synced at ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}. Click to refresh.`
-                            : `শেষ সিঙ্ক: ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}। রিফ্রেশ করতে ক্লিক করুন।`)
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 focus:outline-none transition-colors"
-                  aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      syncStatus === 'syncing'
-                        ? 'animate-spin text-teal-600'
-                        : syncStatus === 'offline'
-                          ? 'text-amber-500'
-                          : 'text-slate-500'
-                    }`}
-                  />
-                  <span className="hidden xl:inline text-[11px] text-slate-600 tabular-nums">
-                    {syncStatus === 'syncing'
-                      ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
-                      : syncStatus === 'offline'
-                        ? (isEn ? 'Offline' : 'অফলাইন')
-                        : lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}
-                  </span>
-                </button>
-              </div>
-
-              {/* Quick Language Toggle */}
-              <div
-                role="group"
-                aria-label={isEn ? 'Interface language' : 'ভাষা নির্বাচন'}
-                className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold shrink-0"
-              >
-                <button
-                  type="button"
-                  disabled={langSaving}
-                  aria-pressed={lang === 'en'}
-                  onClick={() => handleToggleLanguage('en')}
-                  className={`min-h-[30px] rounded-md px-2 py-1 leading-none transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                    lang === 'en'
-                      ? 'bg-white text-teal-800 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  EN
-                </button>
-                <button
-                  type="button"
-                  disabled={langSaving}
-                  aria-pressed={lang === 'bn'}
-                  onClick={() => handleToggleLanguage('bn')}
-                  className={`min-h-[30px] rounded-md px-2 py-1 leading-none transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                    lang === 'bn'
-                      ? 'bg-white text-teal-800 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  বাংলা
-                </button>
-              </div>
-
-              {currentUser.id > 0 ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setSelfAccountModalOpen(true)}
-                    title={
-                      isEn
-                        ? 'Open your account, password, 2FA, and sessions'
-                        : 'আপনার অ্যাকাউন্ট, পাসওয়ার্ড, ২এফএ ও সেশন খুলুন'
-                    }
-                    aria-label={
-                      isEn
-                        ? 'Open your account and security settings'
-                        : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
-                    }
-                    className="hidden lg:inline-flex items-center gap-2 border-l border-slate-200 pl-3 pr-2 py-1 rounded-r-lg text-xs text-slate-600 whitespace-nowrap hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
-                  >
-                    <User className="h-3.5 w-3.5 shrink-0 text-teal-700" />
-                    <span className="font-semibold text-slate-800 max-w-[140px] truncate">
-                      {currentUser.displayName}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{roleLabel}</span>
-                    {deptScopeText && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-slate-500">{deptScopeText}</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelfAccountModalOpen(true)}
-                    title={
-                      isEn
-                        ? `${currentUser.displayName} — Account & Security`
-                        : `${currentUser.displayName} — অ্যাকাউন্ট ও নিরাপত্তা`
-                    }
-                    aria-label={
-                      isEn
-                        ? 'Open your account and security settings'
-                        : 'আপনার অ্যাকাউন্ট ও নিরাপত্তা সেটিংস খুলুন'
-                    }
-                    className="inline-flex h-9 w-9 sm:w-auto lg:hidden items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white sm:px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
-                  >
-                    <User className="h-4 w-4 shrink-0 text-teal-700" />
-                    <span className="hidden sm:inline max-w-[100px] truncate">
-                      {currentUser.displayName}
-                    </span>
-                  </button>
-                </>
-              ) : (
-                <div className="hidden lg:flex items-center gap-2 border-l border-slate-200 pl-3 text-xs text-slate-600 whitespace-nowrap">
-                  <span className="font-semibold text-slate-800 max-w-[140px] truncate">
-                    {currentUser.displayName}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{roleLabel}</span>
-                  {deptScopeText && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-slate-500">{deptScopeText}</span>
-                    </>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => handleSignOut('user')}
-                aria-label={isEn ? 'Sign Out' : 'লগআউট'}
-                className="inline-flex h-9 w-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white sm:px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
-              >
-                <LogOut className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">{isEn ? 'Sign Out' : 'লগআউট'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile/Tablet Row 2: Contextual Month / Year / Lock / Live Sync */}
-          <div className="mt-2 flex items-center gap-1.5 border-t border-slate-100 pt-2 lg:hidden">
-            {(activeTab !== 'backup' &&
-              (activeTab !== 'settings' || settingsSubTab === 'monthly')) ? (
-              <>
-                <select
-                  aria-label={isEn ? 'Select month' : 'মাস নির্বাচন'}
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                  className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
-                >
-                  {(lang === 'en' ? ENGLISH_MONTHS : BENGALI_MONTHS).map((mName, idx) => (
-                    <option key={mName} value={idx + 1}>
-                      {mName}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label={isEn ? 'Select year' : 'বছর নির্বাচন'}
-                  value={selectedYear}
-                  onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  className="font-mono-num min-h-[38px] w-[88px] shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none"
-                >
-                  {Array.from(
-                    new Set([
-                      ...Array.from({length: 101}, (_, i) => 2000 + i),
-                      selectedYear,
-                    ])
-                  )
-                    .sort((a, b) => a - b)
-                    .map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
-                </select>
-
-                {data?.monthConfig && (() => {
-                  const isMonthLocked = Boolean(data.monthConfig.isLocked);
-                  const canOpenMonthly =
-                    canAccessNavTab(currentUser, 'settings') &&
-                    canAccessSettingsTab(currentUser, 'monthly');
-                  return (
-                    <button
-                      type="button"
-                      disabled={!canOpenMonthly}
-                      onClick={() => {
-                        if (!canOpenMonthly) return;
-                        setActiveTab('settings');
-                        setSettingsSubTab('monthly');
-                      }}
-                      aria-label={
-                        isMonthLocked
-                          ? isEn
-                            ? 'Locked month settings'
-                            : 'লকড মাসের সেটিংস'
-                          : isEn
-                            ? 'Open month settings'
-                            : 'খোলা মাসের সেটিংস'
-                      }
-                      className={`inline-flex h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap ${
-                        isMonthLocked
-                          ? 'border-amber-200 bg-amber-50 text-amber-800'
-                          : 'border-teal-200 bg-teal-50/70 text-teal-800'
-                      }`}
-                    >
-                      {isMonthLocked ? (
-                        <Lock className="h-3.5 w-3.5 shrink-0" />
-                      ) : (
-                        <LockOpen className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                      <span className="hidden sm:inline">
-                        {isMonthLocked ? (isEn ? 'Locked' : 'লকড') : (isEn ? 'Open' : 'খোলা')}
-                      </span>
-                    </button>
-                  );
-                })()}
-              </>
-            ) : (
-              <span className="flex-1 text-xs text-slate-500 truncate">
-                {currentUser.displayName} · {roleLabel}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => checkSyncRevision(true)}
-              disabled={syncStatus === 'syncing'}
-              title={
-                syncStatus === 'syncing'
-                  ? (isEn ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
-                  : syncStatus === 'offline'
-                    ? (isEn ? 'Offline. Click to retry.' : 'অফলাইন। পুনরায় চেষ্টা করতে ক্লিক করুন।')
-                    : (isEn
-                        ? `Last synced at ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
-                        : `শেষ সিঙ্ক: ${lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`)
-              }
-              aria-label={isEn ? 'Sync live data' : 'লাইভ ডাটা সিঙ্ক'}
-              className="inline-flex h-[38px] w-[38px] sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 sm:px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-            >
-              <RefreshCw
-                className={`h-4 w-4 shrink-0 ${
-                  syncStatus === 'syncing'
-                    ? 'animate-spin text-teal-600'
-                    : syncStatus === 'offline'
-                      ? 'text-amber-500'
-                      : 'text-slate-500'
-                }`}
-              />
-              <span className="hidden sm:inline tabular-nums">
-                {syncStatus === 'syncing'
-                  ? (isEn ? 'Syncing...' : 'সিঙ্ক...')
-                  : syncStatus === 'offline'
-                    ? (isEn ? 'Offline' : 'অফলাইন')
-                    : lastSyncTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}
-              </span>
-            </button>
-          </div>
-        </header>
+        <AppHeader
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          title={(lang === 'en' ? currentNav?.labelEn : currentNav?.labelBn) || ''}
+          activeTab={activeTab}
+          settingsSubTab={settingsSubTab}
+          selectedMonth={selectedMonth}
+          onChangeMonth={setSelectedMonth}
+          selectedYear={selectedYear}
+          onChangeYear={setSelectedYear}
+          monthConfig={data?.monthConfig}
+          currentUser={currentUser}
+          onOpenMonthlySettings={() => {
+            setActiveTab('settings');
+            setSettingsSubTab('monthly');
+          }}
+          syncStatus={syncStatus}
+          lastSyncTime={lastSyncTime}
+          onRefreshSync={() => checkSyncRevision(true)}
+          lang={lang}
+          langSaving={langSaving}
+          onToggleLanguage={handleToggleLanguage}
+          onOpenAccountModal={() => setSelfAccountModalOpen(true)}
+          roleLabel={roleLabel}
+          deptScopeText={deptScopeText}
+          onSignOut={() => handleSignOut('user')}
+        />
 
         {/* Main Viewport */}
         <main
@@ -1563,6 +1422,7 @@ export default function App() {
                   salaryRows={salaryRows}
                   userRole={currentUser.role}
                   currentUser={currentUser}
+                  revision={data.revision || 0}
                   onNavigate={handleSelectNav}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1712,6 +1572,7 @@ export default function App() {
                     hasModulePermission(effectivePermissions, 'overtime', 'manage')
                   }
                   deepLink={moduleDeepLink?.tab === 'ot' ? moduleDeepLink : null}
+                  revision={data.revision || 0}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1729,6 +1590,7 @@ export default function App() {
                     hasModulePermission(effectivePermissions, 'bonus', 'manage')
                   }
                   deepLink={moduleDeepLink?.tab === 'bonus' ? moduleDeepLink : null}
+                  revision={data.revision || 0}
                   onRefresh={fetchData}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
@@ -1823,6 +1685,7 @@ export default function App() {
                     (!currentUser.allowedDepartments || currentUser.allowedDepartments.length === 0)
                   }
                   deepLink={moduleDeepLink?.tab === 'salary-sheet' ? moduleDeepLink : null}
+                  revision={data.revision || 0}
                   onNavigateModule={handleNavigateModule}
                   onRefresh={fetchData}
                   onOpenPayslip={handleOpenPayslip}
@@ -1845,6 +1708,8 @@ export default function App() {
                   salaryArrears={data.salaryArrears || []}
                   pfLedger={data.pfLedger || []}
                   initialEmployeeId={payslipEmpId}
+                  revision={data.revision || 0}
+                  onRequestPrintAllData={handleRequestSalarySlipPrintAll}
                   onOpenEmployeeProfile={setProfileEmployeeId}
                 />
               )}
@@ -1864,6 +1729,7 @@ export default function App() {
                     hasModulePermission(effectivePermissions, 'reports', 'manage')
                   }
                   deepLink={moduleDeepLink?.tab === 'disbursement' ? moduleDeepLink : null}
+                  revision={data.revision || 0}
                   onRefresh={fetchData}
                   onNavigateToSettings={(subTab) => {
                     if (canAccessSettingsTab(currentUser, subTab)) {
@@ -1975,138 +1841,116 @@ export default function App() {
         </main>
       </div>
 
-      {data && (
-        <GlobalEmployeeProfileOverlay
-          employeeId={profileEmployeeId}
-          settings={effectiveSettings || data.settings}
-          employees={data.employees}
-          departments={data.departments}
-          designations={data.designations || []}
-          salaryGrades={data.salaryGrades || []}
-          shifts={data.shifts || []}
-          paymentMethods={data.paymentMethods || []}
-          monthConfig={data.monthConfig}
-          salaryRows={salaryRows}
-          adjustments={data.adjustments}
-          disbursements={data.disbursements || []}
-          recurringItems={data.recurringItems || []}
-          salaryArrears={data.salaryArrears || []}
-          pfLedger={data.pfLedger || []}
-          loans={data.loans || []}
-          leaveBalances={data.leaveBalances || []}
-          leaveRequests={data.leaveRequests || []}
-          leaveTypes={data.leaveTypes || []}
-          increments={data.increments || []}
-          settlements={data.settlements || []}
-          defaultYear={selectedYear}
-          defaultMonth={selectedMonth}
-          userRole={currentUser.role}
-          currentUser={currentUser}
-          onClose={() => setProfileEmployeeId(null)}
-          onChangeEmployeeId={setProfileEmployeeId}
-          onRefresh={fetchData}
-          onOpenPayslip={canAccessNavTab(currentUser, 'salary-slip') ? handleOpenPayslip : undefined}
-          onSubViewChange={setProfileOverlaySubView}
-          onNavigateTab={(tab) => {
-            if (canAccessNavTab(currentUser, tab)) {
-              handleSelectNav(tab);
-            }
-          }}
-          onNavigateModule={handleNavigateModule}
+      {data && profileEmployeeId && (
+        <Suspense fallback={null}>
+          <GlobalEmployeeProfileOverlay
+            employeeId={profileEmployeeId}
+            settings={effectiveSettings || data.settings}
+            employees={data.employees}
+            departments={data.departments}
+            designations={data.designations || []}
+            salaryGrades={data.salaryGrades || []}
+            shifts={data.shifts || []}
+            paymentMethods={data.paymentMethods || []}
+            monthConfig={data.monthConfig}
+            salaryRows={salaryRows}
+            adjustments={data.adjustments}
+            disbursements={data.disbursements || []}
+            recurringItems={data.recurringItems || []}
+            salaryArrears={data.salaryArrears || []}
+            pfLedger={data.pfLedger || []}
+            loans={data.loans || []}
+            leaveBalances={data.leaveBalances || []}
+            leaveRequests={data.leaveRequests || []}
+            leaveTypes={data.leaveTypes || []}
+            increments={data.increments || []}
+            settlements={data.settlements || []}
+            defaultYear={selectedYear}
+            defaultMonth={selectedMonth}
+            userRole={currentUser.role}
+            currentUser={currentUser}
+            onClose={() => setProfileEmployeeId(null)}
+            onChangeEmployeeId={setProfileEmployeeId}
+            onRefresh={fetchData}
+            onOpenPayslip={canAccessNavTab(currentUser, 'salary-slip') ? handleOpenPayslip : undefined}
+            onSubViewChange={setProfileOverlaySubView}
+            onNavigateTab={(tab) => {
+              if (canAccessNavTab(currentUser, tab)) {
+                handleSelectNav(tab);
+              }
+            }}
+            onNavigateModule={handleNavigateModule}
+          />
+        </Suspense>
+      )}
+
+      {selfAccountModalOpen && currentUser.id > 0 && (
+        <Suspense fallback={null}>
+          <UnifiedUserAccountModal
+            open={true}
+            language={lang}
+            currentUser={currentUser}
+            targetUser={currentUser}
+            initialTab="security"
+            onClose={() => setSelfAccountModalOpen(false)}
+            onCurrentUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
+            onSignOut={() => handleSignOut('user')}
+          />
+        </Suspense>
+      )}
+
+      {Boolean(activeReauthRequest) && (
+        <Suspense fallback={null}>
+          <ReauthModal
+            open={true}
+            language={lang}
+            username={currentUser.username}
+            requires2fa={Boolean(currentUser.totpEnabled)}
+            freshRequired={Boolean(activeReauthRequest?.freshRequired)}
+            actionLabel={activeReauthRequest?.actionLabel}
+            onCancel={() => {
+              setReauthQueue((prev) => {
+                if (prev.length === 0) return prev;
+                prev[0].resolve(null);
+                return prev.slice(1);
+              });
+            }}
+            onVerified={(result) => {
+              setReauthQueue((prev) => {
+                if (prev.length === 0) return prev;
+                prev[0].resolve(result);
+                return prev.slice(1);
+              });
+            }}
+          />
+        </Suspense>
+      )}
+
+      {idleCountdownSeconds !== null && (
+        <SessionTimeoutModal
+          countdownSeconds={idleCountdownSeconds}
+          isEn={isEn}
+          onSignOutNow={() => handleSignOut('idle')}
+          onStaySignedIn={handleStaySignedIn}
         />
       )}
 
-      <UnifiedUserAccountModal
-        open={selfAccountModalOpen && currentUser.id > 0}
-        language={lang}
-        currentUser={currentUser}
-        targetUser={currentUser}
-        initialTab="security"
-        onClose={() => setSelfAccountModalOpen(false)}
-        onCurrentUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
-        onSignOut={() => handleSignOut('user')}
-      />
-
-      <ReauthModal
-        open={Boolean(reauthRequest)}
-        language={lang}
-        username={currentUser.username}
-        requires2fa={Boolean(currentUser.totpEnabled)}
-        freshRequired={Boolean(reauthRequest?.freshRequired)}
-        actionLabel={reauthRequest?.actionLabel}
-        onCancel={() => {
-          if (reauthRequest) {
-            reauthRequest.resolve(null);
-            setReauthRequest(null);
-          }
-        }}
-        onVerified={(result) => {
-          if (reauthRequest) {
-            reauthRequest.resolve(result);
-            setReauthRequest(null);
-          }
-        }}
-      />
-
-      {idleCountdownSeconds !== null && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/60 p-4 no-print"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-xl">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  {isEn ? 'Session Timeout Warning' : 'অটো-লগআউট সতর্কতা'}
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {isEn
-                    ? 'You have been inactive for a while.'
-                    : 'আপনি বেশ কিছুক্ষণ কোনো কাজ করেননি।'}
-                </p>
-              </div>
-              <div className="font-mono-num text-xl font-bold text-amber-700 tabular-nums">
-                00:{String(idleCountdownSeconds).padStart(2, '0')}
-              </div>
-            </div>
-
-            <p className="text-xs leading-relaxed text-slate-600">
-              {isEn
-                ? `For account security, you will be automatically signed out in ${idleCountdownSeconds} second(s). Click "Stay Signed In" to continue working.`
-                : `নিরাপত্তার স্বার্থে আর ${idleCountdownSeconds} সেকেন্ড পর আপনাকে স্বয়ংক্রিয়ভাবে লগআউট করা হবে। কাজ চালিয়ে যেতে "সক্রিয় থাকুন" বাটনে ক্লিক করুন।`}
-            </p>
-
-            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
-              <button
-                type="button"
-                onClick={() => handleSignOut('idle')}
-                className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
-                {isEn ? 'Sign Out Now' : 'এখনই লগআউট'}
-              </button>
-              <button
-                type="button"
-                onClick={handleStaySignedIn}
-                className="min-h-[40px] rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
-              >
-                {isEn ? 'Stay Signed In' : 'সক্রিয় থাকুন'}
-              </button>
-            </div>
-          </div>
-        </div>
+      {Boolean(data?.onboarding?.needsOnboardingChoice) && (
+        <Suspense fallback={null}>
+          <CleanInstallOnboardingModal
+            open={true}
+            language={lang}
+            demoDbAvailable={Boolean(data?.onboarding?.demoDbAvailable)}
+            onCompleted={async (_choice, msgText) => {
+              setOnboardingBanner(msgText);
+              toast.success(msgText);
+              loadedMonthKeyRef.current = null;
+              loadedSectionsRef.current = new Set();
+              await fetchData();
+            }}
+          />
+        </Suspense>
       )}
-
-      <CleanInstallOnboardingModal
-        open={Boolean(data?.onboarding?.needsOnboardingChoice)}
-        language={lang}
-        demoDbAvailable={Boolean(data?.onboarding?.demoDbAvailable)}
-        onCompleted={async (_choice, msgText) => {
-          setOnboardingBanner(msgText);
-          toast.success(msgText);
-          await fetchData();
-        }}
-      />
     </div>
   );
 }

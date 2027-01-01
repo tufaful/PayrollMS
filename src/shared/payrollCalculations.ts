@@ -18,7 +18,7 @@ import {
   type LatePolicyConfig,
   type PfConfig,
   type TaxConfig,
-} from './payrollEngine';
+} from './payrollEngine.ts';
 
 export function round2(value: number): number {
   const num = Number(value);
@@ -353,11 +353,20 @@ export function calculateGrossSalary(emp: Pick<Employee, 'basicSalary' | 'houseR
 }
 
 export function computeLoanDeductionForMonth(
-  loan: Pick<EmployeeLoan, 'principalAmount' | 'monthlyInstallment' | 'paidAmount' | 'startMonthKey' | 'status'>,
+  loan: Pick<
+    EmployeeLoan,
+    'principalAmount' | 'totalPayableAmount' | 'monthlyInstallment' | 'paidAmount' | 'startMonthKey' | 'status'
+  >,
   monthKey: string,
   repayments?: Pick<LoanRepayment, 'monthKey' | 'amount' | 'source'>[]
 ): {amount: number; posted: boolean; remainingAfter: number} {
-  const remainingBefore = round2(Math.max(0, Number(loan.principalAmount) - Number(loan.paidAmount)));
+  const principal = Math.max(0, Number(loan.principalAmount) || 0);
+  const totalPayable = round2(
+    loan.totalPayableAmount !== undefined && Number(loan.totalPayableAmount) > 0
+      ? Math.max(principal, Number(loan.totalPayableAmount))
+      : principal
+  );
+  const remainingBefore = round2(Math.max(0, totalPayable - Number(loan.paidAmount)));
   if (Array.isArray(repayments)) {
     const postedSum = round2(
       repayments
@@ -393,7 +402,8 @@ export function computeLoanDeductionForMonth(
 export function computeMonthlyTds(
   employee: Employee,
   taxConfig: TaxConfig | undefined,
-  grossSalary: number
+  grossSalary: number,
+  options?: {bonusAndOtThisMonth?: number; earnedRatio?: number}
 ): number {
   if (!taxConfig?.enabled) return 0;
   if (employee.isTaxExempt) return 0;
@@ -405,8 +415,18 @@ export function computeMonthlyTds(
     return round2(Math.max(0, Number(employee.monthlyTaxOverride)));
   }
   const monthlyBase = taxConfig.basis === 'basic' ? employee.basicSalary : grossSalary;
-  const annualIncome = Math.max(0, monthlyBase * 12);
-  let remaining = Math.max(0, annualIncome - Math.max(0, Number(taxConfig.annualExemptionAmount) || 0));
+  const bonusAndOt =
+    taxConfig.includeBonusAndOtInAnnual && options?.bonusAndOtThisMonth
+      ? Math.max(0, Number(options.bonusAndOtThisMonth) || 0)
+      : 0;
+  const annualIncome = Math.max(0, monthlyBase * 12 + bonusAndOt);
+  const baseExemption = Math.max(0, Number(taxConfig.annualExemptionAmount) || 0);
+  const femaleExemption = Math.max(0, Number(taxConfig.femaleAnnualExemptionAmount) || 0);
+  const effectiveExemption =
+    employee.gender === 'Female' && femaleExemption > baseExemption
+      ? femaleExemption
+      : baseExemption;
+  let remaining = Math.max(0, annualIncome - effectiveExemption);
   if (remaining <= 0) return 0;
 
   let annualTax = 0;
@@ -423,18 +443,32 @@ export function computeMonthlyTds(
     annualTax += width * (rate / 100);
     remaining -= width;
   }
-  return round2(annualTax / 12);
+  const rebatePct = Math.max(0, Math.min(100, Number(taxConfig.rebatePercent) || 0));
+  if (rebatePct > 0) {
+    annualTax = annualTax * (1 - rebatePct / 100);
+  }
+  let monthlyTax = annualTax / 12;
+  if (taxConfig.prorateByAttendance && options?.earnedRatio !== undefined) {
+    const ratio = Math.max(0, Math.min(1, Number(options.earnedRatio) || 0));
+    monthlyTax *= ratio;
+  }
+  return round2(Math.max(0, monthlyTax));
 }
 
 export function computeMonthlyPfContribution(
   employee: Employee,
   pfConfig: PfConfig | undefined,
-  grossSalary: number
+  grossSalary: number,
+  options?: {earnedRatio?: number}
 ): {employeeShare: number; employerShare: number} {
   if (!pfConfig?.enabled || employee.isPfEnrolled === false) {
     return {employeeShare: 0, employerShare: 0};
   }
-  const base = pfConfig.basis === 'gross' ? grossSalary : employee.basicSalary;
+  let base = pfConfig.basis === 'gross' ? grossSalary : employee.basicSalary;
+  if (pfConfig.prorateByAttendance && options?.earnedRatio !== undefined) {
+    const ratio = Math.max(0, Math.min(1, Number(options.earnedRatio) || 0));
+    base *= ratio;
+  }
   const empPct = Math.max(0, Math.min(100, Number(pfConfig.employeeContributionPercent) || 0));
   const erPct = Math.max(0, Math.min(100, Number(pfConfig.employerContributionPercent) || 0));
   return {
@@ -550,6 +584,7 @@ export function calculateEmployeeSalary(
   let weeklyHolidayDays = 0;
   let paidLeaveDays = 0;
   let publicHolidayDays = 0;
+  let preJoiningDays = 0;
   let dailyRegularOtHours = 0;
   let dailyHolidayOtHours = 0;
   let lateDays = 0;
@@ -557,8 +592,28 @@ export function calculateEmployeeSalary(
 
   let rosterNightShifts = 0;
 
+  // Determine mid-month / future joining boundary so pre-joining days do not default to Present/Weekly Off
+  let joinBeforeDay = 0;
+  const joinMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(employee.joiningDate || '').trim());
+  if (joinMatch) {
+    const jYear = Number(joinMatch[1]);
+    const jMonth = Number(joinMatch[2]);
+    const jDay = Number(joinMatch[3]);
+    const currentMonthVal = config.year * 12 + config.month;
+    const joinMonthVal = jYear * 12 + jMonth;
+    if (joinMonthVal > currentMonthVal) {
+      joinBeforeDay = stats.totalCalendarDays + 1;
+    } else if (joinMonthVal === currentMonthVal && jDay > 1) {
+      joinBeforeDay = Math.min(stats.totalCalendarDays + 1, jDay);
+    }
+  }
+
   for (let d = 1; d <= stats.totalCalendarDays; d++) {
     const rec = recordByDay.get(d);
+    if (!rec && d < joinBeforeDay) {
+      preJoiningDays++;
+      continue;
+    }
     const resolved = resolveEmployeeDayRoster({
       year: config.year,
       month: config.month,
@@ -641,7 +696,7 @@ export function calculateEmployeeSalary(
   ) {
     attendanceBonus = round2(Math.max(0, Number(adjustment.attendanceBonusOverride)));
     attendanceBonusSource = 'manual';
-  } else if (effectiveAbsentDays === 0) {
+  } else if (effectiveAbsentDays === 0 && preJoiningDays === 0) {
     const configuredRate =
       employee.attendanceBonusAmount !== null &&
       employee.attendanceBonusAmount !== undefined &&
@@ -666,8 +721,13 @@ export function calculateEmployeeSalary(
   const deductionBase = config.deductionBasis === 'gross' ? grossSalary : round2(employee.basicSalary);
   const perDayDeductionRate = round2(deductionBase / stats.payableDaysUsed);
 
+  const unpaidDaysTotal = preJoiningDays >= stats.totalCalendarDays
+    ? stats.payableDaysUsed
+    : round2(effectiveAbsentDays + preJoiningDays);
   const attendanceDeduction = config.attendanceDeductionEnabled
-    ? round2((deductionBase / stats.payableDaysUsed) * effectiveAbsentDays)
+    ? preJoiningDays >= stats.totalCalendarDays
+      ? round2(grossSalary)
+      : round2(Math.min(deductionBase, (deductionBase / stats.payableDaysUsed) * unpaidDaysTotal))
     : 0;
 
   const otherDeduction = round2(adjustment?.otherDeduction ?? 0);
@@ -686,8 +746,17 @@ export function calculateEmployeeSalary(
   const latePenaltyDays = latePen.penaltyDays;
   const latePenaltyAmount = latePen.penaltyAmount;
 
-  const taxDeduction = computeMonthlyTds(employee, rosterOptions?.taxConfig, grossSalary);
-  const pf = computeMonthlyPfContribution(employee, rosterOptions?.pfConfig, grossSalary);
+  const earnedRatio =
+    stats.payableDaysUsed > 0
+      ? Math.max(0, Math.min(1, (stats.payableDaysUsed - unpaidDaysTotal) / stats.payableDaysUsed))
+      : 1;
+  const taxDeduction = computeMonthlyTds(employee, rosterOptions?.taxConfig, grossSalary, {
+    bonusAndOtThisMonth: round2(totalOtAmount + totalBonus),
+    earnedRatio,
+  });
+  const pf = computeMonthlyPfContribution(employee, rosterOptions?.pfConfig, grossSalary, {
+    earnedRatio,
+  });
   const pfEmployeeDeduction = pf.employeeShare;
   const pfEmployerContribution = pf.employerShare;
 
@@ -701,9 +770,11 @@ export function calculateEmployeeSalary(
       pfEmployeeDeduction
   );
 
-  const netSalary = round2(
-    Math.max(0, grossSalary + totalOtAmount + totalBonus + recurringAllowance + arrearAmount - totalDeduction)
+  const rawNetSalary = round2(
+    grossSalary + totalOtAmount + totalBonus + recurringAllowance + arrearAmount - totalDeduction
   );
+  const netSalary = round2(Math.max(0, rawNetSalary));
+  const deficitAmount = rawNetSalary < 0 ? round2(-rawNetSalary) : 0;
 
   const hasDoubleOtRisk =
     (dailyRegularOtHours > 0 && extraRegularOtHours > 0) ||
@@ -755,6 +826,9 @@ export function calculateEmployeeSalary(
     deductionNote: adjustment?.deductionNote ?? '',
     totalDeduction,
     netSalary,
+    rawNetSalary,
+    deficitAmount,
+    preJoiningDays,
     hasDoubleOtRisk,
     rosterNightShifts: round2(rosterNightShifts),
     lateDays,

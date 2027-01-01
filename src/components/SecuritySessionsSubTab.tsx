@@ -21,6 +21,7 @@ import {
 } from '../shared/payrollEngine';
 import {
   apiFetch,
+  ensureReauthenticated,
   fetchActiveSessions,
   fetchSecurityLogs,
   revokeOtherSessions,
@@ -180,9 +181,16 @@ export default function SecuritySessionsSubTab({
   const handleSaveTimeoutPolicy = async (e: FormEvent) => {
     e.preventDefault();
     if (!settings) return;
-    setPolicySaving(true);
     setPolicyMsg('');
     setPolicyError('');
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn ? 'Update Auto-Logout Policy' : 'অটো-লগআউট সময় পরিবর্তন',
+    });
+    if (!verified) {
+      setPolicyError(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      return;
+    }
+    setPolicySaving(true);
     try {
       const payload: AppSettings = {
         ...settings,

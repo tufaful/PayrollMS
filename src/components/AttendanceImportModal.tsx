@@ -105,6 +105,12 @@ export default function AttendanceImportModal({
   });
   const [conflictMode, setConflictMode] = useState<ImportConflictMode>('overwrite');
   const [submitting, setSubmitting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    done: number;
+    total: number;
+    batch: number;
+    totalBatches: number;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEscapeKey(open && !submitting, onClose);
@@ -276,9 +282,9 @@ export default function AttendanceImportModal({
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
+    if (file.size > 50 * 1024 * 1024) {
       setErrorMsg(
-        isEn ? 'File size must be 15 MB or smaller.' : 'ফাইলের আকার সর্বোচ্চ ১৫ MB হতে পারবে।'
+        isEn ? 'File size must be 50 MB or smaller.' : 'ফাইলের আকার সর্বোচ্চ ৫০ MB হতে পারবে।'
       );
       e.target.value = '';
       return;
@@ -336,6 +342,11 @@ export default function AttendanceImportModal({
 
     setSubmitting(true);
     setErrorMsg('');
+    const CHUNK_SIZE = 5000;
+    const total = validRows.length;
+    const totalBatches = Math.ceil(total / CHUNK_SIZE);
+    let totalUpdated = 0;
+    let totalSkipped = 0;
     try {
       const items = validRows.map((row) => ({
         date: row.date,
@@ -347,27 +358,61 @@ export default function AttendanceImportModal({
         holidayOtHours: row.holidayOtHours,
       }));
 
-      const res = await apiFetch('/api/attendance/bulk-cells', {
-        method: 'PUT',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({items, conflictMode}),
-      });
-      const data = (await res.json()) as {
-        error?: string;
-        updatedCount?: number;
-        skippedCount?: number;
-      };
-      if (!res.ok) {
-        setErrorMsg(
-          data.error ||
-            (isEn ? 'Failed to save imported attendance.' : 'হাজিরা ইমপোর্ট সংরক্ষণ ব্যর্থ হয়েছে।')
-        );
-        return;
+      for (let i = 0; i < totalBatches; i++) {
+        const start = i * CHUNK_SIZE;
+        const slice = items.slice(start, start + CHUNK_SIZE);
+        const isLast = i === totalBatches - 1;
+        setImportProgress({
+          done: start,
+          total,
+          batch: i + 1,
+          totalBatches,
+        });
+        const res = await apiFetch('/api/attendance/bulk-cells', {
+          method: 'PUT',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            items: slice,
+            conflictMode,
+            deferHashRefresh: !isLast,
+            ...(isLast && totalBatches > 1
+              ? {
+                  summaryUpdatedTotal: totalUpdated + slice.length,
+                  summarySkippedTotal: totalSkipped,
+                }
+              : {}),
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          updatedCount?: number;
+          skippedCount?: number;
+        };
+        if (!res.ok) {
+          setErrorMsg(
+            (data.error ||
+              (isEn ? 'Failed to save imported attendance.' : 'হাজিরা ইমপোর্ট সংরক্ষণ ব্যর্থ হয়েছে।')) +
+              (totalUpdated > 0
+                ? isEn
+                  ? ` (Saved ${totalUpdated} earlier rows before batch ${i + 1}/${totalBatches}.)`
+                  : ` (ব্যাচ ${i + 1}/${totalBatches}-এর আগে ${totalUpdated}টি সারি সংরক্ষিত হয়েছে।)`
+                : '')
+          );
+          return;
+        }
+        totalUpdated += data.updatedCount ?? slice.length;
+        totalSkipped += data.skippedCount ?? 0;
+        setImportProgress({
+          done: Math.min(total, start + slice.length),
+          total,
+          batch: i + 1,
+          totalBatches,
+        });
       }
 
       await onSuccess({
-        updatedCount: data.updatedCount ?? validRows.length,
-        skippedCount: data.skippedCount ?? 0,
+        updatedCount: totalUpdated,
+        skippedCount: totalSkipped,
       });
       setRawMatrix([]);
       setWorkbookRef(null);
@@ -380,6 +425,7 @@ export default function AttendanceImportModal({
       );
     } finally {
       setSubmitting(false);
+      setImportProgress(null);
     }
   };
 
@@ -1072,16 +1118,42 @@ export default function AttendanceImportModal({
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3.5">
-          <span className="text-[11px] text-slate-500">
-            {isEn
-              ? 'If OT is left blank and IN/OUT times are provided, OT will be auto-calculated from shift rules.'
-              : 'OT ঘর খালি থাকলে এবং ইন-আউট সময় দিলে শিফট অনুযায়ী স্বয়ংক্রিয়ভাবে OT গণনা হবে।'}
-          </span>
+        <div className="flex flex-col sm:flex-row shrink-0 sm:items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3.5">
+          <div className="min-w-0 flex-1">
+            {importProgress && importProgress.totalBatches > 1 ? (
+              <div className="space-y-1 max-w-md">
+                <div className="flex items-center justify-between text-[11px] font-medium text-slate-600">
+                  <span>
+                    {isEn
+                      ? `Batch ${importProgress.batch} / ${importProgress.totalBatches}`
+                      : `ব্যাচ ${importProgress.batch} / ${importProgress.totalBatches}`}
+                  </span>
+                  <span>
+                    {importProgress.done.toLocaleString()} / {importProgress.total.toLocaleString()}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full bg-teal-600 transition-all duration-150"
+                    style={{
+                      width: `${Math.round((importProgress.done / Math.max(1, importProgress.total)) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <span className="text-[11px] text-slate-500">
+                {isEn
+                  ? 'If OT is left blank and IN/OUT times are provided, OT will be auto-calculated from shift rules.'
+                  : 'OT ঘর খালি থাকলে এবং ইন-আউট সময় দিলে শিফট অনুযায়ী স্বয়ংক্রিয়ভাবে OT গণনা হবে।'}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
+              disabled={submitting}
               className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               {isEn ? 'Cancel' : 'বাতিল'}
@@ -1093,9 +1165,13 @@ export default function AttendanceImportModal({
               className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
             >
               {submitting
-                ? isEn
-                  ? 'Importing...'
-                  : 'ইমপোর্ট হচ্ছে...'
+                ? importProgress && importProgress.totalBatches > 1
+                  ? isEn
+                    ? `Importing ${importProgress.batch}/${importProgress.totalBatches}...`
+                    : `ইমপোর্ট ${importProgress.batch}/${importProgress.totalBatches}...`
+                  : isEn
+                    ? 'Importing...'
+                    : 'ইমপোর্ট হচ্ছে...'
                 : isEn
                   ? `Save ${validRows.length} Attendance Entries`
                   : `${validRows.length}টি হাজিরা এন্ট্রি সংরক্ষণ করুন`}

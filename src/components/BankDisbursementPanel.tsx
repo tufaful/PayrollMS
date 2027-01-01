@@ -12,8 +12,8 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
-import {usePagination} from '../hooks/usePagination';
+import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {usePagination, type PageSizeOption} from '../hooks/usePagination';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import TablePagination from './TablePagination';
 import {apiFetch, ensureReauthenticated} from '../utils/authClient';
@@ -28,10 +28,48 @@ import {
   type CompanyPaymentAccount,
   type MonthConfig,
   type PaymentMethodDefinition,
+  type ResolvedEmployeePayment,
   type SalaryDisbursement,
 } from '../shared/payrollEngine';
 import {exportToExcel, triggerPrintPdf} from '../utils/exportUtils';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
+import {type WorkerFilterState} from './WorkerFilterBar';
+
+interface EnrichedDisbursementRow {
+  row: CalculatedSalaryRow;
+  payment: ResolvedEmployeePayment;
+  disb: SalaryDisbursement | null;
+  isPaid: boolean;
+  isPartial: boolean;
+  isFullyPaid: boolean;
+  paidAmt: number;
+  dueAmt: number;
+}
+
+interface ServerDisbursementSummary {
+  totalPayable: number;
+  paidAmount: number;
+  paidCount: number;
+  partialCount: number;
+  unpaidAmount: number;
+  unpaidCount: number;
+  incompleteCount: number;
+  byCode: Array<{
+    code: string;
+    count: number;
+    amount: number;
+    labelEn: string;
+    labelBn: string;
+  }>;
+}
+
+export interface DisbursementServerMeta {
+  workerFilteredTotal: number;
+  overallTotal: number;
+  departments: string[];
+  sections: string[];
+  designations: string[];
+}
 
 interface BankDisbursementPanelProps {
   settings: AppSettings;
@@ -41,6 +79,10 @@ interface BankDisbursementPanelProps {
   companyPaymentAccounts: CompanyPaymentAccount[];
   disbursements: SalaryDisbursement[];
   canManage: boolean;
+  serverMode?: boolean;
+  workerFilters?: WorkerFilterState;
+  revision?: number;
+  onServerMetaChange?: (meta: DisbursementServerMeta) => void;
   onRefresh: () => Promise<void>;
   onNavigateToSettings?: (subTab: 'banking') => void;
   onOpenEmployeeProfile?: (employeeId: string) => void;
@@ -54,6 +96,10 @@ export default function BankDisbursementPanel({
   companyPaymentAccounts,
   disbursements,
   canManage,
+  serverMode = false,
+  workerFilters,
+  revision = 0,
+  onServerMetaChange,
   onRefresh,
   onNavigateToSettings,
   onOpenEmployeeProfile,
@@ -65,6 +111,25 @@ export default function BankDisbursementPanel({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'paid' | 'partial' | 'unpaid'>('ALL');
   const [showAccounts, setShowAccounts] = useState<boolean>(true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [debouncedSearch, setDebouncedSearch] = useState<string>(
+    () => workerFilters?.search?.trim() || ''
+  );
+  const [serverPage, setServerPage] = useState<number>(1);
+  const [serverPageSize, setServerPageSize] = useState<PageSizeOption>(25);
+  const [serverItems, setServerItems] = useState<EnrichedDisbursementRow[]>([]);
+  const [serverSummaryData, setServerSummaryData] = useState<ServerDisbursementSummary | null>(null);
+  const [serverFilteredTotalNet, setServerFilteredTotalNet] = useState<number>(0);
+  const [serverTotal, setServerTotal] = useState<number>(0);
+  const [serverWorkerFilteredTotal, setServerWorkerFilteredTotal] = useState<number>(0);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(1);
+  const [serverLoading, setServerLoading] = useState<boolean>(false);
+  const [localRefreshNonce, setLocalRefreshNonce] = useState<number>(0);
+  const [adviceItemsOverride, setAdviceItemsOverride] = useState<EnrichedDisbursementRow[] | null>(
+    null
+  );
+  const knownItemsByEmpIdRef = useRef<Map<string, EnrichedDisbursementRow>>(new Map());
+  const serverMetaCallbackRef = useRef(onServerMetaChange);
+  serverMetaCallbackRef.current = onServerMetaChange;
 
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [payMode, setPayMode] = useState<'paid' | 'unpaid'>('paid');
@@ -136,6 +201,149 @@ export default function BankDisbursementPanel({
     defaultAccount,
   ]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch((workerFilters?.search || '').trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [workerFilters?.search]);
+
+  const workerFilterResetKey = `${monthConfig.monthKey}|${channelFilter}|${statusFilter}|${debouncedSearch}|${workerFilters?.deptFilter || 'ALL'}|${workerFilters?.sectionFilter || 'ALL'}|${workerFilters?.designationFilter || 'ALL'}|${workerFilters?.categoryFilter || 'ALL'}|${workerFilters?.shiftFilter || 'ALL'}|${workerFilters?.conditionFilter || 'ALL'}`;
+  const prevWorkerFilterResetKeyRef = useRef<string>(workerFilterResetKey);
+  useEffect(() => {
+    if (prevWorkerFilterResetKeyRef.current !== workerFilterResetKey) {
+      prevWorkerFilterResetKeyRef.current = workerFilterResetKey;
+      setServerPage(1);
+    }
+  }, [workerFilterResetKey]);
+
+  const buildServerDisbursementParams = useCallback(
+    (targetPage: number, targetPageSize: PageSizeOption) => {
+      const params = new URLSearchParams({
+        year: String(monthConfig.year),
+        month: String(monthConfig.month),
+        monthKey: monthConfig.monthKey,
+        page: String(targetPage),
+        pageSize: String(targetPageSize),
+        channel: channelFilter,
+        status: statusFilter,
+      });
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      if (workerFilters?.deptFilter && workerFilters.deptFilter !== 'ALL') {
+        params.set('department', workerFilters.deptFilter);
+      }
+      if (workerFilters?.sectionFilter && workerFilters.sectionFilter !== 'ALL') {
+        params.set('section', workerFilters.sectionFilter);
+      }
+      if (workerFilters?.designationFilter && workerFilters.designationFilter !== 'ALL') {
+        params.set('designation', workerFilters.designationFilter);
+      }
+      if (workerFilters?.categoryFilter && workerFilters.categoryFilter !== 'ALL') {
+        params.set('category', workerFilters.categoryFilter);
+      }
+      if (workerFilters?.shiftFilter && workerFilters.shiftFilter !== 'ALL') {
+        params.set('shift', workerFilters.shiftFilter);
+      }
+      if (workerFilters?.conditionFilter && workerFilters.conditionFilter !== 'ALL') {
+        params.set('condition', workerFilters.conditionFilter);
+      }
+      return params;
+    },
+    [
+      monthConfig.year,
+      monthConfig.month,
+      monthConfig.monthKey,
+      channelFilter,
+      statusFilter,
+      debouncedSearch,
+      workerFilters?.deptFilter,
+      workerFilters?.sectionFilter,
+      workerFilters?.designationFilter,
+      workerFilters?.categoryFilter,
+      workerFilters?.shiftFilter,
+      workerFilters?.conditionFilter,
+    ]
+  );
+
+  useEffect(() => {
+    if (!serverMode) return;
+    knownItemsByEmpIdRef.current.clear();
+  }, [serverMode, monthConfig.monthKey]);
+
+  useEffect(() => {
+    if (!serverMode) return;
+    const controller = new AbortController();
+    let active = true;
+    setServerLoading(true);
+    const params = buildServerDisbursementParams(serverPage, serverPageSize);
+    apiFetch(`/api/disbursements/paged?${params.toString()}`, {signal: controller.signal})
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          payload: {
+            items?: EnrichedDisbursementRow[];
+            channelSummary?: ServerDisbursementSummary;
+            filteredTotalNet?: number;
+            total?: number;
+            workerFilteredTotal?: number;
+            overallTotal?: number;
+            page?: number;
+            totalPages?: number;
+            departments?: string[];
+            sections?: string[];
+            designations?: string[];
+          } | null
+        ) => {
+          if (!active || !payload) return;
+          const items = Array.isArray(payload.items) ? payload.items : [];
+          for (const item of items) {
+            knownItemsByEmpIdRef.current.set(item.row.employee.employeeId, item);
+          }
+          setServerItems(items);
+          setServerSummaryData(payload.channelSummary || null);
+          setServerFilteredTotalNet(Number(payload.filteredTotalNet) || 0);
+          setServerTotal(Number(payload.total) || 0);
+          const wfTotal = Number(payload.workerFilteredTotal) || 0;
+          setServerWorkerFilteredTotal(wfTotal);
+          setServerTotalPages(Math.max(1, Number(payload.totalPages) || 1));
+          if (typeof payload.page === 'number' && payload.page !== serverPage) {
+            setServerPage(payload.page);
+          }
+          serverMetaCallbackRef.current?.({
+            workerFilteredTotal: wfTotal,
+            overallTotal: Number(payload.overallTotal) || 0,
+            departments: Array.isArray(payload.departments) ? payload.departments : [],
+            sections: Array.isArray(payload.sections) ? payload.sections : [],
+            designations: Array.isArray(payload.designations) ? payload.designations : [],
+          });
+        }
+      )
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      })
+      .finally(() => {
+        if (active) setServerLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [serverMode, buildServerDisbursementParams, serverPage, serverPageSize, revision, localRefreshNonce]);
+
+  const fetchAllServerItems = useCallback(async (): Promise<EnrichedDisbursementRow[]> => {
+    const params = buildServerDisbursementParams(1, 'all');
+    const res = await apiFetch(`/api/disbursements/paged?${params.toString()}`);
+    if (!res.ok) {
+      throw new Error(isEn ? 'Failed to load disbursement rows.' : 'পেমেন্ট তালিকা লোড করা যায়নি।');
+    }
+    const payload = (await res.json()) as {items?: EnrichedDisbursementRow[]};
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    for (const item of items) {
+      knownItemsByEmpIdRef.current.set(item.row.employee.employeeId, item);
+    }
+    return items;
+  }, [buildServerDisbursementParams, isEn]);
+
   const disbMap = useMemo(() => {
     const map = new Map<string, SalaryDisbursement>();
     for (const d of disbursements) map.set(d.employeeId, d);
@@ -148,7 +356,8 @@ export default function BankDisbursementPanel({
     return map;
   }, [companyPaymentAccounts]);
 
-  const enrichedRows = useMemo(() => {
+  const enrichedRows = useMemo<EnrichedDisbursementRow[]>(() => {
+    if (serverMode) return [];
     return salaryRows.map((row) => {
       const payment = resolveEmployeePaymentDisplay(row.employee, paymentMethods);
       const disb = disbMap.get(row.employee.employeeId) || null;
@@ -162,9 +371,9 @@ export default function BankDisbursementPanel({
       const isFullyPaid = isPaid && dueAmt <= 0.01;
       return {row, payment, disb, isPaid, isPartial, isFullyPaid, paidAmt, dueAmt};
     });
-  }, [salaryRows, paymentMethods, disbMap]);
+  }, [serverMode, salaryRows, paymentMethods, disbMap]);
 
-  const channelSummary = useMemo(() => {
+  const clientChannelSummary = useMemo(() => {
     const byCode = new Map<string, {count: number; amount: number; labelEn: string; labelBn: string}>();
     let totalPayable = 0;
     let paidAmount = 0;
@@ -173,6 +382,18 @@ export default function BankDisbursementPanel({
     let unpaidAmount = 0;
     let unpaidCount = 0;
     let incompleteCount = 0;
+    if (serverMode) {
+      return {
+        totalPayable,
+        paidAmount,
+        paidCount,
+        partialCount,
+        unpaidAmount,
+        unpaidCount,
+        incompleteCount,
+        byCode,
+      };
+    }
 
     for (const item of enrichedRows) {
       totalPayable = round2(totalPayable + item.row.netSalary);
@@ -208,9 +429,38 @@ export default function BankDisbursementPanel({
       incompleteCount,
       byCode,
     };
-  }, [enrichedRows]);
+  }, [serverMode, enrichedRows]);
+
+  const channelSummary = useMemo(() => {
+    if (serverMode && serverSummaryData) {
+      const byCode = new Map<
+        string,
+        {count: number; amount: number; labelEn: string; labelBn: string}
+      >();
+      for (const entry of serverSummaryData.byCode) {
+        byCode.set(entry.code, {
+          count: entry.count,
+          amount: entry.amount,
+          labelEn: entry.labelEn,
+          labelBn: entry.labelBn,
+        });
+      }
+      return {
+        totalPayable: serverSummaryData.totalPayable,
+        paidAmount: serverSummaryData.paidAmount,
+        paidCount: serverSummaryData.paidCount,
+        partialCount: serverSummaryData.partialCount,
+        unpaidAmount: serverSummaryData.unpaidAmount,
+        unpaidCount: serverSummaryData.unpaidCount,
+        incompleteCount: serverSummaryData.incompleteCount,
+        byCode,
+      };
+    }
+    return clientChannelSummary;
+  }, [serverMode, serverSummaryData, clientChannelSummary]);
 
   const filteredRows = useMemo(() => {
+    if (serverMode) return [];
     return enrichedRows.filter((item) => {
       if (channelFilter === 'MFS') {
         if (!item.payment.isMfs) return false;
@@ -222,7 +472,7 @@ export default function BankDisbursementPanel({
       if (statusFilter === 'unpaid' && item.isPaid) return false;
       return true;
     });
-  }, [enrichedRows, channelFilter, statusFilter]);
+  }, [serverMode, enrichedRows, channelFilter, statusFilter]);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const bankResetKey = `${monthConfig.monthKey}|${channelFilter}|${statusFilter}`;
@@ -231,12 +481,40 @@ export default function BankDisbursementPanel({
     scrollContainerRef: tableScrollRef,
   });
 
+  const displayedItems = serverMode ? serverItems : bankPagination.pagedItems;
+  const activeTotalCount = serverMode ? serverTotal : filteredRows.length;
+  const activeWorkerCount = serverMode ? serverWorkerFilteredTotal : enrichedRows.length;
+  const activeFilteredTotalNet = useMemo(
+    () =>
+      serverMode
+        ? serverFilteredTotalNet
+        : round2(filteredRows.reduce((s, item) => s + item.row.netSalary, 0)),
+    [serverMode, serverFilteredTotalNet, filteredRows]
+  );
+
+  const activePage = serverMode ? serverPage : bankPagination.page;
+  const activePageSize = serverMode ? serverPageSize : bankPagination.pageSize;
+  const activeTotalPages = serverMode ? serverTotalPages : bankPagination.totalPages;
+  const activeStartIndex =
+    activeTotalCount === 0
+      ? 0
+      : activePageSize === 'all'
+        ? 0
+        : (activePage - 1) * activePageSize;
+  const activeEndIndex =
+    activeTotalCount === 0
+      ? 0
+      : activePageSize === 'all'
+        ? activeTotalCount
+        : Math.min(activeStartIndex + displayedItems.length, activeTotalCount);
+
   const adviceRows = useMemo(() => {
+    const source = serverMode ? adviceItemsOverride || serverItems : filteredRows;
     if (selectedIds.size > 0) {
-      return filteredRows.filter((item) => selectedIds.has(item.row.employee.employeeId));
+      return source.filter((item) => selectedIds.has(item.row.employee.employeeId));
     }
-    return filteredRows;
-  }, [filteredRows, selectedIds]);
+    return source;
+  }, [serverMode, adviceItemsOverride, serverItems, filteredRows, selectedIds]);
 
   const adviceTotal = useMemo(
     () => round2(adviceRows.reduce((s, item) => s + item.row.netSalary, 0)),
@@ -249,11 +527,39 @@ export default function BankDisbursementPanel({
   const adviceSourceAccount =
     accountMap.get(Number(adviceSourceId)) || defaultAccount || null;
 
-  const allVisibleSelected =
-    filteredRows.length > 0 &&
-    filteredRows.every((item) => selectedIds.has(item.row.employee.employeeId));
+  const allVisibleSelected = serverMode
+    ? displayedItems.length > 0 &&
+      displayedItems.every((item) => selectedIds.has(item.row.employee.employeeId)) &&
+      selectedIds.size >= serverTotal
+    : filteredRows.length > 0 &&
+      filteredRows.every((item) => selectedIds.has(item.row.employee.employeeId));
 
-  const toggleSelectAll = () => {
+  const toggleSelectAll = async () => {
+    if (serverMode) {
+      if (allVisibleSelected) {
+        if (serverTotal <= serverItems.length) {
+          const next = new Set(selectedIds);
+          for (const item of serverItems) next.delete(item.row.employee.employeeId);
+          setSelectedIds(next);
+        } else {
+          try {
+            const allItems = await fetchAllServerItems();
+            const next = new Set(selectedIds);
+            for (const item of allItems) next.delete(item.row.employee.employeeId);
+            setSelectedIds(next);
+          } catch {
+            setSelectedIds(new Set());
+          }
+        }
+      } else {
+        const sourceItems =
+          serverTotal <= serverItems.length ? serverItems : await fetchAllServerItems().catch(() => serverItems);
+        const next = new Set(selectedIds);
+        for (const item of sourceItems) next.add(item.row.employee.employeeId);
+        setSelectedIds(next);
+      }
+      return;
+    }
     if (allVisibleSelected) {
       const next = new Set(selectedIds);
       for (const item of filteredRows) next.delete(item.row.employee.employeeId);
@@ -278,7 +584,10 @@ export default function BankDisbursementPanel({
     setPayTargetIds(empIds);
     setPayMode(mode);
     if (mode === 'paid' && empIds.length === 1) {
-      const targetItem = enrichedRows.find((r) => r.row.employee.employeeId === empIds[0]);
+      const targetItem = serverMode
+        ? knownItemsByEmpIdRef.current.get(empIds[0]) ||
+          serverItems.find((r) => r.row.employee.employeeId === empIds[0])
+        : enrichedRows.find((r) => r.row.employee.employeeId === empIds[0]);
       setCustomPaidAmount(targetItem ? String(round2(targetItem.row.netSalary)) : '');
     } else {
       setCustomPaidAmount('');
@@ -292,7 +601,11 @@ export default function BankDisbursementPanel({
 
   const singlePayTarget =
     payMode === 'paid' && payTargetIds.length === 1
-      ? enrichedRows.find((item) => item.row.employee.employeeId === payTargetIds[0]) || null
+      ? (serverMode
+          ? knownItemsByEmpIdRef.current.get(payTargetIds[0]) ||
+            serverItems.find((item) => item.row.employee.employeeId === payTargetIds[0]) ||
+            null
+          : enrichedRows.find((item) => item.row.employee.employeeId === payTargetIds[0]) || null)
       : null;
 
   const handleConfirmDisbursement = async (e: FormEvent) => {
@@ -300,7 +613,23 @@ export default function BankDisbursementPanel({
     if (payTargetIds.length === 0) return;
 
     const targetSet = new Set(payTargetIds);
-    const matchedRows = enrichedRows.filter((item) => targetSet.has(item.row.employee.employeeId));
+    let matchedRows: EnrichedDisbursementRow[];
+    if (serverMode) {
+      matchedRows = payTargetIds
+        .map((id) => knownItemsByEmpIdRef.current.get(id))
+        .filter((it): it is EnrichedDisbursementRow => Boolean(it));
+      if (matchedRows.length < targetSet.size) {
+        try {
+          const allItems = await fetchAllServerItems();
+          matchedRows = allItems.filter((item) => targetSet.has(item.row.employee.employeeId));
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : 'Failed to load disbursement rows.');
+          return;
+        }
+      }
+    } else {
+      matchedRows = enrichedRows.filter((item) => targetSet.has(item.row.employee.employeeId));
+    }
     if (matchedRows.length === 0) return;
 
     let singlePaidAmt: number | null = null;
@@ -324,6 +653,21 @@ export default function BankDisbursementPanel({
         return;
       }
       singlePaidAmt = Math.min(parsed, maxNet);
+    }
+
+    const verified = await ensureReauthenticated({
+      actionLabel:
+        payMode === 'paid'
+          ? isEn
+            ? 'Mark Salary Disbursement as Paid'
+            : 'বেতন পরিশোধিত হিসেবে সংরক্ষণ'
+          : isEn
+            ? 'Revert Salary Disbursement Status'
+            : 'বেতন পরিশোধ স্ট্যাটাস পরিবর্তন',
+    });
+    if (!verified) {
+      setActionError(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      return;
     }
 
     setSubmitting(true);
@@ -381,6 +725,9 @@ export default function BankDisbursementPanel({
             : `${data.updatedCount || items.length} জন কর্মীকে Unpaid অবস্থায় ফেরানো হয়েছে।`
       );
       await onRefresh();
+      if (serverMode) {
+        setLocalRefreshNonce((n) => n + 1);
+      }
     } catch {
       setActionError(isEn ? 'Network error while updating payment status.' : 'সার্ভারের সাথে সংযোগ ব্যর্থ হয়েছে।');
     } finally {
@@ -388,7 +735,23 @@ export default function BankDisbursementPanel({
     }
   };
 
-  const handleExportDisbursementExcel = () => {
+  const handleExportDisbursementExcel = async () => {
+    let exportItems: EnrichedDisbursementRow[] = filteredRows;
+    if (serverMode) {
+      try {
+        exportItems =
+          serverTotal <= serverItems.length ? serverItems : await fetchAllServerItems();
+      } catch (err) {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Failed to load disbursement rows.'
+              : 'পেমেন্ট তালিকা লোড করা যায়নি।'
+        );
+        return;
+      }
+    }
     const headers = [
       'SL',
       'Employee ID',
@@ -409,7 +772,7 @@ export default function BankDisbursementPanel({
       'Reference No.',
       'Company Source Account',
     ];
-    const rows: (string | number)[][] = filteredRows.map(
+    const rows: (string | number)[][] = exportItems.map(
       ({row, payment, disb, isPartial, isFullyPaid, paidAmt, dueAmt}, idx) => {
         const srcAcc = disb?.companyAccountId ? accountMap.get(disb.companyAccountId) : undefined;
         return [
@@ -434,13 +797,13 @@ export default function BankDisbursementPanel({
         ];
       }
     );
-    const totalNet = round2(filteredRows.reduce((s, item) => s + item.row.netSalary, 0));
-    const totalPaid = round2(filteredRows.reduce((s, item) => s + item.paidAmt, 0));
-    const totalDue = round2(filteredRows.reduce((s, item) => s + item.dueAmt, 0));
+    const totalNet = round2(exportItems.reduce((s, item) => s + item.row.netSalary, 0));
+    const totalPaid = round2(exportItems.reduce((s, item) => s + item.paidAmt, 0));
+    const totalDue = round2(exportItems.reduce((s, item) => s + item.dueAmt, 0));
     rows.push([
       '',
       'TOTAL',
-      `${filteredRows.length} employees`,
+      `${exportItems.length} employees`,
       '',
       '',
       '',
@@ -479,6 +842,42 @@ export default function BankDisbursementPanel({
           : 'নিরাপত্তা যাচাই বাতিল করা হয়েছে। ব্যাংক অ্যাডভাইস খোলা হয়নি।'
       );
       return;
+    }
+
+    if (serverMode) {
+      try {
+        if (selectedIds.size > 0) {
+          const allKnown = Array.from(selectedIds).every((id) =>
+            knownItemsByEmpIdRef.current.has(id)
+          );
+          if (allKnown) {
+            setAdviceItemsOverride(
+              Array.from(selectedIds)
+                .map((id) => knownItemsByEmpIdRef.current.get(id))
+                .filter((it): it is EnrichedDisbursementRow => Boolean(it))
+            );
+          } else {
+            const allItems = await fetchAllServerItems();
+            setAdviceItemsOverride(allItems);
+          }
+        } else if (serverTotal <= serverItems.length) {
+          setAdviceItemsOverride(serverItems);
+        } else {
+          const allItems = await fetchAllServerItems();
+          setAdviceItemsOverride(allItems);
+        }
+      } catch (err) {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Failed to load disbursement list.'
+              : 'পেমেন্ট তালিকা লোড করা যায়নি।'
+        );
+        return;
+      }
+    } else {
+      setAdviceItemsOverride(null);
     }
 
     const channelLabel =
@@ -560,7 +959,7 @@ export default function BankDisbursementPanel({
             {formatBDT(channelSummary.totalPayable, settings.currency)}
           </div>
           <div className="font-mono-num mt-0.5 text-xs text-slate-500">
-            {enrichedRows.length} {isEn ? 'employees' : 'জন কর্মী'}
+            {activeWorkerCount} {isEn ? 'employees' : 'জন কর্মী'}
           </div>
         </div>
 
@@ -642,7 +1041,7 @@ export default function BankDisbursementPanel({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {isEn ? `All (${enrichedRows.length})` : `সব মাধ্যম (${enrichedRows.length})`}
+              {isEn ? `All (${activeWorkerCount})` : `সব মাধ্যম (${activeWorkerCount})`}
             </button>
             <button
               type="button"
@@ -738,8 +1137,8 @@ export default function BankDisbursementPanel({
               )}
               <button
                 type="button"
-                onClick={openBankAdviceModal}
-                disabled={filteredRows.length === 0}
+                onClick={() => void openBankAdviceModal()}
+                disabled={activeTotalCount === 0}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
               >
                 <FileText className="h-3.5 w-3.5 shrink-0" />
@@ -747,8 +1146,8 @@ export default function BankDisbursementPanel({
               </button>
               <button
                 type="button"
-                onClick={handleExportDisbursementExcel}
-                disabled={filteredRows.length === 0}
+                onClick={() => void handleExportDisbursementExcel()}
+                disabled={activeTotalCount === 0}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700 shrink-0" />
@@ -779,7 +1178,7 @@ export default function BankDisbursementPanel({
                     <input
                       type="checkbox"
                       checked={allVisibleSelected}
-                      onChange={toggleSelectAll}
+                      onChange={() => void toggleSelectAll()}
                       className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
                     />
                   </th>
@@ -811,7 +1210,16 @@ export default function BankDisbursementPanel({
               </tr>
             </thead>
             <tbody>
-              {filteredRows.length === 0 ? (
+              {serverMode && serverLoading && displayedItems.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={canManage ? 9 : 7}
+                    className="px-4 py-10 text-center text-slate-500"
+                  >
+                    {isEn ? 'Loading disbursement list...' : 'পেমেন্ট তালিকা লোড হচ্ছে...'}
+                  </td>
+                </tr>
+              ) : activeTotalCount === 0 ? (
                 <tr>
                   <td
                     colSpan={canManage ? 9 : 7}
@@ -823,7 +1231,7 @@ export default function BankDisbursementPanel({
                   </td>
                 </tr>
               ) : (
-                bankPagination.pagedItems.map(({row, payment, disb, isPaid, isPartial, paidAmt, dueAmt}) => {
+                displayedItems.map(({row, payment, disb, isPaid, isPartial, paidAmt, dueAmt}) => {
                   const empId = row.employee.employeeId;
                   const checked = selectedIds.has(empId);
                   const srcAcc = disb?.companyAccountId ? accountMap.get(disb.companyAccountId) : undefined;
@@ -996,19 +1404,16 @@ export default function BankDisbursementPanel({
                 })
               )}
             </tbody>
-            {filteredRows.length > 0 && (
+            {activeTotalCount > 0 && (
               <tfoot>
                 <tr className="bg-slate-50 font-bold text-slate-900">
                   <td colSpan={canManage ? 6 : 5} className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 text-right">
                     {isEn
-                      ? `Total (${filteredRows.length} employees):`
-                      : `সর্বমোট (${filteredRows.length} জন কর্মী):`}
+                      ? `Total (${activeTotalCount} employees):`
+                      : `সর্বমোট (${activeTotalCount} জন কর্মী):`}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-mono-num whitespace-nowrap">
-                    {formatBDT(
-                      round2(filteredRows.reduce((s, item) => s + item.row.netSalary, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(activeFilteredTotalNet, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50" />
                   {canManage && (
@@ -1019,16 +1424,31 @@ export default function BankDisbursementPanel({
             )}
           </table>
         </div>
-        {filteredRows.length > 0 && (
+        {activeTotalCount > 0 && (
           <TablePagination
-            page={bankPagination.page}
-            pageSize={bankPagination.pageSize}
-            totalItems={bankPagination.totalItems}
-            totalPages={bankPagination.totalPages}
-            startIndex={bankPagination.startIndex}
-            endIndex={bankPagination.endIndex}
-            onPageChange={bankPagination.setPage}
-            onPageSizeChange={bankPagination.setPageSize}
+            page={activePage}
+            pageSize={activePageSize}
+            totalItems={activeTotalCount}
+            totalPages={activeTotalPages}
+            startIndex={activeStartIndex}
+            endIndex={activeEndIndex}
+            onPageChange={(nextPage) => {
+              if (serverMode) {
+                setServerPage(nextPage);
+                tableScrollRef.current?.scrollTo({top: 0, behavior: 'smooth'});
+              } else {
+                bankPagination.setPage(nextPage);
+              }
+            }}
+            onPageSizeChange={(nextSize) => {
+              if (serverMode) {
+                setServerPageSize(nextSize);
+                setServerPage(1);
+                tableScrollRef.current?.scrollTo({top: 0, behavior: 'smooth'});
+              } else {
+                bankPagination.setPageSize(nextSize);
+              }
+            }}
             isEn={isEn}
           />
         )}

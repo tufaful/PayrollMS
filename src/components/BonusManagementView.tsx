@@ -9,9 +9,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {flushSync} from 'react-dom';
 import {useEscapeKey} from '../hooks/useEscapeKey';
-import {usePagination} from '../hooks/usePagination';
+import {type PageSizeOption} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {formatBDT, formatMonthLabel, getCurrencySymbol} from '../shared/formatters';
@@ -32,14 +33,38 @@ import ConfirmDialog from './ConfirmDialog';
 import {useToast} from './ToastProvider';
 import ViewModeToggle, {useResponsiveViewMode} from './ViewModeToggle';
 import WorkerFilterBar, {
-  buildRosterShiftMap,
   createDefaultWorkerFilters,
   FilteredEmptyState,
   hasActiveWorkerFilters,
-  matchesWorkerFilters,
   type ConditionFilterOption,
   type WorkerFilterState,
 } from './WorkerFilterBar';
+
+interface BonusTotalsSummary {
+  basicSalary: number;
+  grossSalary: number;
+  attendanceBonus: number;
+  festivalBonus: number;
+  productionBonus: number;
+  nightAllowance: number;
+  otherBonus: number;
+  totalBonus: number;
+  otherDeduction: number;
+  netSalary: number;
+}
+
+const EMPTY_BONUS_TOTALS: BonusTotalsSummary = {
+  basicSalary: 0,
+  grossSalary: 0,
+  attendanceBonus: 0,
+  festivalBonus: 0,
+  productionBonus: 0,
+  nightAllowance: 0,
+  otherBonus: 0,
+  totalBonus: 0,
+  otherDeduction: 0,
+  netSalary: 0,
+};
 
 const getBonusConditionOptionsBn = (currSym: string): ConditionFilterOption[] => [
   {value: 'HAS_ATT_BONUS', label: 'হাজিরা বোনাস প্রাপ্য'},
@@ -68,6 +93,7 @@ interface BonusManagementViewProps {
   rosterEntries?: RosterEntry[];
   canManage?: boolean;
   deepLink?: EmployeeModuleDeepLink | null;
+  revision?: number;
   onRefresh: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -142,9 +168,10 @@ export default function BonusManagementView({
   salaryRows,
   adjustments,
   shifts = [],
-  rosterEntries = [],
+  rosterEntries: _rosterEntries = [],
   canManage = true,
   deepLink = null,
+  revision = 0,
   onRefresh,
   onOpenEmployeeProfile,
 }: BonusManagementViewProps) {
@@ -157,10 +184,12 @@ export default function BonusManagementView({
   );
 
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
+  const [debouncedSearch, setDebouncedSearch] = useState('');
 
   useEffect(() => {
     if (!deepLink || deepLink.tab !== 'bonus' || !deepLink.employeeId) return;
     setFilters((prev) => ({...prev, search: deepLink.employeeId}));
+    setDebouncedSearch(deepLink.employeeId.trim());
   }, [deepLink]);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -212,107 +241,296 @@ export default function BonusManagementView({
 
   useEscapeKey(editModal.open && !saving, () => setEditModal((p) => ({...p, open: false})));
 
-  const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
-  const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
   const hasActiveFilters = hasActiveWorkerFilters(filters);
 
-  const filtered = useMemo(() => {
-    return salaryRows.filter((r) => {
-      if (!matchesWorkerFilters(r.employee, filters, rosterShiftMap)) return false;
-      if (filters.conditionFilter === 'HAS_ATT_BONUS') {
-        return r.attendanceBonus > 0;
-      }
-      if (filters.conditionFilter === 'ATT_BONUS_MISSED') {
-        return r.attendanceBonus === 0;
-      }
-      if (filters.conditionFilter === 'HAS_EXTRA_BONUS') {
-        return r.festivalBonus > 0 || r.productionBonus > 0 || r.otherBonus > 0;
-      }
-      if (filters.conditionFilter === 'HAS_NIGHT_ALLOWANCE') {
-        return r.nightAllowance > 0;
-      }
-      if (filters.conditionFilter === 'HAS_DEDUCTION') {
-        return r.otherDeduction > 0;
-      }
-      if (filters.conditionFilter === 'NO_BONUS') {
-        return r.totalBonus === 0;
-      }
-      return true;
-    });
-  }, [salaryRows, filters, rosterShiftMap]);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(25);
+  const [serverRows, setServerRows] = useState<CalculatedSalaryRow[]>(() => salaryRows.slice(0, 25));
+  const [serverAdjustments, setServerAdjustments] = useState<MonthlyAdjustment[]>(() => adjustments);
+  const [serverTotals, setServerTotals] = useState<BonusTotalsSummary | null>(null);
+  const [serverTotal, setServerTotal] = useState<number>(salaryRows.length);
+  const [serverOverallTotal, setServerOverallTotal] = useState<number>(salaryRows.length);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(
+    Math.max(1, Math.ceil(salaryRows.length / 25))
+  );
+  const [serverDepartments, setServerDepartments] = useState<string[]>([]);
+  const [serverSections, setServerSections] = useState<string[]>([]);
+  const [serverDesignations, setServerDesignations] = useState<string[]>([]);
+  const [printRows, setPrintRows] = useState<CalculatedSalaryRow[] | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [importDataset, setImportDataset] = useState<{
+    salaryRows: CalculatedSalaryRow[];
+    filteredRows: CalculatedSalaryRow[];
+    adjustments: MonthlyAdjustment[];
+  } | null>(null);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
-  const bonusResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}`;
-  const bonusPagination = usePagination(filtered, {
-    resetKey: bonusResetKey,
-    scrollContainerRef: tableScrollRef,
-  });
+  const pageAbortRef = useRef<AbortController | null>(null);
+  const pageReqSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(filters.search.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [filters.search]);
+
+  const filterResetKey = `${monthConfig.monthKey}|${debouncedSearch}|${filters.deptFilter}|${filters.shiftFilter}|${filters.sectionFilter}|${filters.categoryFilter}|${filters.designationFilter}|${filters.conditionFilter}`;
+  const prevFilterKeyRef = useRef<string>(filterResetKey);
+  useEffect(() => {
+    if (prevFilterKeyRef.current !== filterResetKey) {
+      prevFilterKeyRef.current = filterResetKey;
+      setPage(1);
+    }
+  }, [filterResetKey]);
+
+  const buildBonusPagedParams = useCallback(
+    (targetPage: number, targetPageSize: PageSizeOption, overrideFilters?: WorkerFilterState) => {
+      const f = overrideFilters || filters;
+      const searchStr = overrideFilters ? f.search.trim() : debouncedSearch;
+      const params = new URLSearchParams({
+        year: String(monthConfig.year),
+        month: String(monthConfig.month),
+        page: String(targetPage),
+        pageSize: String(targetPageSize),
+      });
+      if (searchStr) params.set('search', searchStr);
+      if (f.deptFilter !== 'ALL') params.set('department', f.deptFilter);
+      if (f.sectionFilter !== 'ALL') params.set('section', f.sectionFilter);
+      if (f.designationFilter !== 'ALL') params.set('designation', f.designationFilter);
+      if (f.categoryFilter !== 'ALL') params.set('category', f.categoryFilter);
+      if (f.shiftFilter !== 'ALL') params.set('shift', f.shiftFilter);
+      if (f.conditionFilter !== 'ALL') params.set('condition', f.conditionFilter);
+      return params;
+    },
+    [monthConfig.year, monthConfig.month, debouncedSearch, filters]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    pageAbortRef.current?.abort();
+    pageAbortRef.current = controller;
+    const seq = ++pageReqSeqRef.current;
+
+    const params = buildBonusPagedParams(page, pageSize);
+    apiFetch(`/api/bonus/paged?${params.toString()}`, {signal: controller.signal})
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          rows?: CalculatedSalaryRow[];
+          adjustments?: MonthlyAdjustment[];
+          totals?: BonusTotalsSummary;
+          total?: number;
+          overallTotal?: number;
+          page?: number;
+          totalPages?: number;
+          departments?: string[];
+          sections?: string[];
+          designations?: string[];
+        };
+        if (seq !== pageReqSeqRef.current) return;
+        setServerRows(Array.isArray(data.rows) ? data.rows : []);
+        setServerAdjustments(Array.isArray(data.adjustments) ? data.adjustments : []);
+        if (data.totals) setServerTotals(data.totals);
+        setServerTotal(Number(data.total) || 0);
+        setServerOverallTotal(Number(data.overallTotal) || 0);
+        setServerTotalPages(Math.max(1, Number(data.totalPages) || 1));
+        if (Array.isArray(data.departments)) setServerDepartments(data.departments);
+        if (Array.isArray(data.sections)) setServerSections(data.sections);
+        if (Array.isArray(data.designations)) setServerDesignations(data.designations);
+        if (typeof data.page === 'number' && data.page !== page) {
+          setPage(data.page);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      });
+
+    return () => controller.abort();
+  }, [buildBonusPagedParams, page, pageSize, salaryRows, revision]);
+
+  useEffect(() => {
+    const handleAfterPrint = () => setPrintRows(null);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
+
+  const allEmployees = useMemo(
+    () => (salaryRows.length > 0 ? salaryRows : serverRows).map((r) => r.employee),
+    [salaryRows, serverRows]
+  );
 
   const adjustmentByEmp = useMemo(() => {
     const map = new Map<string, MonthlyAdjustment>();
-    adjustments.forEach((a) => map.set(a.employeeId, a));
+    (serverAdjustments.length > 0 ? serverAdjustments : adjustments).forEach((a) =>
+      map.set(a.employeeId, a)
+    );
     return map;
-  }, [adjustments]);
+  }, [serverAdjustments, adjustments]);
 
   const tenureByEmp = useMemo(() => {
     const map = new Map<string, number | null>();
-    for (const r of salaryRows) {
+    for (const r of serverRows) {
       map.set(
         r.employee.employeeId,
         computeServiceMonths(r.employee.joiningDate, monthConfig.year, monthConfig.month)
       );
     }
     return map;
-  }, [salaryRows, monthConfig.year, monthConfig.month]);
+  }, [serverRows, monthConfig.year, monthConfig.month]);
 
-  const totalBonusAll = round2(filtered.reduce((s, r) => s + r.totalBonus, 0));
-  const totalOtherDedAll = round2(filtered.reduce((s, r) => s + r.otherDeduction, 0));
+  const totals = serverTotals ?? EMPTY_BONUS_TOTALS;
+  const totalBonusAll = totals.totalBonus;
+  const totalOtherDedAll = totals.otherDeduction;
 
-  const computeRowBulkValue = (row: CalculatedSalaryRow, rawInput: number): {amount: number; factor: number} => {
-    let baseVal = rawInput;
-    if (calcBasis === 'percent_basic') {
-      baseVal = row.employee.basicSalary * (rawInput / 100);
-    } else if (calcBasis === 'percent_gross') {
-      baseVal = row.grossSalary * (rawInput / 100);
+  const pagedRows = serverRows;
+  const printDisplayRows = printRows ?? serverRows;
+  const startIndex = serverTotal === 0 || pageSize === 'all' ? 0 : (page - 1) * pageSize;
+  const endIndex =
+    serverTotal === 0
+      ? 0
+      : pageSize === 'all'
+        ? serverTotal
+        : Math.min(serverTotal, startIndex + serverRows.length);
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), serverTotalPages);
+    setPage(clamped);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
     }
-
-    const effectiveRule: TenureRule = bulkField === 'otherDeduction' ? 'all' : tenureRule;
-    const months = tenureByEmp.get(row.employee.employeeId) ?? null;
-    const factor = getTenureFactor(months, effectiveRule);
-
-    if (bulkField === 'attendanceBonus' && row.employee.isAttendanceBonusEligible === false) {
-      return {amount: 0, factor: 0};
-    }
-
-    return {amount: round2(baseVal * factor), factor};
   };
+
+  const handlePageSizeChange = (nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    setPage(1);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  };
+
+  const handleResetFilters = () => {
+    setFilters(createDefaultWorkerFilters());
+    setDebouncedSearch('');
+  };
+
+  const fetchAllMatching = async (): Promise<{
+    rows: CalculatedSalaryRow[];
+    totals: BonusTotalsSummary;
+    adjustments: MonthlyAdjustment[];
+  }> => {
+    if (pageSize === 'all' || serverTotal <= serverRows.length) {
+      return {rows: serverRows, totals, adjustments: serverAdjustments};
+    }
+    const params = buildBonusPagedParams(1, 'all');
+    const res = await apiFetch(`/api/bonus/paged?${params.toString()}`);
+    if (!res.ok) {
+      return {rows: serverRows, totals, adjustments: serverAdjustments};
+    }
+    const data = (await res.json()) as {
+      rows?: CalculatedSalaryRow[];
+      totals?: BonusTotalsSummary;
+      adjustments?: MonthlyAdjustment[];
+    };
+    return {
+      rows: Array.isArray(data.rows) ? data.rows : serverRows,
+      totals: data.totals || totals,
+      adjustments: Array.isArray(data.adjustments) ? data.adjustments : serverAdjustments,
+    };
+  };
+
+  const computeRowBulkValue = useCallback(
+    (row: CalculatedSalaryRow, rawInput: number): {amount: number; factor: number} => {
+      let baseVal = rawInput;
+      if (calcBasis === 'percent_basic') {
+        baseVal = row.employee.basicSalary * (rawInput / 100);
+      } else if (calcBasis === 'percent_gross') {
+        baseVal = row.grossSalary * (rawInput / 100);
+      }
+
+      const effectiveRule: TenureRule = bulkField === 'otherDeduction' ? 'all' : tenureRule;
+      const months = computeServiceMonths(
+        row.employee.joiningDate,
+        monthConfig.year,
+        monthConfig.month
+      );
+      const factor = getTenureFactor(months, effectiveRule);
+
+      if (bulkField === 'attendanceBonus' && row.employee.isAttendanceBonusEligible === false) {
+        return {amount: 0, factor: 0};
+      }
+
+      return {amount: round2(baseVal * factor), factor};
+    },
+    [calcBasis, bulkField, tenureRule, monthConfig.year, monthConfig.month]
+  );
 
   const bulkPreview = useMemo(() => {
     const rawNum = Number(bulkAmount);
-    if (!Number.isFinite(rawNum) || rawNum < 0 || filtered.length === 0) {
+    if (!Number.isFinite(rawNum) || rawNum < 0 || serverTotal === 0) {
       return {valid: false, totalAmount: 0, fullCount: 0, partialCount: 0, excludedCount: 0};
     }
-    let totalAmount = 0;
-    let fullCount = 0;
-    let partialCount = 0;
-    let excludedCount = 0;
+    if (serverTotal <= serverRows.length && serverRows.length > 0) {
+      let totalAmount = 0;
+      let fullCount = 0;
+      let partialCount = 0;
+      let excludedCount = 0;
 
-    for (const row of filtered) {
-      const {amount, factor} = computeRowBulkValue(row, rawNum);
-      totalAmount += amount;
-      if (factor === 0) excludedCount++;
-      else if (factor < 1) partialCount++;
-      else fullCount++;
+      for (const row of serverRows) {
+        const {amount, factor} = computeRowBulkValue(row, rawNum);
+        totalAmount += amount;
+        if (factor === 0) excludedCount++;
+        else if (factor < 1) partialCount++;
+        else fullCount++;
+      }
+
+      return {
+        valid: true,
+        totalAmount: round2(totalAmount),
+        fullCount,
+        partialCount,
+        excludedCount,
+      };
     }
 
+    if (calcBasis === 'fixed' && tenureRule === 'all' && bulkField !== 'attendanceBonus') {
+      return {
+        valid: true,
+        totalAmount: round2(rawNum * serverTotal),
+        fullCount: serverTotal,
+        partialCount: 0,
+        excludedCount: 0,
+      };
+    }
+
+    // Scale preview proportionally from loaded page when total rows exceed current page size
+    const sampleCount = serverRows.length;
+    if (sampleCount === 0) {
+      return {valid: false, totalAmount: 0, fullCount: 0, partialCount: 0, excludedCount: 0};
+    }
+    let sampleAmount = 0;
+    let sampleFull = 0;
+    let samplePartial = 0;
+    let sampleExcluded = 0;
+    for (const row of serverRows) {
+      const {amount, factor} = computeRowBulkValue(row, rawNum);
+      sampleAmount += amount;
+      if (factor === 0) sampleExcluded++;
+      else if (factor < 1) samplePartial++;
+      else sampleFull++;
+    }
+    const scale = serverTotal / sampleCount;
+    const estFull = Math.round(sampleFull * scale);
+    const estPartial = Math.round(samplePartial * scale);
+    const estExcluded = Math.max(0, serverTotal - estFull - estPartial);
     return {
       valid: true,
-      totalAmount: round2(totalAmount),
-      fullCount,
-      partialCount,
-      excludedCount,
+      totalAmount: round2(sampleAmount * scale),
+      fullCount: estFull,
+      partialCount: estPartial,
+      excludedCount: estExcluded,
     };
-  }, [filtered, bulkAmount, calcBasis, bulkField, tenureRule, tenureByEmp]);
+  }, [bulkAmount, serverTotal, serverRows, computeRowBulkValue, calcBasis, tenureRule, bulkField]);
 
   const openEditModal = (row: CalculatedSalaryRow) => {
     setErrorMsg('');
@@ -414,7 +632,7 @@ export default function BonusManagementView({
       );
       return;
     }
-    if (filtered.length === 0) {
+    if (serverTotal === 0) {
       setErrorMsg(
         isEn ? 'No employees matched the filter to apply.' : 'প্রয়োগ করার মতো কোনো কর্মী নেই।'
       );
@@ -425,10 +643,22 @@ export default function BonusManagementView({
     setErrorMsg('');
     setSuccessMsg('');
     try {
+      const {rows: targetRows, adjustments: targetAdjustments} = await fetchAllMatching();
+      if (targetRows.length === 0) {
+        setErrorMsg(
+          isEn ? 'No employees matched the filter to apply.' : 'প্রয়োগ করার মতো কোনো কর্মী নেই।'
+        );
+        return;
+      }
+      const targetAdjMap = new Map<string, MonthlyAdjustment>();
+      targetAdjustments.forEach((a) => targetAdjMap.set(a.employeeId, a));
+
       const trimmedNote = bulkNote.trim();
-      const items = filtered.map((row) => {
-        const existingAdj = adjustmentByEmp.get(row.employee.employeeId);
+      let appliedTotal = 0;
+      const items = targetRows.map((row) => {
+        const existingAdj = targetAdjMap.get(row.employee.employeeId);
         const {amount} = computeRowBulkValue(row, amt);
+        appliedTotal = round2(appliedTotal + amount);
         const isAttEligible = row.employee.isAttendanceBonusEligible !== false;
 
         const basePayload = {
@@ -493,12 +723,12 @@ export default function BonusManagementView({
       }
       setSuccessMsg(
         isEn
-          ? `${fieldLabels[bulkField]} updated for ${filtered.length} employee(s) (Total: ${formatBDT(
-              bulkPreview.totalAmount,
+          ? `${fieldLabels[bulkField]} updated for ${targetRows.length} employee(s) (Total: ${formatBDT(
+              appliedTotal,
               settings.currency
             )}).`
-          : `${filtered.length} জন কর্মীর জন্য ${fieldLabels[bulkField]} সফলভাবে আপডেট হয়েছে (মোট ${formatBDT(
-              bulkPreview.totalAmount,
+          : `${targetRows.length} জন কর্মীর জন্য ${fieldLabels[bulkField]} সফলভাবে আপডেট হয়েছে (মোট ${formatBDT(
+              appliedTotal,
               settings.currency
             )})।`
       );
@@ -522,8 +752,12 @@ export default function BonusManagementView({
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const items = filtered.map((row) => {
-        const existingAdj = adjustmentByEmp.get(row.employee.employeeId);
+      const {rows: targetRows, adjustments: targetAdjustments} = await fetchAllMatching();
+      const targetAdjMap = new Map<string, MonthlyAdjustment>();
+      targetAdjustments.forEach((a) => targetAdjMap.set(a.employeeId, a));
+
+      const items = targetRows.map((row) => {
+        const existingAdj = targetAdjMap.get(row.employee.employeeId);
         const basePayload = {
           employeeId: row.employee.employeeId,
           extraRegularOtHours: existingAdj?.extraRegularOtHours ?? 0,
@@ -574,11 +808,11 @@ export default function BonusManagementView({
       setSuccessMsg(
         resetConfirmMode === 'auto_att'
           ? isEn
-            ? `Attendance bonus reverted to automatic rule for ${filtered.length} employee(s).`
-            : `${filtered.length} জন কর্মীর হাজিরা বোনাস স্বয়ংক্রিয় নিয়মে ফিরিয়ে আনা হয়েছে।`
+            ? `Attendance bonus reverted to automatic rule for ${targetRows.length} employee(s).`
+            : `${targetRows.length} জন কর্মীর হাজিরা বোনাস স্বয়ংক্রিয় নিয়মে ফিরিয়ে আনা হয়েছে।`
           : isEn
-            ? `${fieldLabels[bulkField]} reset to ${currSym}0 for ${filtered.length} employee(s).`
-            : `${filtered.length} জন কর্মীর ${fieldLabels[bulkField]} রিসেট (${currSym}0) করা হয়েছে।`
+            ? `${fieldLabels[bulkField]} reset to ${currSym}0 for ${targetRows.length} employee(s).`
+            : `${targetRows.length} জন কর্মীর ${fieldLabels[bulkField]} রিসেট (${currSym}0) করা হয়েছে।`
       );
       setResetConfirmMode(null);
       await onRefresh();
@@ -590,7 +824,47 @@ export default function BonusManagementView({
     }
   };
 
-  const buildExportDataset = () => {
+  const handleOpenImportModal = async () => {
+    setErrorMsg('');
+    if (serverOverallTotal <= serverRows.length && !hasActiveFilters) {
+      setImportDataset({
+        salaryRows: serverRows,
+        filteredRows: serverRows,
+        adjustments: serverAdjustments,
+      });
+      setImportModalOpen(true);
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const [allRes, filteredRes] = await Promise.all([
+        apiFetch(`/api/bonus/paged?${buildBonusPagedParams(1, 'all', createDefaultWorkerFilters()).toString()}`),
+        hasActiveFilters
+          ? apiFetch(`/api/bonus/paged?${buildBonusPagedParams(1, 'all').toString()}`)
+          : Promise.resolve(null),
+      ]);
+      const allData = allRes.ok
+        ? ((await allRes.json()) as {rows?: CalculatedSalaryRow[]; adjustments?: MonthlyAdjustment[]})
+        : {rows: serverRows, adjustments: serverAdjustments};
+      const allRows = Array.isArray(allData.rows) ? allData.rows : serverRows;
+      const allAdj = Array.isArray(allData.adjustments) ? allData.adjustments : serverAdjustments;
+      let matchingRows = allRows;
+      if (filteredRes && filteredRes.ok) {
+        const fData = (await filteredRes.json()) as {rows?: CalculatedSalaryRow[]};
+        matchingRows = Array.isArray(fData.rows) ? fData.rows : allRows;
+      }
+      setImportDataset({
+        salaryRows: allRows,
+        filteredRows: matchingRows,
+        adjustments: allAdj,
+      });
+      setImportModalOpen(true);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const buildExportDataset = (exportRows: CalculatedSalaryRow[], exportTotals: BonusTotalsSummary) => {
     const headers = isEn
       ? [
           'SL',
@@ -633,8 +907,12 @@ export default function BonusManagementView({
           'নিট বেতন',
         ];
 
-    const rows: (string | number)[][] = filtered.map((r, i) => {
-      const tenureMonths = tenureByEmp.get(r.employee.employeeId);
+    const rows: (string | number)[][] = exportRows.map((r, i) => {
+      const tenureMonths = computeServiceMonths(
+        r.employee.joiningDate,
+        monthConfig.year,
+        monthConfig.month
+      );
       return [
         i + 1,
         r.employee.employeeId,
@@ -661,51 +939,86 @@ export default function BonusManagementView({
       rows.push([
         '',
         isEn ? 'Total' : 'সর্বমোট (Total)',
-        isEn ? `${filtered.length} Staff` : `${filtered.length} জন`,
+        isEn ? `${exportRows.length} Staff` : `${exportRows.length} জন`,
         '',
         '',
         '',
         '',
-        round2(filtered.reduce((s, r) => s + r.employee.basicSalary, 0)),
-        round2(filtered.reduce((s, r) => s + r.grossSalary, 0)),
-        round2(filtered.reduce((s, r) => s + r.attendanceBonus, 0)),
-        round2(filtered.reduce((s, r) => s + r.festivalBonus, 0)),
-        round2(filtered.reduce((s, r) => s + r.productionBonus, 0)),
-        round2(filtered.reduce((s, r) => s + r.nightAllowance, 0)),
-        round2(filtered.reduce((s, r) => s + r.otherBonus, 0)),
-        totalBonusAll,
-        totalOtherDedAll,
+        exportTotals.basicSalary,
+        exportTotals.grossSalary,
+        exportTotals.attendanceBonus,
+        exportTotals.festivalBonus,
+        exportTotals.productionBonus,
+        exportTotals.nightAllowance,
+        exportTotals.otherBonus,
+        exportTotals.totalBonus,
+        exportTotals.otherDeduction,
         '',
-        round2(filtered.reduce((s, r) => s + r.netSalary, 0)),
+        exportTotals.netSalary,
       ]);
     }
 
     return {headers, rows};
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     setErrorMsg('');
-    if (filtered.length === 0) {
-      setErrorMsg(isEn ? 'No data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ডাটা নেই।');
+    if (serverTotal === 0 || isExporting) {
+      if (serverTotal === 0) {
+        setErrorMsg(isEn ? 'No data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ডাটা নেই।');
+      }
       return;
     }
-    const {headers, rows} = buildExportDataset();
-    exportToExcel(
-      `Bonus_Deduction_Sheet_${monthConfig.monthKey}.xlsx`,
-      'Bonus Sheet',
-      headers,
-      rows
-    );
+    setIsExporting(true);
+    try {
+      const {rows: allRows, totals: allTotals} = await fetchAllMatching();
+      const {headers, rows} = buildExportDataset(allRows, allTotals);
+      exportToExcel(
+        `Bonus_Deduction_Sheet_${monthConfig.monthKey}.xlsx`,
+        'Bonus Sheet',
+        headers,
+        rows
+      );
+    } finally {
+      setIsExporting(false);
+    }
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     setErrorMsg('');
-    if (filtered.length === 0) {
-      setErrorMsg(isEn ? 'No data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ডাটা নেই।');
+    if (serverTotal === 0 || isExporting) {
+      if (serverTotal === 0) {
+        setErrorMsg(isEn ? 'No data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ডাটা নেই।');
+      }
       return;
     }
-    const {headers, rows} = buildExportDataset();
-    exportToCSV(`Bonus_Deduction_Sheet_${monthConfig.monthKey}.csv`, headers, rows);
+    setIsExporting(true);
+    try {
+      const {rows: allRows, totals: allTotals} = await fetchAllMatching();
+      const {headers, rows} = buildExportDataset(allRows, allTotals);
+      exportToCSV(`Bonus_Deduction_Sheet_${monthConfig.monthKey}.csv`, headers, rows);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (serverTotal === 0 || isExporting) return;
+    if (serverTotal <= serverRows.length) {
+      triggerPrintPdf();
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const {rows: allRows} = await fetchAllMatching();
+      flushSync(() => {
+        setPrintRows(allRows);
+      });
+      triggerPrintPdf();
+    } finally {
+      setIsExporting(false);
+      window.setTimeout(() => setPrintRows(null), 500);
+    }
   };
 
   const todayYmd = new Date().toISOString().slice(0, 10);
@@ -734,8 +1047,8 @@ export default function BonusManagementView({
               </span>
               <span className="mx-2 text-slate-300">·</span>
               {isEn ? 'Staff: ' : 'কর্মী: '}
-              <span className="font-mono-num font-semibold text-slate-800">{filtered.length}</span> /{' '}
-              <span className="font-mono-num">{salaryRows.length}</span>
+              <span className="font-mono-num font-semibold text-slate-800">{serverTotal}</span> /{' '}
+              <span className="font-mono-num">{serverOverallTotal}</span>
               {!isEn && ' জন'}
             </p>
           </div>
@@ -743,8 +1056,8 @@ export default function BonusManagementView({
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => triggerPrintPdf()}
-              disabled={filtered.length === 0}
+              onClick={handlePrintPdf}
+              disabled={serverTotal === 0 || isExporting}
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
             >
               <Printer className="h-4 w-4 text-slate-600" />
@@ -753,7 +1066,7 @@ export default function BonusManagementView({
             <button
               type="button"
               onClick={handleExportExcel}
-              disabled={filtered.length === 0}
+              disabled={serverTotal === 0 || isExporting}
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
               <FileSpreadsheet className="h-4 w-4 text-teal-700" aria-hidden="true" />
@@ -762,7 +1075,7 @@ export default function BonusManagementView({
             <button
               type="button"
               onClick={handleExportCsv}
-              disabled={filtered.length === 0}
+              disabled={serverTotal === 0 || isExporting}
               className={`${
                 !canManage ? 'col-span-2 sm:col-span-1' : ''
               } inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors`}
@@ -773,8 +1086,8 @@ export default function BonusManagementView({
             {canManage && (
               <button
                 type="button"
-                onClick={() => setImportModalOpen(true)}
-                disabled={monthConfig.isLocked}
+                onClick={handleOpenImportModal}
+                disabled={monthConfig.isLocked || isExporting}
                 className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
               >
                 <Upload className="h-4 w-4" />
@@ -916,7 +1229,7 @@ export default function BonusManagementView({
             {/* 6. Primary Apply & Reset Actions */}
             <button
               type="button"
-              disabled={saving || monthConfig.isLocked || filtered.length === 0}
+              disabled={saving || monthConfig.isLocked || serverTotal === 0}
               onClick={handleBulkApply}
               className="col-span-2 sm:col-span-1 inline-flex min-h-[38px] items-center justify-center rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
@@ -925,13 +1238,13 @@ export default function BonusManagementView({
                   ? 'Saving...'
                   : 'সংরক্ষণ হচ্ছে...'
                 : isEn
-                  ? `Apply to ${filtered.length} Filtered`
-                  : `ফিল্টারকৃত ${filtered.length} জনে প্রয়োগ করুন`}
+                  ? `Apply to ${serverTotal} Filtered`
+                  : `ফিল্টারকৃত ${serverTotal} জনে প্রয়োগ করুন`}
             </button>
 
             <button
               type="button"
-              disabled={saving || monthConfig.isLocked || filtered.length === 0}
+              disabled={saving || monthConfig.isLocked || serverTotal === 0}
               onClick={() => setResetConfirmMode('zero')}
               className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap shrink-0"
               title={
@@ -947,7 +1260,7 @@ export default function BonusManagementView({
             {bulkField === 'attendanceBonus' && (
               <button
                 type="button"
-                disabled={saving || monthConfig.isLocked || filtered.length === 0}
+                disabled={saving || monthConfig.isLocked || serverTotal === 0}
                 onClick={() => setResetConfirmMode('auto_att')}
                 className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
                 title={
@@ -1017,13 +1330,16 @@ export default function BonusManagementView({
         <WorkerFilterBar
           filters={filters}
           onChange={setFilters}
-          onReset={() => setFilters(createDefaultWorkerFilters())}
+          onReset={handleResetFilters}
           employees={allEmployees}
           shifts={shifts}
+          departmentsList={serverDepartments}
+          sectionsList={serverSections}
+          designationsList={serverDesignations}
           conditionOptions={bonusConditionOptions}
           conditionDefaultLabel={isEn ? 'All Bonus & Deduction Status' : 'সকল বোনাস ও কর্তন অবস্থা'}
-          totalCount={salaryRows.length}
-          filteredCount={filtered.length}
+          totalCount={serverOverallTotal}
+          filteredCount={serverTotal}
           language={settings.language}
         />
       </div>
@@ -1033,11 +1349,11 @@ export default function BonusManagementView({
         <div className="text-xs text-slate-500 font-medium">
           {isEn ? (
             <>
-              Showing: <strong className="text-slate-800 font-mono-num">{filtered.length}</strong> employee(s)
+              Showing: <strong className="text-slate-800 font-mono-num">{serverTotal}</strong> employee(s)
             </>
           ) : (
             <>
-              প্রদর্শিত হচ্ছে: <strong className="text-slate-800 font-mono-num">{filtered.length}</strong> জন কর্মী
+              প্রদর্শিত হচ্ছে: <strong className="text-slate-800 font-mono-num">{serverTotal}</strong> জন কর্মী
             </>
           )}
         </div>
@@ -1074,7 +1390,7 @@ export default function BonusManagementView({
               </div>
               <div>
                 {isEn ? 'Staff: ' : 'কর্মী: '}
-                <strong>{filtered.length}</strong>
+                <strong>{serverTotal}</strong>
                 {!isEn && ' জন'} · {isEn ? 'Print: ' : 'প্রিন্ট: '}
                 {todayYmd}
               </div>
@@ -1082,10 +1398,10 @@ export default function BonusManagementView({
           </div>
         </div>
 
-        {filtered.length === 0 ? (
+        {serverTotal === 0 ? (
           <FilteredEmptyState
             hasActiveFilters={hasActiveFilters}
-            onReset={() => setFilters(createDefaultWorkerFilters())}
+            onReset={handleResetFilters}
             language={settings.language}
           />
         ) : (
@@ -1093,7 +1409,7 @@ export default function BonusManagementView({
             {/* Responsive Card View (Mobile / Tablet default) */}
             {viewMode === 'card' && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 p-4 no-print bg-slate-50/50">
-                {bonusPagination.pagedItems.map((row) => {
+                {pagedRows.map((row) => {
                   const tenureMonths = tenureByEmp.get(row.employee.employeeId);
                   return (
                     <div
@@ -1274,7 +1590,7 @@ export default function BonusManagementView({
                 </tr>
               </thead>
               <tbody>
-                {bonusPagination.pagedItems.map((row) => {
+                {printDisplayRows.map((row) => {
                   const tenureMonths = tenureByEmp.get(row.employee.employeeId);
                   return (
                     <tr key={row.employee.id} className="group bg-white hover:bg-slate-50">
@@ -1380,43 +1696,25 @@ export default function BonusManagementView({
               <tfoot className="bg-slate-50 font-semibold text-slate-900">
                 <tr>
                   <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10">
-                    {isEn ? `Total (${filtered.length} staff)` : `সর্বমোট (${filtered.length} জন)`}
+                    {isEn ? `Total (${serverTotal} staff)` : `সর্বমোট (${serverTotal} জন)`}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
-                    {formatBDT(
-                      round2(filtered.reduce((s, r) => s + r.employee.basicSalary, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(totals.basicSalary, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
-                    {formatBDT(
-                      round2(filtered.reduce((s, r) => s + r.attendanceBonus, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(totals.attendanceBonus, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
-                    {formatBDT(
-                      round2(filtered.reduce((s, r) => s + r.festivalBonus, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(totals.festivalBonus, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
-                    {formatBDT(
-                      round2(filtered.reduce((s, r) => s + r.productionBonus, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(totals.productionBonus, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
-                    {formatBDT(
-                      round2(filtered.reduce((s, r) => s + r.nightAllowance, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(totals.nightAllowance, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
-                    {formatBDT(
-                      round2(filtered.reduce((s, r) => s + r.otherBonus, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(totals.otherBonus, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 font-mono-num px-3 py-2.5 text-right text-teal-800 bg-teal-50 whitespace-nowrap">
                     {formatBDT(totalBonusAll, settings.currency)}
@@ -1425,10 +1723,7 @@ export default function BonusManagementView({
                     {formatBDT(totalOtherDedAll, settings.currency)}
                   </td>
                   <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right whitespace-nowrap">
-                    {formatBDT(
-                      round2(filtered.reduce((s, r) => s + r.netSalary, 0)),
-                      settings.currency
-                    )}
+                    {formatBDT(totals.netSalary, settings.currency)}
                   </td>
                   {canManage && (
                     <td className="md:sticky md:right-0 z-10 border-t-2 border-l border-t-slate-200 border-l-slate-200 bg-slate-50 px-3 py-2.5 no-print" />
@@ -1439,14 +1734,14 @@ export default function BonusManagementView({
           </div>
             <div className="px-3 pb-3 sm:px-4 print:hidden">
               <TablePagination
-                page={bonusPagination.page}
-                pageSize={bonusPagination.pageSize}
-                totalItems={bonusPagination.totalItems}
-                totalPages={bonusPagination.totalPages}
-                startIndex={bonusPagination.startIndex}
-                endIndex={bonusPagination.endIndex}
-                onPageChange={bonusPagination.setPage}
-                onPageSizeChange={bonusPagination.setPageSize}
+                page={page}
+                pageSize={pageSize}
+                totalItems={serverTotal}
+                totalPages={serverTotalPages}
+                startIndex={startIndex}
+                endIndex={endIndex}
+                onPageChange={handlePageChange}
+                onPageSizeChange={handlePageSizeChange}
                 isEn={isEn}
                 className="mt-0"
               />
@@ -1664,9 +1959,9 @@ export default function BonusManagementView({
         open={importModalOpen}
         settings={settings}
         monthConfig={monthConfig}
-        salaryRows={salaryRows}
-        filteredRows={filtered}
-        adjustments={adjustments}
+        salaryRows={importDataset?.salaryRows ?? serverRows}
+        filteredRows={importDataset?.filteredRows ?? serverRows}
+        adjustments={importDataset?.adjustments ?? serverAdjustments}
         onClose={() => setImportModalOpen(false)}
         onSuccess={async ({updatedCount, skippedCount}) => {
           await onRefresh();
@@ -1696,11 +1991,11 @@ export default function BonusManagementView({
         message={
           resetConfirmMode === 'auto_att'
             ? isEn
-              ? `This will clear manual attendance bonus overrides for ${filtered.length} filtered employee(s) and restore automatic full-attendance rules.`
-              : `এটি ফিল্টার করা ${filtered.length} জন কর্মীর ম্যানুয়াল হাজিরা বোনাস ওভাররাইড মুছে ফেলবে এবং পূর্ণ-হাজিরার স্বয়ংক্রিয় নিয়ম চালু করবে।`
+              ? `This will clear manual attendance bonus overrides for ${serverTotal} filtered employee(s) and restore automatic full-attendance rules.`
+              : `এটি ফিল্টার করা ${serverTotal} জন কর্মীর ম্যানুয়াল হাজিরা বোনাস ওভাররাইড মুছে ফেলবে এবং পূর্ণ-হাজিরার স্বয়ংক্রিয় নিয়ম চালু করবে।`
             : isEn
-              ? `This will reset ${fieldLabels[bulkField]} to ${currSym}0 for ${filtered.length} filtered employee(s).`
-              : `এটি ফিল্টার করা ${filtered.length} জন কর্মীর ${fieldLabels[bulkField]} এর মান শূন্য (${currSym}0) করে দেবে।`
+              ? `This will reset ${fieldLabels[bulkField]} to ${currSym}0 for ${serverTotal} filtered employee(s).`
+              : `এটি ফিল্টার করা ${serverTotal} জন কর্মীর ${fieldLabels[bulkField]} এর মান শূন্য (${currSym}0) করে দেবে।`
         }
         confirmLabel={
           resetConfirmMode === 'auto_att'

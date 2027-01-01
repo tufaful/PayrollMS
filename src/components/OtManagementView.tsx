@@ -9,9 +9,17 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import {flushSync} from 'react-dom';
 import {useEscapeKey} from '../hooks/useEscapeKey';
-import {usePagination} from '../hooks/usePagination';
+import {type PageSizeOption} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
 import {apiFetch} from '../utils/authClient';
 import {formatBDT, formatHours, formatMonthLabel, getCurrencySymbol} from '../shared/formatters';
@@ -32,14 +40,36 @@ import OtImportModal from './OtImportModal';
 import {useToast} from './ToastProvider';
 import ViewModeToggle, {useResponsiveViewMode} from './ViewModeToggle';
 import WorkerFilterBar, {
-  buildRosterShiftMap,
   createDefaultWorkerFilters,
   FilteredEmptyState,
   hasActiveWorkerFilters,
-  matchesWorkerFilters,
   type ConditionFilterOption,
   type WorkerFilterState,
 } from './WorkerFilterBar';
+
+interface OtTotalsSummary {
+  dailyRegularOtHours: number;
+  extraRegularOtHours: number;
+  totalRegularOtHours: number;
+  regularOtAmount: number;
+  dailyHolidayOtHours: number;
+  extraHolidayOtHours: number;
+  totalHolidayOtHours: number;
+  holidayOtAmount: number;
+  totalOtAmount: number;
+}
+
+const EMPTY_OT_TOTALS: OtTotalsSummary = {
+  dailyRegularOtHours: 0,
+  extraRegularOtHours: 0,
+  totalRegularOtHours: 0,
+  regularOtAmount: 0,
+  dailyHolidayOtHours: 0,
+  extraHolidayOtHours: 0,
+  totalHolidayOtHours: 0,
+  holidayOtAmount: 0,
+  totalOtAmount: 0,
+};
 
 const OT_CONDITION_OPTIONS_BN: ConditionFilterOption[] = [
   {value: 'HAS_ANY_OT', label: 'ওভারটাইম (OT) আছে'},
@@ -66,6 +96,7 @@ interface OtManagementViewProps {
   rosterEntries?: RosterEntry[];
   canManage?: boolean;
   deepLink?: EmployeeModuleDeepLink | null;
+  revision?: number;
   onRefresh: () => Promise<void>;
   onOpenEmployeeProfile?: (employeeId: string) => void;
 }
@@ -76,19 +107,22 @@ export default function OtManagementView({
   salaryRows,
   adjustments,
   shifts = [],
-  rosterEntries = [],
+  rosterEntries: _rosterEntries = [],
   canManage = true,
   deepLink = null,
+  revision = 0,
   onRefresh,
   onOpenEmployeeProfile,
 }: OtManagementViewProps) {
   const isEn = settings.language === 'en';
   const currSym = getCurrencySymbol(settings.currency);
   const [filters, setFilters] = useState<WorkerFilterState>(() => createDefaultWorkerFilters());
+  const [debouncedSearch, setDebouncedSearch] = useState('');
 
   useEffect(() => {
     if (!deepLink || deepLink.tab !== 'ot' || !deepLink.employeeId) return;
     setFilters((prev) => ({...prev, search: deepLink.employeeId}));
+    setDebouncedSearch(deepLink.employeeId.trim());
   }, [deepLink]);
   const [errorMsg, setErrorMsg] = useState('');
   const [modalError, setModalError] = useState('');
@@ -125,58 +159,253 @@ export default function OtManagementView({
   useEscapeKey(dailyModal.open && !saving, () => setDailyModal((p) => ({...p, open: false})));
 
   const totalDays = getDaysInMonth(monthConfig.year, monthConfig.month);
-  const allEmployees = useMemo(() => salaryRows.map((r) => r.employee), [salaryRows]);
-  const rosterShiftMap = useMemo(() => buildRosterShiftMap(rosterEntries), [rosterEntries]);
   const hasActiveFilters = hasActiveWorkerFilters(filters);
 
-  const filtered = useMemo(() => {
-    return salaryRows.filter((r) => {
-      if (!matchesWorkerFilters(r.employee, filters, rosterShiftMap)) return false;
-      if (filters.conditionFilter === 'HAS_ANY_OT') {
-        return r.totalRegularOtHours > 0 || r.totalHolidayOtHours > 0;
-      }
-      if (filters.conditionFilter === 'HAS_REGULAR_OT') {
-        return r.totalRegularOtHours > 0;
-      }
-      if (filters.conditionFilter === 'HAS_HOLIDAY_OT') {
-        return r.totalHolidayOtHours > 0;
-      }
-      if (filters.conditionFilter === 'DOUBLE_OT_RISK') {
-        return r.hasDoubleOtRisk;
-      }
-      if (filters.conditionFilter === 'NO_OT') {
-        return r.totalRegularOtHours === 0 && r.totalHolidayOtHours === 0;
-      }
-      return true;
-    });
-  }, [salaryRows, filters, rosterShiftMap]);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(25);
+  const [serverRows, setServerRows] = useState<CalculatedSalaryRow[]>(() => salaryRows.slice(0, 25));
+  const [serverAdjustments, setServerAdjustments] = useState<MonthlyAdjustment[]>(() => adjustments);
+  const [serverTotals, setServerTotals] = useState<OtTotalsSummary | null>(null);
+  const [serverDoubleOtRiskIds, setServerDoubleOtRiskIds] = useState<string[] | null>(null);
+  const [serverTotal, setServerTotal] = useState<number>(salaryRows.length);
+  const [serverOverallTotal, setServerOverallTotal] = useState<number>(salaryRows.length);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(
+    Math.max(1, Math.ceil(salaryRows.length / 25))
+  );
+  const [serverDepartments, setServerDepartments] = useState<string[]>([]);
+  const [serverSections, setServerSections] = useState<string[]>([]);
+  const [serverDesignations, setServerDesignations] = useState<string[]>([]);
+  const [printRows, setPrintRows] = useState<CalculatedSalaryRow[] | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [importDataset, setImportDataset] = useState<{
+    salaryRows: CalculatedSalaryRow[];
+    filteredRows: CalculatedSalaryRow[];
+    adjustments: MonthlyAdjustment[];
+  } | null>(null);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
-  const otResetKey = `${monthConfig.monthKey}|${JSON.stringify(filters)}`;
-  const otPagination = usePagination(filtered, {
-    resetKey: otResetKey,
-    scrollContainerRef: tableScrollRef,
-  });
+  const pageAbortRef = useRef<AbortController | null>(null);
+  const pageReqSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(filters.search.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [filters.search]);
+
+  const filterResetKey = `${monthConfig.monthKey}|${debouncedSearch}|${filters.deptFilter}|${filters.shiftFilter}|${filters.sectionFilter}|${filters.categoryFilter}|${filters.designationFilter}|${filters.conditionFilter}`;
+  const prevFilterKeyRef = useRef<string>(filterResetKey);
+  useEffect(() => {
+    if (prevFilterKeyRef.current !== filterResetKey) {
+      prevFilterKeyRef.current = filterResetKey;
+      setPage(1);
+    }
+  }, [filterResetKey]);
+
+  const buildOtPagedParams = useCallback(
+    (targetPage: number, targetPageSize: PageSizeOption, overrideFilters?: WorkerFilterState) => {
+      const f = overrideFilters || filters;
+      const searchStr = overrideFilters ? f.search.trim() : debouncedSearch;
+      const params = new URLSearchParams({
+        year: String(monthConfig.year),
+        month: String(monthConfig.month),
+        page: String(targetPage),
+        pageSize: String(targetPageSize),
+      });
+      if (searchStr) params.set('search', searchStr);
+      if (f.deptFilter !== 'ALL') params.set('department', f.deptFilter);
+      if (f.sectionFilter !== 'ALL') params.set('section', f.sectionFilter);
+      if (f.designationFilter !== 'ALL') params.set('designation', f.designationFilter);
+      if (f.categoryFilter !== 'ALL') params.set('category', f.categoryFilter);
+      if (f.shiftFilter !== 'ALL') params.set('shift', f.shiftFilter);
+      if (f.conditionFilter !== 'ALL') params.set('condition', f.conditionFilter);
+      return params;
+    },
+    [monthConfig.year, monthConfig.month, debouncedSearch, filters]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    pageAbortRef.current?.abort();
+    pageAbortRef.current = controller;
+    const seq = ++pageReqSeqRef.current;
+
+    const params = buildOtPagedParams(page, pageSize);
+    apiFetch(`/api/ot/paged?${params.toString()}`, {signal: controller.signal})
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          rows?: CalculatedSalaryRow[];
+          adjustments?: MonthlyAdjustment[];
+          totals?: OtTotalsSummary;
+          doubleOtRiskEmployeeIds?: string[];
+          total?: number;
+          overallTotal?: number;
+          page?: number;
+          totalPages?: number;
+          departments?: string[];
+          sections?: string[];
+          designations?: string[];
+        };
+        if (seq !== pageReqSeqRef.current) return;
+        setServerRows(Array.isArray(data.rows) ? data.rows : []);
+        setServerAdjustments(Array.isArray(data.adjustments) ? data.adjustments : []);
+        if (data.totals) setServerTotals(data.totals);
+        if (Array.isArray(data.doubleOtRiskEmployeeIds)) {
+          setServerDoubleOtRiskIds(data.doubleOtRiskEmployeeIds);
+        }
+        setServerTotal(Number(data.total) || 0);
+        setServerOverallTotal(Number(data.overallTotal) || 0);
+        setServerTotalPages(Math.max(1, Number(data.totalPages) || 1));
+        if (Array.isArray(data.departments)) setServerDepartments(data.departments);
+        if (Array.isArray(data.sections)) setServerSections(data.sections);
+        if (Array.isArray(data.designations)) setServerDesignations(data.designations);
+        if (typeof data.page === 'number' && data.page !== page) {
+          setPage(data.page);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      });
+
+    return () => controller.abort();
+  }, [buildOtPagedParams, page, pageSize, salaryRows, revision]);
+
+  useEffect(() => {
+    const handleAfterPrint = () => setPrintRows(null);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
+
+  const allEmployees = useMemo(
+    () => (salaryRows.length > 0 ? salaryRows : serverRows).map((r) => r.employee),
+    [salaryRows, serverRows]
+  );
 
   const adjustmentByEmp = useMemo(() => {
     const map = new Map<string, MonthlyAdjustment>();
-    adjustments.forEach((a) => map.set(a.employeeId, a));
+    (serverAdjustments.length > 0 ? serverAdjustments : adjustments).forEach((a) =>
+      map.set(a.employeeId, a)
+    );
     return map;
-  }, [adjustments]);
+  }, [serverAdjustments, adjustments]);
 
-  const doubleOtRiskRows = salaryRows.filter((r) => r.hasDoubleOtRisk);
+  const doubleOtRiskIds = useMemo(
+    () =>
+      serverDoubleOtRiskIds ??
+      salaryRows.filter((r) => r.hasDoubleOtRisk).map((r) => r.employee.employeeId),
+    [serverDoubleOtRiskIds, salaryRows]
+  );
 
-  const totalDailyRegHours = round2(filtered.reduce((s, r) => s + r.dailyRegularOtHours, 0));
-  const totalExtraRegHours = round2(filtered.reduce((s, r) => s + r.extraRegularOtHours, 0));
-  const totalRegHours = round2(filtered.reduce((s, r) => s + r.totalRegularOtHours, 0));
-  const totalRegAmount = round2(filtered.reduce((s, r) => s + r.regularOtAmount, 0));
-  const totalDailyHolHours = round2(filtered.reduce((s, r) => s + r.dailyHolidayOtHours, 0));
-  const totalExtraHolHours = round2(filtered.reduce((s, r) => s + r.extraHolidayOtHours, 0));
-  const totalHolHours = round2(filtered.reduce((s, r) => s + r.totalHolidayOtHours, 0));
-  const totalHolAmount = round2(filtered.reduce((s, r) => s + r.holidayOtAmount, 0));
-  const grandTotalOtAmount = round2(totalRegAmount + totalHolAmount);
+  const totals = serverTotals ?? EMPTY_OT_TOTALS;
+  const totalDailyRegHours = totals.dailyRegularOtHours;
+  const totalExtraRegHours = totals.extraRegularOtHours;
+  const totalRegHours = totals.totalRegularOtHours;
+  const totalRegAmount = totals.regularOtAmount;
+  const totalDailyHolHours = totals.dailyHolidayOtHours;
+  const totalExtraHolHours = totals.extraHolidayOtHours;
+  const totalHolHours = totals.totalHolidayOtHours;
+  const totalHolAmount = totals.holidayOtAmount;
+  const grandTotalOtAmount = totals.totalOtAmount;
 
-  const buildExportDataset = () => {
+  const pagedRows = serverRows;
+  const printDisplayRows = printRows ?? serverRows;
+  const startIndex = serverTotal === 0 || pageSize === 'all' ? 0 : (page - 1) * pageSize;
+  const endIndex =
+    serverTotal === 0
+      ? 0
+      : pageSize === 'all'
+        ? serverTotal
+        : Math.min(serverTotal, startIndex + serverRows.length);
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), serverTotalPages);
+    setPage(clamped);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  };
+
+  const handlePageSizeChange = (nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    setPage(1);
+    if (tableScrollRef.current && tableScrollRef.current.scrollTop > 0) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  };
+
+  const handleResetFilters = () => {
+    setFilters(createDefaultWorkerFilters());
+    setDebouncedSearch('');
+  };
+
+  const fetchAllMatchingForExport = async (): Promise<{
+    rows: CalculatedSalaryRow[];
+    totals: OtTotalsSummary;
+    adjustments: MonthlyAdjustment[];
+  }> => {
+    if (pageSize === 'all' || serverTotal <= serverRows.length) {
+      return {rows: serverRows, totals, adjustments: serverAdjustments};
+    }
+    const params = buildOtPagedParams(1, 'all');
+    const res = await apiFetch(`/api/ot/paged?${params.toString()}`);
+    if (!res.ok) {
+      return {rows: serverRows, totals, adjustments: serverAdjustments};
+    }
+    const data = (await res.json()) as {
+      rows?: CalculatedSalaryRow[];
+      totals?: OtTotalsSummary;
+      adjustments?: MonthlyAdjustment[];
+    };
+    return {
+      rows: Array.isArray(data.rows) ? data.rows : serverRows,
+      totals: data.totals || totals,
+      adjustments: Array.isArray(data.adjustments) ? data.adjustments : serverAdjustments,
+    };
+  };
+
+  const handleOpenImportModal = async () => {
+    setErrorMsg('');
+    if (serverOverallTotal <= serverRows.length && !hasActiveFilters) {
+      setImportDataset({
+        salaryRows: serverRows,
+        filteredRows: serverRows,
+        adjustments: serverAdjustments,
+      });
+      setImportModalOpen(true);
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const [allRes, filteredRes] = await Promise.all([
+        apiFetch(`/api/ot/paged?${buildOtPagedParams(1, 'all', createDefaultWorkerFilters()).toString()}`),
+        hasActiveFilters
+          ? apiFetch(`/api/ot/paged?${buildOtPagedParams(1, 'all').toString()}`)
+          : Promise.resolve(null),
+      ]);
+      const allData = allRes.ok
+        ? ((await allRes.json()) as {rows?: CalculatedSalaryRow[]; adjustments?: MonthlyAdjustment[]})
+        : {rows: serverRows, adjustments: serverAdjustments};
+      const allRows = Array.isArray(allData.rows) ? allData.rows : serverRows;
+      const allAdj = Array.isArray(allData.adjustments) ? allData.adjustments : serverAdjustments;
+      let matchingRows = allRows;
+      if (filteredRes && filteredRes.ok) {
+        const fData = (await filteredRes.json()) as {rows?: CalculatedSalaryRow[]};
+        matchingRows = Array.isArray(fData.rows) ? fData.rows : allRows;
+      }
+      setImportDataset({
+        salaryRows: allRows,
+        filteredRows: matchingRows,
+        adjustments: allAdj,
+      });
+      setImportModalOpen(true);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const buildExportDataset = (exportRows: CalculatedSalaryRow[], exportTotals: OtTotalsSummary) => {
     const headers = isEn
       ? [
           'SL',
@@ -215,7 +444,7 @@ export default function OtManagementView({
           `মোট OT টাকা (${currSym})`,
         ];
 
-    const rows: (string | number)[][] = filtered.map((r, i) => [
+    const rows: (string | number)[][] = exportRows.map((r, i) => [
       i + 1,
       r.employee.employeeId,
       r.employee.name,
@@ -238,48 +467,83 @@ export default function OtManagementView({
       rows.push([
         '',
         isEn ? 'Total' : 'সর্বমোট (Total)',
-        isEn ? `${filtered.length} staff` : `${filtered.length} জন`,
+        isEn ? `${exportRows.length} staff` : `${exportRows.length} জন`,
         '',
         '',
-        totalDailyRegHours,
-        totalExtraRegHours,
-        totalRegHours,
+        exportTotals.dailyRegularOtHours,
+        exportTotals.extraRegularOtHours,
+        exportTotals.totalRegularOtHours,
         '',
-        totalRegAmount,
-        totalDailyHolHours,
-        totalExtraHolHours,
-        totalHolHours,
+        exportTotals.regularOtAmount,
+        exportTotals.dailyHolidayOtHours,
+        exportTotals.extraHolidayOtHours,
+        exportTotals.totalHolidayOtHours,
         '',
-        totalHolAmount,
-        grandTotalOtAmount,
+        exportTotals.holidayOtAmount,
+        exportTotals.totalOtAmount,
       ]);
     }
 
     return {headers, rows};
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     setErrorMsg('');
-    if (filtered.length === 0) {
-      setErrorMsg(
-        isEn ? 'No overtime data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ওভারটাইম ডাটা নেই।'
-      );
+    if (serverTotal === 0 || isExporting) {
+      if (serverTotal === 0) {
+        setErrorMsg(
+          isEn ? 'No overtime data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ওভারটাইম ডাটা নেই।'
+        );
+      }
       return;
     }
-    const {headers, rows} = buildExportDataset();
-    exportToExcel(`Overtime_Sheet_${monthConfig.monthKey}.xlsx`, 'Overtime Sheet', headers, rows);
+    setIsExporting(true);
+    try {
+      const {rows: allRows, totals: allTotals} = await fetchAllMatchingForExport();
+      const {headers, rows} = buildExportDataset(allRows, allTotals);
+      exportToExcel(`Overtime_Sheet_${monthConfig.monthKey}.xlsx`, 'Overtime Sheet', headers, rows);
+    } finally {
+      setIsExporting(false);
+    }
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     setErrorMsg('');
-    if (filtered.length === 0) {
-      setErrorMsg(
-        isEn ? 'No overtime data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ওভারটাইম ডাটা নেই।'
-      );
+    if (serverTotal === 0 || isExporting) {
+      if (serverTotal === 0) {
+        setErrorMsg(
+          isEn ? 'No overtime data available to export.' : 'এক্সপোর্ট করার জন্য কোনো ওভারটাইম ডাটা নেই।'
+        );
+      }
       return;
     }
-    const {headers, rows} = buildExportDataset();
-    exportToCSV(`Overtime_Sheet_${monthConfig.monthKey}.csv`, headers, rows);
+    setIsExporting(true);
+    try {
+      const {rows: allRows, totals: allTotals} = await fetchAllMatchingForExport();
+      const {headers, rows} = buildExportDataset(allRows, allTotals);
+      exportToCSV(`Overtime_Sheet_${monthConfig.monthKey}.csv`, headers, rows);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (serverTotal === 0 || isExporting) return;
+    if (serverTotal <= serverRows.length) {
+      triggerPrintPdf();
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const {rows: allRows} = await fetchAllMatchingForExport();
+      flushSync(() => {
+        setPrintRows(allRows);
+      });
+      triggerPrintPdf();
+    } finally {
+      setIsExporting(false);
+      window.setTimeout(() => setPrintRows(null), 500);
+    }
   };
 
   const todayYmd = new Date().toISOString().slice(0, 10);
@@ -425,16 +689,16 @@ export default function OtManagementView({
               {isEn
                 ? 'Regular OT and Holiday OT are calculated and tracked separately · Employees: '
                 : 'Regular OT এবং Holiday OT আলাদাভাবে গণনা ও নিয়ন্ত্রণ করা হয় · কর্মী: '}
-              <span className="font-mono-num font-semibold text-slate-800">{filtered.length}</span> /{' '}
-              <span className="font-mono-num">{salaryRows.length}</span>
+              <span className="font-mono-num font-semibold text-slate-800">{serverTotal}</span> /{' '}
+              <span className="font-mono-num">{serverOverallTotal}</span>
               {!isEn ? ' জন' : ''}
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => triggerPrintPdf()}
-              disabled={filtered.length === 0}
+              onClick={handlePrintPdf}
+              disabled={serverTotal === 0 || isExporting}
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
             >
               <Printer className="h-4 w-4 text-slate-600" />
@@ -443,7 +707,7 @@ export default function OtManagementView({
             <button
               type="button"
               onClick={handleExportExcel}
-              disabled={filtered.length === 0}
+              disabled={serverTotal === 0 || isExporting}
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
               <FileSpreadsheet className="h-4 w-4 text-teal-700" aria-hidden="true" />
@@ -452,7 +716,7 @@ export default function OtManagementView({
             <button
               type="button"
               onClick={handleExportCsv}
-              disabled={filtered.length === 0}
+              disabled={serverTotal === 0 || isExporting}
               className={`${
                 !canManage ? 'col-span-2 sm:col-span-1' : ''
               } inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors`}
@@ -463,8 +727,8 @@ export default function OtManagementView({
             {canManage && (
               <button
                 type="button"
-                onClick={() => setImportModalOpen(true)}
-                disabled={monthConfig.isLocked}
+                onClick={handleOpenImportModal}
+                disabled={monthConfig.isLocked || isExporting}
                 className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shadow-sm transition-colors"
               >
                 <Upload className="h-4 w-4" />
@@ -528,21 +792,21 @@ export default function OtManagementView({
         </div>
 
         {/* Double Counting Warning */}
-        {doubleOtRiskRows.length > 0 && (
+        {doubleOtRiskIds.length > 0 && (
           <div className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
             <div>
               {isEn ? (
                 <>
-                  <strong>Double-Counting Warning:</strong> {doubleOtRiskRows.length} employee(s) (
-                  {doubleOtRiskRows.map((r) => r.employee.employeeId).join(', ')}) have hours entered
+                  <strong>Double-Counting Warning:</strong> {doubleOtRiskIds.length} employee(s) (
+                  {doubleOtRiskIds.join(', ')}) have hours entered
                   in both Daily Attendance OT and Extra Monthly OT. Please verify the same OT hours
                   are not counted twice.
                 </>
               ) : (
                 <>
-                  <strong>ডাবল-কাউন্টিং সতর্কতা:</strong> {doubleOtRiskRows.length} জন শ্রমিকের (
-                  {doubleOtRiskRows.map((r) => r.employee.employeeId).join(', ')}) দৈনিক হাজিরা OT এবং
+                  <strong>ডাবল-কাউন্টিং সতর্কতা:</strong> {doubleOtRiskIds.length} জন শ্রমিকের (
+                  {doubleOtRiskIds.join(', ')}) দৈনিক হাজিরা OT এবং
                   অতিরিক্ত মাসিক OT উভয় ঘরেই ঘণ্টা যুক্ত রয়েছে। অনুগ্রহ করে নিশ্চিত হোন যে একই OT ঘণ্টা দুইবার গণনা করা হয়নি।
                 </>
               )}
@@ -566,13 +830,16 @@ export default function OtManagementView({
         <WorkerFilterBar
           filters={filters}
           onChange={setFilters}
-          onReset={() => setFilters(createDefaultWorkerFilters())}
+          onReset={handleResetFilters}
           employees={allEmployees}
           shifts={shifts}
+          departmentsList={serverDepartments}
+          sectionsList={serverSections}
+          designationsList={serverDesignations}
           conditionOptions={isEn ? OT_CONDITION_OPTIONS_EN : OT_CONDITION_OPTIONS_BN}
           conditionDefaultLabel={isEn ? 'All OT Statuses' : 'সকল OT অবস্থা'}
-          totalCount={salaryRows.length}
-          filteredCount={filtered.length}
+          totalCount={serverOverallTotal}
+          filteredCount={serverTotal}
           language={settings.language}
         />
       </div>
@@ -581,7 +848,7 @@ export default function OtManagementView({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between no-print px-1">
         <div className="text-xs text-slate-500 font-medium">
           {isEn ? 'Showing: ' : 'প্রদর্শিত হচ্ছে: '}
-          <strong className="text-slate-800 font-mono-num">{filtered.length}</strong>{' '}
+          <strong className="text-slate-800 font-mono-num">{serverTotal}</strong>{' '}
           {isEn ? 'employee(s)' : 'জন কর্মী'}
         </div>
         <ViewModeToggle mode={viewMode} onChange={setViewMode} language={settings.language} />
@@ -617,17 +884,17 @@ export default function OtManagementView({
               </div>
               <div>
                 {isEn
-                  ? `Staff: ${filtered.length} · Printed: ${todayYmd}`
-                  : `কর্মী: ${filtered.length} জন · প্রিন্ট: ${todayYmd}`}
+                  ? `Staff: ${serverTotal} · Printed: ${todayYmd}`
+                  : `কর্মী: ${serverTotal} জন · প্রিন্ট: ${todayYmd}`}
               </div>
             </div>
           </div>
         </div>
 
-        {filtered.length === 0 ? (
+        {serverTotal === 0 ? (
           <FilteredEmptyState
             hasActiveFilters={hasActiveFilters}
-            onReset={() => setFilters(createDefaultWorkerFilters())}
+            onReset={handleResetFilters}
             language={settings.language}
           />
         ) : (
@@ -635,7 +902,7 @@ export default function OtManagementView({
             {/* Responsive Card View (Mobile / Tablet default) */}
             {viewMode === 'card' && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 p-4 no-print bg-slate-50/50">
-                {otPagination.pagedItems.map((row) => (
+                {pagedRows.map((row) => (
                   <div
                     key={row.employee.id}
                     className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3 hover:border-slate-300 transition-colors"
@@ -809,7 +1076,7 @@ export default function OtManagementView({
                   </tr>
                 </thead>
                 <tbody>
-                  {otPagination.pagedItems.map((row) => (
+                  {printDisplayRows.map((row) => (
                     <tr key={row.employee.id} className="group bg-white hover:bg-slate-50">
                       <td className="border-b border-slate-100 group-last:border-b-0 bg-white group-hover:bg-slate-50 px-3 py-2.5 md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10">
                         <div className="flex items-center flex-wrap">
@@ -903,7 +1170,7 @@ export default function OtManagementView({
                 <tfoot className="bg-slate-50 font-semibold text-slate-900">
                   <tr>
                     <td className="border-t-2 border-slate-200 bg-slate-50 px-3 py-2.5 md:sticky md:left-0 md:border-r md:border-r-slate-200 z-10">
-                      {isEn ? `Total (${filtered.length} staff)` : `সর্বমোট (${filtered.length} জন)`}
+                      {isEn ? `Total (${serverTotal} staff)` : `সর্বমোট (${serverTotal} জন)`}
                     </td>
                     <td className="border-t-2 border-slate-200 bg-slate-50 font-mono-num px-3 py-2.5 text-right">
                       {formatHours(totalDailyRegHours)}
@@ -943,14 +1210,14 @@ export default function OtManagementView({
             </div>
             <div className="px-3 pb-3 sm:px-4 print:hidden">
               <TablePagination
-                page={otPagination.page}
-                pageSize={otPagination.pageSize}
-                totalItems={otPagination.totalItems}
-                totalPages={otPagination.totalPages}
-                startIndex={otPagination.startIndex}
-                endIndex={otPagination.endIndex}
-                onPageChange={otPagination.setPage}
-                onPageSizeChange={otPagination.setPageSize}
+                page={page}
+                pageSize={pageSize}
+                totalItems={serverTotal}
+                totalPages={serverTotalPages}
+                startIndex={startIndex}
+                endIndex={endIndex}
+                onPageChange={handlePageChange}
+                onPageSizeChange={handlePageSizeChange}
                 isEn={isEn}
                 className="mt-0"
               />
@@ -1190,9 +1457,9 @@ export default function OtManagementView({
         open={importModalOpen}
         settings={settings}
         monthConfig={monthConfig}
-        salaryRows={salaryRows}
-        filteredRows={filtered}
-        adjustments={adjustments}
+        salaryRows={importDataset?.salaryRows ?? serverRows}
+        filteredRows={importDataset?.filteredRows ?? serverRows}
+        adjustments={importDataset?.adjustments ?? serverAdjustments}
         onClose={() => setImportModalOpen(false)}
         onSuccess={async ({updatedCount, skippedCount}) => {
           await onRefresh();

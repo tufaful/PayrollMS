@@ -298,6 +298,8 @@ export function initializeDatabaseSchema(): void {
       employeeId TEXT NOT NULL,
       loanType TEXT NOT NULL CHECK(loanType IN ('advance', 'loan')) DEFAULT 'advance',
       principalAmount REAL NOT NULL CHECK(principalAmount > 0),
+      interestRatePercent REAL NOT NULL DEFAULT 0,
+      totalPayableAmount REAL NOT NULL DEFAULT 0,
       monthlyInstallment REAL NOT NULL CHECK(monthlyInstallment > 0),
       totalInstallments INTEGER NOT NULL DEFAULT 1,
       paidAmount REAL NOT NULL DEFAULT 0,
@@ -570,6 +572,30 @@ export function initializeDatabaseSchema(): void {
   ensureLeaveCreditsColumns();
   ensureUsersAndRolesSchema();
   ensurePfLedgerExtendedSources();
+  ensureHighVolumeIndexes();
+  try {
+    db.exec('PRAGMA optimize;');
+  } catch {
+    // Non-fatal if SQLite cannot optimize yet
+  }
+}
+
+function ensureHighVolumeIndexes(): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_employees_status_dept ON employees(status, department);
+    CREATE INDEX IF NOT EXISTS idx_employees_dept ON employees(department);
+    CREATE INDEX IF NOT EXISTS idx_employees_punch_card ON employees(punchCardId);
+    CREATE INDEX IF NOT EXISTS idx_attendance_month_day ON attendance(monthKey, day);
+    CREATE INDEX IF NOT EXISTS idx_attendance_emp_month ON attendance(employeeId, monthKey);
+    CREATE INDEX IF NOT EXISTS idx_roster_month_day ON roster_entries(monthKey, day);
+    CREATE INDEX IF NOT EXISTS idx_roster_emp_month ON roster_entries(employeeId, monthKey);
+    CREATE INDEX IF NOT EXISTS idx_adjustments_emp_month ON monthly_adjustments(employeeId, monthKey);
+    CREATE INDEX IF NOT EXISTS idx_disbursements_month_status ON salary_disbursements(monthKey, status);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_month ON audit_logs(monthKey);
+    CREATE INDEX IF NOT EXISTS idx_user_sessions_user_revoked ON user_sessions(userId, revokedAt);
+    CREATE INDEX IF NOT EXISTS idx_login_history_created ON login_history(createdAt);
+    CREATE INDEX IF NOT EXISTS idx_login_challenges_expires ON login_challenges(expiresAt);
+  `);
 }
 
 function ensureSalaryGradeSnapshotColumns(): void {
@@ -808,6 +834,17 @@ function ensureLeaveIncrementSettlementColumns(): void {
   }
   if (!settleCols.has('taxDeduction')) {
     db.exec('ALTER TABLE employee_settlements ADD COLUMN taxDeduction REAL NOT NULL DEFAULT 0');
+  }
+
+  const loanCols = new Set(
+    (db.prepare('PRAGMA table_info(employee_loans)').all() as {name: string}[]).map((c) => c.name)
+  );
+  if (!loanCols.has('interestRatePercent')) {
+    db.exec('ALTER TABLE employee_loans ADD COLUMN interestRatePercent REAL NOT NULL DEFAULT 0');
+  }
+  if (!loanCols.has('totalPayableAmount')) {
+    db.exec('ALTER TABLE employee_loans ADD COLUMN totalPayableAmount REAL NOT NULL DEFAULT 0');
+    db.exec('UPDATE employee_loans SET totalPayableAmount = principalAmount WHERE totalPayableAmount <= 0');
   }
 
   // Drop old CHECK constraint on leave_requests.leaveType so custom leave types work cleanly

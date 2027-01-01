@@ -24,7 +24,7 @@ import {
   type SettlementPreview,
   type SettlementSeparationType,
 } from '../shared/payrollEngine';
-import {apiFetch} from '../utils/authClient';
+import {apiFetch, ensureReauthenticated} from '../utils/authClient';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
 import SearchableWorkerSelect from './SearchableWorkerSelect';
@@ -295,6 +295,15 @@ export default function SettlementManagementView({
     if (!empId) {
       setBuilderError(isEn ? 'Select an employee.' : 'একজন কর্মী নির্বাচন করুন।');
       return;
+    }
+    if (finalize) {
+      const verified = await ensureReauthenticated({
+        actionLabel: isEn ? 'Finalize F&F Settlement' : 'চূড়ান্ত হিসাব (F&F) চূড়ান্তকরণ',
+      });
+      if (!verified) {
+        setBuilderError(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+        return;
+      }
     }
     setBusy(true);
     try {

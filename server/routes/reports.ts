@@ -1,9 +1,12 @@
 import type {MessageFn} from '../rbac.ts';
 import {type Express, type Response} from 'express';
 import {getAllowedDepartmentSet, isDepartmentAllowed, type AuthenticatedRequest} from '../auth.ts';
-import {isValidMonthKey, sanitizeString} from '../httpHelpers.ts';
+import {getEmployeeVisibilityForUser, isValidMonthKey, sanitizeString} from '../httpHelpers.ts';
 import {
   db,
+  getDashboardSummaryData,
+  getEmployeeByEmployeeId,
+  getEmployeeMonthRosterEntries,
   getEmployeePayrollSnapshotMap,
   getMonthAdjustments,
   getMonthAttendance,
@@ -13,6 +16,7 @@ import {
   getOrCreateMonthConfig,
   getSettings,
   listEmployees,
+  listIncrements,
   listRecurringItems,
   listSalaryArrears,
   listSettlements,
@@ -30,6 +34,7 @@ import {
   computeRecurringTotalsForMonth,
   getDaysInMonth,
   getMonthKey,
+  hasModulePermission,
   normalizeStaffCategory,
   resolveEmployeeDayRoster,
   round2,
@@ -43,6 +48,8 @@ import {
   type Employee,
   type EmployeeAttendanceLogRow,
   type EmployeeAttendanceLogSummary,
+  type EmployeeIncrementRecord,
+  type EmployeeRecurringItem,
   type MonthlyAdjustment,
   type MultiMonthPayrollSummaryItem,
   type RosterEntry,
@@ -51,6 +58,55 @@ import {
   type TdsYtdEmployeeSummary,
   type TdsYtdMonthItem,
 } from '../../src/shared/payrollEngine.ts';
+
+export function resolveEmployeeForHistoricalMonth(
+  emp: Employee,
+  monthKey: string,
+  empIncrements: EmployeeIncrementRecord[],
+  lastActiveMonthKey?: string | null
+): Employee | null {
+  const [yStr, mStr] = monthKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (!Number.isInteger(year) || !Number.isInteger(month)) return null;
+  const monthEndYmd = `${year}-${String(month).padStart(2, '0')}-${String(
+    getDaysInMonth(year, month)
+  ).padStart(2, '0')}`;
+
+  if (emp.joiningDate && /^\d{4}-\d{2}-\d{2}$/.test(emp.joiningDate) && emp.joiningDate > monthEndYmd) {
+    return null;
+  }
+
+  if (emp.status !== 'Active') {
+    if (!lastActiveMonthKey || monthKey > lastActiveMonthKey) {
+      return null;
+    }
+  }
+
+  const futureApplied = empIncrements
+    .filter(
+      (inc) =>
+        inc.status === 'applied' &&
+        inc.appliedToProfile &&
+        inc.effectiveDate > monthEndYmd
+    )
+    .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate) || a.id - b.id);
+
+  if (futureApplied.length === 0) {
+    return emp;
+  }
+
+  const earliest = futureApplied[0];
+  return {
+    ...emp,
+    basicSalary: earliest.prevBasic,
+    houseRent: earliest.prevHouseRent,
+    medicalAllowance: earliest.prevMedical,
+    transportAllowance: earliest.prevTransport,
+    otherAllowance: earliest.prevOtherAllowance,
+    salaryGradeId: earliest.prevSalaryGradeId ?? emp.salaryGradeId,
+  };
+}
 
 export function parseStrictYmd(raw: unknown): {year: number; month: number; day: number; utcMs: number; ymd: string} | null {
   if (typeof raw !== 'string') return null;
@@ -89,11 +145,58 @@ export interface ReportRouteDeps {
 export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void {
   const {msg, assertDepartmentAccess, filterEmployeesForUser} = deps;
 
+  // 6b. Aggregated Dashboard KPIs & Daily/Monthly Summaries
+  app.get('/api/dashboard/summary', (req: AuthenticatedRequest, res) => {
+    try {
+      const now = new Date();
+      const year = Math.min(2100, Math.max(2000, Number(req.query.year) || now.getFullYear()));
+      const month = Math.min(12, Math.max(1, Number(req.query.month) || now.getMonth() + 1));
+      const monthKey = getMonthKey(year, month);
+
+      const isAdmin = req.authUser?.role === 'admin';
+      const perms = req.authUser?.permissions;
+      const empVisibility = getEmployeeVisibilityForUser(req.authUser);
+      const canSeeAttendance =
+        isAdmin ||
+        hasModulePermission(perms, 'attendance', 'view') ||
+        hasModulePermission(perms, 'overtime', 'view') ||
+        hasModulePermission(perms, 'payroll', 'view') ||
+        hasModulePermission(perms, 'reports', 'view') ||
+        hasModulePermission(perms, 'dashboard', 'view');
+      const canSeeSalary =
+        isAdmin ||
+        empVisibility.canSeeSalary ||
+        hasModulePermission(perms, 'payroll', 'view') ||
+        hasModulePermission(perms, 'reports', 'view');
+
+      const rawDay = req.query.day !== undefined ? Number(req.query.day) : undefined;
+      const todayYmd = sanitizeString(req.query.todayYmd, 16);
+      const alertSearch = sanitizeString(req.query.alertSearch, 100);
+      const alertLimit = req.query.alertLimit !== undefined ? Number(req.query.alertLimit) : 300;
+      const allowedDepartments = getAllowedDepartmentSet(req.authUser);
+
+      const summary = getDashboardSummaryData({
+        monthKey,
+        day: rawDay,
+        todayYmd,
+        alertSearch,
+        alertLimit,
+        canSeeAttendance,
+        canSeeSalary,
+        allowedDepartments,
+      });
+
+      res.json(summary);
+    } catch {
+      res.status(500).json({error: msg('ড্যাশবোর্ড সারসংক্ষেপ লোড করা যায়নি।', 'Failed to load dashboard summary.')});
+    }
+  });
+
   // 7. Employee-wise multi-month Salary History
   app.get('/api/employee-history/:employeeId', (req: AuthenticatedRequest, res) => {
     try {
       const employeeId = sanitizeString(req.params.employeeId, 40);
-      const employee = listEmployees().find((e) => e.employeeId === employeeId);
+      const employee = getEmployeeByEmployeeId(employeeId);
       if (!employee) {
         res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -105,81 +208,102 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
         .all() as {year: number; month: number}[];
       const shifts = listShifts();
       const snapMap = getEmployeePayrollSnapshotMap(employeeId);
+      const empIncrements = listIncrements(employeeId);
+      const lastActiveMonthKey = listSettlements()
+        .filter((s) => s.employeeId === employeeId && s.status === 'finalized' && s.settlementMonthKey)
+        .reduce<string | null>(
+          (max, s) => (!max || s.settlementMonthKey > max ? s.settlementMonthKey : max),
+          null
+        );
+      const appSettings = getSettings();
+      const recItems = listRecurringItems(employeeId);
+      const allEmpArrears = listSalaryArrears({employeeId});
 
-      const history = monthRows.map(({year, month}, idx) => {
-        const monthKey = getMonthKey(year, month);
-        const cfg = getOrCreateMonthConfig(year, month);
-        const frozenSnap = snapMap.get(monthKey);
-        let calc: CalculatedSalaryRow;
-        let isSnapshotFrozen = false;
+      const history = monthRows
+        .map(({year, month}, idx) => {
+          const monthKey = getMonthKey(year, month);
+          const cfg = getOrCreateMonthConfig(year, month);
+          const frozenSnap = snapMap.get(monthKey);
+          let calc: CalculatedSalaryRow;
+          let isSnapshotFrozen = false;
 
-        if (frozenSnap) {
-          calc = frozenSnap.snapshot;
-          isSnapshotFrozen = true;
-        } else {
-          const att = db
+          if (frozenSnap) {
+            calc = frozenSnap.snapshot;
+            isSnapshotFrozen = true;
+          } else {
+            const histEmp = resolveEmployeeForHistoricalMonth(
+              employee,
+              monthKey,
+              empIncrements,
+              lastActiveMonthKey
+            );
+            if (!histEmp) {
+              return null;
+            }
+            const att = db
+              .prepare(
+                `SELECT
+                   monthKey, employeeId, day, status, regularOtHours, holidayOtHours,
+                   COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes
+                 FROM attendance WHERE monthKey = ? AND employeeId = ?`
+              )
+              .all(monthKey, employeeId) as unknown as ReturnType<typeof getMonthAttendance>;
+            const rosterEntries = getEmployeeMonthRosterEntries(monthKey, employeeId);
+            const adj = db
+              .prepare('SELECT * FROM monthly_adjustments WHERE monthKey = ? AND employeeId = ?')
+              .get(monthKey, employeeId) as unknown as MonthlyAdjustment | undefined;
+            const loanDedMap = getMonthLoanDeductionsMap(monthKey);
+            const loanDeduction = loanDedMap.get(employeeId) ?? 0;
+            const recTotals = computeRecurringTotalsForMonth(recItems, histEmp, monthKey);
+            const empArrears = allEmpArrears.filter(
+              (a) =>
+                (a.status === 'pending' && a.targetMonthKey <= monthKey) ||
+                (a.status === 'posted' && a.targetMonthKey === monthKey)
+            );
+            const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+
+            calc = calculateEmployeeSalary(idx + 1, histEmp, cfg, att, adj, {
+              rosterEntries,
+              shifts,
+              loanDeduction,
+              recurringAllowance: recTotals.recurringAllowance,
+              recurringDeduction: recTotals.recurringDeduction,
+              arrearAmount,
+              taxConfig: appSettings.taxConfig,
+              pfConfig: appSettings.pfConfig,
+              latePolicyConfig: appSettings.latePolicyConfig,
+            });
+          }
+
+          const disbRow = db
             .prepare(
-              `SELECT
-                 monthKey, employeeId, day, status, regularOtHours, holidayOtHours,
-                 COALESCE(inTime, '') as inTime, COALESCE(outTime, '') as outTime, COALESCE(lateMinutes, 0) as lateMinutes
-               FROM attendance WHERE monthKey = ? AND employeeId = ?`
+              `SELECT d.status, d.paidAmount, d.paymentDate, d.referenceNo, COALESCE(a.label, '') as companyAccountLabel
+               FROM salary_disbursements d
+               LEFT JOIN company_payment_accounts a ON a.id = d.companyAccountId
+               WHERE d.monthKey = ? AND d.employeeId = ?`
             )
-            .all(monthKey, employeeId) as unknown as ReturnType<typeof getMonthAttendance>;
-          const rosterEntries = getMonthRosterEntries(monthKey);
-          const adj = db
-            .prepare('SELECT * FROM monthly_adjustments WHERE monthKey = ? AND employeeId = ?')
-            .get(monthKey, employeeId) as unknown as MonthlyAdjustment | undefined;
-          const loanDedMap = getMonthLoanDeductionsMap(monthKey);
-          const loanDeduction = loanDedMap.get(employeeId) ?? 0;
-          const appSettings = getSettings();
-          const recItems = listRecurringItems(employeeId);
-          const recTotals = computeRecurringTotalsForMonth(recItems, employee, monthKey);
-          const empArrears = listSalaryArrears({employeeId}).filter(
-            (a) => (a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey)
-          );
-          const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
-
-          calc = calculateEmployeeSalary(idx + 1, employee, cfg, att, adj, {
-            rosterEntries,
-            shifts,
-            loanDeduction,
-            recurringAllowance: recTotals.recurringAllowance,
-            recurringDeduction: recTotals.recurringDeduction,
-            arrearAmount,
-            taxConfig: appSettings.taxConfig,
-            pfConfig: appSettings.pfConfig,
-            latePolicyConfig: appSettings.latePolicyConfig,
-          });
-        }
-
-        const disbRow = db
-          .prepare(
-            `SELECT d.status, d.paidAmount, d.paymentDate, d.referenceNo, COALESCE(a.label, '') as companyAccountLabel
-             FROM salary_disbursements d
-             LEFT JOIN company_payment_accounts a ON a.id = d.companyAccountId
-             WHERE d.monthKey = ? AND d.employeeId = ?`
-          )
-          .get(monthKey, employeeId) as
-          | {status: string; paidAmount: number; paymentDate: string; referenceNo: string; companyAccountLabel: string}
-          | undefined;
-        return {
-          monthKey,
-          year,
-          month,
-          isLocked: cfg.isLocked,
-          isSnapshotFrozen,
-          disbursement: disbRow
-            ? {
-                status: disbRow.status === 'paid' ? 'paid' : 'unpaid',
-                paidAmount: round2(Number(disbRow.paidAmount) || 0),
-                paymentDate: disbRow.paymentDate || '',
-                referenceNo: disbRow.referenceNo || '',
-                companyAccountLabel: disbRow.companyAccountLabel || '',
-              }
-            : null,
-          ...calc,
-        };
-      });
+            .get(monthKey, employeeId) as
+            | {status: string; paidAmount: number; paymentDate: string; referenceNo: string; companyAccountLabel: string}
+            | undefined;
+          return {
+            monthKey,
+            year,
+            month,
+            isLocked: cfg.isLocked,
+            isSnapshotFrozen,
+            disbursement: disbRow
+              ? {
+                  status: disbRow.status === 'paid' ? 'paid' : 'unpaid',
+                  paidAmount: round2(Number(disbRow.paidAmount) || 0),
+                  paymentDate: disbRow.paymentDate || '',
+                  referenceNo: disbRow.referenceNo || '',
+                  companyAccountLabel: disbRow.companyAccountLabel || '',
+                }
+              : null,
+            ...calc,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
 
       res.json({employee, history});
     } catch {
@@ -196,7 +320,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
         return;
       }
 
-      const employee = listEmployees().find((e) => e.employeeId === employeeId);
+      const employee = getEmployeeByEmployeeId(employeeId);
       if (!employee) {
         res.status(404).json({error: msg('শ্রমিক খুঁজে পাওয়া যায়নি।', 'Employee not found.')});
         return;
@@ -488,9 +612,26 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
         monthRows.length > limit ? monthRows.slice(monthRows.length - limit) : monthRows;
 
       const allScopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
-      const allowedDepts = getAllowedDepartmentSet(req.authUser);
-      const activeEmployees = allScopedEmployees.filter((e) => e.status === 'Active');
       const shifts = listShifts();
+      const allIncrements = listIncrements();
+      const incrementsByEmp = new Map<string, EmployeeIncrementRecord[]>();
+      for (const inc of allIncrements) {
+        const list = incrementsByEmp.get(inc.employeeId);
+        if (list) list.push(inc);
+        else incrementsByEmp.set(inc.employeeId, [inc]);
+      }
+      const lastActiveMonthByEmp = new Map<string, string>();
+      for (const st of listSettlements()) {
+        if (st.status !== 'finalized' || !st.settlementMonthKey) continue;
+        const prev = lastActiveMonthByEmp.get(st.employeeId);
+        if (!prev || st.settlementMonthKey > prev) {
+          lastActiveMonthByEmp.set(st.employeeId, st.settlementMonthKey);
+        }
+      }
+      const appSettings = getSettings();
+      const allRecurring = listRecurringItems();
+      const allArrears = listSalaryArrears();
+      const estimatedMonthKeys: string[] = [];
 
       let prevNet: number | null = null;
       const chronological: MultiMonthPayrollSummaryItem[] = slicedMonths.map(({year, month}) => {
@@ -525,6 +666,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
             totalNetPayable += row.netSalary;
           }
         } else {
+          estimatedMonthKeys.push(monthKey);
           const monthAtt = getMonthAttendance(monthKey);
           const monthRoster = getMonthRosterEntries(monthKey);
           const monthAdj = getMonthAdjustments(monthKey);
@@ -542,18 +684,47 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
             adjByEmp.set(adj.employeeId, adj);
           }
 
-          const appSettings = getSettings();
-          const allRecurring = listRecurringItems();
-          const allArrears = listSalaryArrears();
-          workerCount = activeEmployees.length;
-          activeEmployees.forEach((emp, idx) => {
-            const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
-            const empArrears = allArrears.filter(
-              (a) =>
-                a.employeeId === emp.employeeId &&
-                ((a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey))
+          const rosterByEmp = new Map<string, RosterEntry[]>();
+          for (const r of monthRoster) {
+            const list = rosterByEmp.get(r.employeeId);
+            if (list) list.push(r);
+            else rosterByEmp.set(r.employeeId, [r]);
+          }
+          const recByEmp = new Map<string, EmployeeRecurringItem[]>();
+          for (const rec of allRecurring) {
+            const list = recByEmp.get(rec.employeeId);
+            if (list) list.push(rec);
+            else recByEmp.set(rec.employeeId, [rec]);
+          }
+          const arrearByEmp = new Map<string, number>();
+          for (const a of allArrears) {
+            const applies =
+              (a.status === 'pending' && a.targetMonthKey <= monthKey) ||
+              (a.status === 'posted' && a.targetMonthKey === monthKey);
+            if (applies && a.amount > 0) {
+              arrearByEmp.set(a.employeeId, round2((arrearByEmp.get(a.employeeId) || 0) + a.amount));
+            }
+          }
+
+          const historicalEmployees: Employee[] = [];
+          for (const emp of allScopedEmployees) {
+            const resolvedEmp = resolveEmployeeForHistoricalMonth(
+              emp,
+              monthKey,
+              incrementsByEmp.get(emp.employeeId) || [],
+              lastActiveMonthByEmp.get(emp.employeeId)
             );
-            const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+            if (resolvedEmp) historicalEmployees.push(resolvedEmp);
+          }
+
+          workerCount = historicalEmployees.length;
+          historicalEmployees.forEach((emp, idx) => {
+            const recTotals = computeRecurringTotalsForMonth(
+              recByEmp.get(emp.employeeId) || [],
+              emp,
+              monthKey
+            );
+            const arrearAmount = arrearByEmp.get(emp.employeeId) || 0;
             const calc = calculateEmployeeSalary(
               idx + 1,
               emp,
@@ -561,7 +732,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
               attByEmp.get(emp.employeeId) || [],
               adjByEmp.get(emp.employeeId),
               {
-                rosterEntries: monthRoster,
+                rosterEntries: rosterByEmp.get(emp.employeeId) || [],
                 shifts,
                 loanDeduction: monthLoanDedMap.get(emp.employeeId) || 0,
                 recurringAllowance: recTotals.recurringAllowance,
@@ -593,6 +764,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
           month,
           isLocked: cfg.isLocked,
           isSnapshotFrozen,
+          isEstimated: !isSnapshotFrozen,
           activeWorkers: workerCount,
           totalBasic: round2(totalBasic),
           totalGross: round2(totalGross),
@@ -607,7 +779,11 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
         };
       });
 
-      res.json({months: chronological.reverse()});
+      res.json({
+        months: chronological.reverse(),
+        hasEstimatedMonths: estimatedMonthKeys.length > 0,
+        estimatedMonthKeys,
+      });
     } catch (err) {
       console.error('Multi-month summary error:', err);
       res.status(500).json({error: msg('বহু-মাসের তুলনামূলক রিপোর্ট লোড করা যায়নি।', 'Failed to load multi-month comparison report.')});
@@ -629,7 +805,22 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
       const scopedEmployees = filterEmployeesForUser(req.authUser, listEmployees());
       const allowedDepts = getAllowedDepartmentSet(req.authUser);
       const empById = new Map(scopedEmployees.map((e) => [e.employeeId, e]));
-      const activeEmployees = scopedEmployees.filter((e) => e.status === 'Active');
+      const allIncrements = listIncrements();
+      const incrementsByEmp = new Map<string, EmployeeIncrementRecord[]>();
+      for (const inc of allIncrements) {
+        const list = incrementsByEmp.get(inc.employeeId);
+        if (list) list.push(inc);
+        else incrementsByEmp.set(inc.employeeId, [inc]);
+      }
+      const allSettlements = listSettlements();
+      const lastActiveMonthByEmp = new Map<string, string>();
+      for (const st of allSettlements) {
+        if (st.status !== 'finalized' || !st.settlementMonthKey) continue;
+        const prev = lastActiveMonthByEmp.get(st.employeeId);
+        if (!prev || st.settlementMonthKey > prev) {
+          lastActiveMonthByEmp.set(st.employeeId, st.settlementMonthKey);
+        }
+      }
 
       const monthRows = (db
         .prepare('SELECT year, month, monthKey FROM month_configs WHERE monthKey >= ? AND monthKey <= ? ORDER BY year ASC, month ASC')
@@ -664,6 +855,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
       };
 
       const monthsIncluded: string[] = [];
+      const estimatedMonthKeys: string[] = [];
       for (const {year, month, monthKey} of monthRows) {
         monthsIncluded.push(monthKey);
         const cfg = getOrCreateMonthConfig(year, month);
@@ -683,6 +875,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
               grossAmount: gross,
               taxDeduction: tds,
               isSnapshotFrozen: true,
+              isEstimated: false,
             };
             summary.months.push(item);
             summary.totalGross = round2(summary.totalGross + gross);
@@ -690,6 +883,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
             summary.totalTaxDeducted = round2(summary.totalTaxDeducted + tds);
           }
         } else {
+          estimatedMonthKeys.push(monthKey);
           const monthAtt = getMonthAttendance(monthKey);
           const monthRoster = getMonthRosterEntries(monthKey);
           const monthAdj = getMonthAdjustments(monthKey);
@@ -703,14 +897,46 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
           const adjByEmp = new Map<string, MonthlyAdjustment>();
           for (const adj of monthAdj) adjByEmp.set(adj.employeeId, adj);
 
-          activeEmployees.forEach((emp, idx) => {
-            const recTotals = computeRecurringTotalsForMonth(allRecurring, emp, monthKey);
-            const empArrears = allArrears.filter(
-              (a) =>
-                a.employeeId === emp.employeeId &&
-                ((a.status === 'pending' && a.targetMonthKey <= monthKey) || (a.status === 'posted' && a.targetMonthKey === monthKey))
+          const rosterByEmp = new Map<string, RosterEntry[]>();
+          for (const r of monthRoster) {
+            const list = rosterByEmp.get(r.employeeId);
+            if (list) list.push(r);
+            else rosterByEmp.set(r.employeeId, [r]);
+          }
+          const recByEmp = new Map<string, EmployeeRecurringItem[]>();
+          for (const rec of allRecurring) {
+            const list = recByEmp.get(rec.employeeId);
+            if (list) list.push(rec);
+            else recByEmp.set(rec.employeeId, [rec]);
+          }
+          const arrearByEmp = new Map<string, number>();
+          for (const a of allArrears) {
+            const applies =
+              (a.status === 'pending' && a.targetMonthKey <= monthKey) ||
+              (a.status === 'posted' && a.targetMonthKey === monthKey);
+            if (applies && a.amount > 0) {
+              arrearByEmp.set(a.employeeId, round2((arrearByEmp.get(a.employeeId) || 0) + a.amount));
+            }
+          }
+
+          const historicalEmployees: Employee[] = [];
+          for (const emp of scopedEmployees) {
+            const resolvedEmp = resolveEmployeeForHistoricalMonth(
+              emp,
+              monthKey,
+              incrementsByEmp.get(emp.employeeId) || [],
+              lastActiveMonthByEmp.get(emp.employeeId)
             );
-            const arrearAmount = round2(empArrears.reduce((s, a) => s + a.amount, 0));
+            if (resolvedEmp) historicalEmployees.push(resolvedEmp);
+          }
+
+          historicalEmployees.forEach((emp, idx) => {
+            const recTotals = computeRecurringTotalsForMonth(
+              recByEmp.get(emp.employeeId) || [],
+              emp,
+              monthKey
+            );
+            const arrearAmount = arrearByEmp.get(emp.employeeId) || 0;
             const calc = calculateEmployeeSalary(
               idx + 1,
               emp,
@@ -718,7 +944,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
               attByEmp.get(emp.employeeId) || [],
               adjByEmp.get(emp.employeeId),
               {
-                rosterEntries: monthRoster,
+                rosterEntries: rosterByEmp.get(emp.employeeId) || [],
                 shifts,
                 loanDeduction: monthLoanDedMap.get(emp.employeeId) || 0,
                 recurringAllowance: recTotals.recurringAllowance,
@@ -740,6 +966,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
               grossAmount: gross,
               taxDeduction: tds,
               isSnapshotFrozen: false,
+              isEstimated: true,
             });
             summary.totalGross = round2(summary.totalGross + gross);
             summary.payrollTaxTotal = round2(summary.payrollTaxTotal + tds);
@@ -749,7 +976,7 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
       }
 
       // Include finalized Full & Final settlement TDS in range
-      const settlements = listSettlements().filter(
+      const settlements = allSettlements.filter(
         (st) =>
           st.status === 'finalized' &&
           st.settlementMonthKey >= rawFrom &&
@@ -790,6 +1017,8 @@ export function registerReportRoutes(app: Express, deps: ReportRouteDeps): void 
         fromMonth: rawFrom,
         toMonth: rawTo,
         monthsIncluded,
+        hasEstimatedMonths: estimatedMonthKeys.length > 0,
+        estimatedMonthKeys,
         employees,
         challans,
       });

@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
-import {apiFetch} from '../utils/authClient';
+import {apiFetch, ensureReauthenticated} from '../utils/authClient';
 import {
   type AppSettings,
   type BankAdviceSettings,
@@ -366,6 +366,13 @@ export default function SettingsBankingTab({
     e.preventDefault();
     setAdviceMsg('');
     setAdviceError('');
+    const verified = await ensureReauthenticated({
+      actionLabel: isEn ? 'Save Bank Advice Defaults' : 'ব্যাংক অ্যাডভাইস তথ্য সংরক্ষণ',
+    });
+    if (!verified) {
+      setAdviceError(isEn ? 'Identity verification was cancelled.' : 'পরিচয় যাচাই বাতিল করা হয়েছে।');
+      return;
+    }
     setAdviceSaving(true);
     try {
       const res = await apiFetch('/api/bank-advice-settings', {

@@ -24,6 +24,11 @@ let reauthPromptHandler:
       expiresAt: string;
     } | null>)
   | null = null;
+let inFlightNonFreshReauthPromise: Promise<{
+  reauthToken: string;
+  expiresAt: string;
+} | null> | null = null;
+let reauthQueueTail: Promise<void> = Promise.resolve();
 
 export function getAccessToken(): string | null {
   return memoryToken;
@@ -84,6 +89,66 @@ export function installReauthPromptHandler(
   };
 }
 
+async function requestReauthViaPrompt(context: {
+  actionLabel?: string;
+  freshRequired?: boolean;
+}): Promise<{reauthToken: string; expiresAt: string} | null> {
+  const handler = reauthPromptHandler;
+  if (!handler) return null;
+  const fresh = Boolean(context.freshRequired);
+
+  if (!fresh && inFlightNonFreshReauthPromise) {
+    return inFlightNonFreshReauthPromise;
+  }
+
+  const runTask = async (): Promise<{reauthToken: string; expiresAt: string} | null> => {
+    const activeHandler = reauthPromptHandler;
+    if (!activeHandler) return null;
+    if (!fresh) {
+      const existing = getValidReauthToken(false);
+      if (existing) {
+        return {
+          reauthToken: existing,
+          expiresAt: new Date(reauthExpiresAtMs).toISOString(),
+        };
+      }
+    }
+    const result = await activeHandler({
+      actionLabel: context.actionLabel,
+      freshRequired: fresh,
+    });
+    if (result?.reauthToken) {
+      setReauthToken(result.reauthToken, result.expiresAt);
+    }
+    return result;
+  };
+
+  let prevTailResolve!: () => void;
+  const nextTail = new Promise<void>((res) => {
+    prevTailResolve = res;
+  });
+  const waitForPrev = reauthQueueTail;
+  reauthQueueTail = nextTail;
+
+  let taskPromise: Promise<{reauthToken: string; expiresAt: string} | null> | null = null;
+  taskPromise = (async () => {
+    await waitForPrev;
+    try {
+      return await runTask();
+    } finally {
+      if (!fresh && taskPromise && inFlightNonFreshReauthPromise === taskPromise) {
+        inFlightNonFreshReauthPromise = null;
+      }
+      prevTailResolve();
+    }
+  })();
+
+  if (!fresh) {
+    inFlightNonFreshReauthPromise = taskPromise;
+  }
+  return taskPromise;
+}
+
 export async function ensureReauthenticated(options?: {
   actionLabel?: string;
   freshRequired?: boolean;
@@ -91,19 +156,17 @@ export async function ensureReauthenticated(options?: {
   if (getValidReauthToken(Boolean(options?.freshRequired))) {
     return true;
   }
-  if (!reauthPromptHandler) return false;
-  const result = await reauthPromptHandler({
+  const result = await requestReauthViaPrompt({
     actionLabel: options?.actionLabel,
     freshRequired: Boolean(options?.freshRequired),
   });
-  if (!result?.reauthToken) return false;
-  setReauthToken(result.reauthToken, result.expiresAt);
-  return true;
+  return Boolean(result?.reauthToken);
 }
 
 const PUBLIC_AUTH_PATHS = new Set([
   '/api/health',
   '/api/auth/status',
+  '/api/auth/session',
   '/api/auth/setup-admin',
   '/api/auth/login',
   '/api/auth/login/2fa',
@@ -178,13 +241,12 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       const bodyData = (await cloned.json()) as {code?: string; freshRequired?: boolean};
       if (bodyData?.code === 'REAUTH_REQUIRED') {
         clearReauthToken();
-        const promptResult = await reauthPromptHandler({
+        const promptResult = await requestReauthViaPrompt({
           freshRequired: Boolean(bodyData.freshRequired),
         });
         if (!promptResult?.reauthToken) {
           return response;
         }
-        setReauthToken(promptResult.reauthToken, promptResult.expiresAt);
         const retryResponse = await window.fetch(input, buildInit(promptResult.reauthToken));
         if (retryResponse.status === 401) {
           clearAccessToken();
@@ -305,13 +367,13 @@ export async function fetchCurrentUser(): Promise<AuthUser> {
  */
 export async function tryRestoreSession(): Promise<AuthUser | null> {
   try {
-    const res = await window.fetch('/api/auth/me', {
+    const res = await window.fetch('/api/auth/session', {
       credentials: 'same-origin',
       headers: {'X-Requested-With': 'XMLHttpRequest'},
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as {user?: AuthUser};
-    return data?.user || null;
+    const data = (await res.json()) as {authenticated?: boolean; user?: AuthUser | null};
+    return data?.authenticated && data?.user ? data.user : null;
   } catch {
     return null;
   }

@@ -4,8 +4,8 @@ import type {
   PaymentMethodCategory,
   PaymentMethodDefinition,
   ParsedPaymentInfo,
-} from './payrollEngine';
-import {round2} from './payrollCalculations';
+} from './payrollEngine.ts';
+import {round2} from './payrollCalculations.ts';
 
 export interface ParsedLegacyBankInfo {
   methodCode: 'bank' | 'bkash' | 'nagad' | 'rocket' | 'cash';

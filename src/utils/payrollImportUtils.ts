@@ -1,4 +1,5 @@
 import type ExcelJS from 'exceljs';
+import {neutralizeFormulaCell} from './exportUtils';
 import {formatMonthLabel} from '../shared/formatters';
 import {
   round2,
@@ -762,11 +763,11 @@ export async function generateOtTemplateXlsx(params: {
 
   for (const r of filteredRows) {
     const dataRow = sheet.addRow([
-      r.employee.employeeId,
-      r.employee.punchCardId || '',
-      r.employee.name,
-      r.employee.department,
-      r.employee.designation,
+      neutralizeFormulaCell(r.employee.employeeId),
+      neutralizeFormulaCell(r.employee.punchCardId || ''),
+      neutralizeFormulaCell(r.employee.name),
+      neutralizeFormulaCell(r.employee.department),
+      neutralizeFormulaCell(r.employee.designation),
       r.dailyRegularOtHours,
       r.dailyHolidayOtHours,
       r.extraRegularOtHours,
@@ -978,10 +979,10 @@ export async function generateBonusTemplateXlsx(params: {
   for (const r of filteredRows) {
     const adj = adjMap.get(r.employee.employeeId);
     const dataRow = sheet.addRow([
-      r.employee.employeeId,
-      r.employee.punchCardId || '',
-      r.employee.name,
-      r.employee.department,
+      neutralizeFormulaCell(r.employee.employeeId),
+      neutralizeFormulaCell(r.employee.punchCardId || ''),
+      neutralizeFormulaCell(r.employee.name),
+      neutralizeFormulaCell(r.employee.department),
       r.employee.basicSalary,
       r.grossSalary,
       adj?.attendanceBonusOverride != null ? adj.attendanceBonusOverride : '',
@@ -990,7 +991,7 @@ export async function generateBonusTemplateXlsx(params: {
       r.nightAllowance || 0,
       r.otherBonus || 0,
       r.otherDeduction || 0,
-      r.deductionNote || '',
+      neutralizeFormulaCell(r.deductionNote || ''),
     ]);
 
     for (let c = 5; c <= 6; c++) {

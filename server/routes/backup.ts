@@ -231,7 +231,7 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
   app.post(
     '/api/restore',
     requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
-    express.json({limit: '100mb'}),
+    express.json({limit: '50mb'}),
     (req: AuthenticatedRequest, res) => {
       try {
         if (denyScopedSystemAccess(req, res)) return;
@@ -409,11 +409,12 @@ export function registerBackupRoutes(app: Express, msg: MessageFn): void {
         });
       } catch (err) {
         console.error('Custom reset error:', err);
-        res.status(400).json({
-          error:
-            err instanceof Error
-              ? err.message
-              : msg('কাস্টম ডাটা রিসেট ব্যর্থ হয়েছে।', 'Failed to perform custom data reset.'),
+        const rawMsg = err instanceof Error ? err.message : '';
+        const isSafeValidationMsg = rawMsg === 'Select at least one category to reset.';
+        res.status(isSafeValidationMsg ? 400 : 500).json({
+          error: isSafeValidationMsg
+            ? rawMsg
+            : msg('কাস্টম ডাটা রিসেট ব্যর্থ হয়েছে।', 'Failed to perform custom data reset.'),
         });
       }
     }

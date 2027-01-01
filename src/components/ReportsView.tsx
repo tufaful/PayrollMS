@@ -18,7 +18,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
@@ -76,13 +76,14 @@ import {
   triggerPrintPdf,
   type MultiSheetExcelInput,
 } from '../utils/exportUtils';
-import BankDisbursementPanel from './BankDisbursementPanel';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import SearchableWorkerSelect from './SearchableWorkerSelect';
 import {buildReportDataset} from './reports/buildReportDataset';
 import {ReportHeaderAndFilters} from './reports/ReportHeaderAndFilters';
-import PfPassbookModal from './reports/PfPassbookModal';
-import TdsCertificateModal from './reports/TdsCertificateModal';
+
+const BankDisbursementPanel = lazy(() => import('./BankDisbursementPanel'));
+const PfPassbookModal = lazy(() => import('./reports/PfPassbookModal'));
+const TdsCertificateModal = lazy(() => import('./reports/TdsCertificateModal'));
 import {
   buildMonthDateBounds,
   diffDaysInclusive,
@@ -2800,18 +2801,20 @@ export default function ReportsView({
 
       {/* Upgraded Bank/MFS Disbursement, Advice Letter & Paid/Unpaid Tracking Panel */}
       {activeTab === 'bank-mfs' ? (
-        <BankDisbursementPanel
-          settings={settings}
-          monthConfig={monthConfig}
-          salaryRows={filteredSalaryRows}
-          paymentMethods={paymentMethods}
-          companyPaymentAccounts={companyPaymentAccounts}
-          disbursements={disbursements}
-          canManage={canManageDisbursements}
-          onRefresh={onRefresh || (async () => {})}
-          onNavigateToSettings={onNavigateToSettings}
-          onOpenEmployeeProfile={onOpenEmployeeProfile}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading disbursement panel...' : 'ডিসবার্সমেন্ট প্যানেল লোড হচ্ছে...'}</div>}>
+          <BankDisbursementPanel
+            settings={settings}
+            monthConfig={monthConfig}
+            salaryRows={filteredSalaryRows}
+            paymentMethods={paymentMethods}
+            companyPaymentAccounts={companyPaymentAccounts}
+            disbursements={disbursements}
+            canManage={canManageDisbursements}
+            onRefresh={onRefresh || (async () => {})}
+            onNavigateToSettings={onNavigateToSettings}
+            onOpenEmployeeProfile={onOpenEmployeeProfile}
+          />
+        </Suspense>
       ) : (
       <div
         className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 print-container ${
@@ -3414,22 +3417,30 @@ export default function ReportsView({
       </div>
       )}
 
-      <PfPassbookModal
-        passbookData={passbookData}
-        settings={settings}
-        isEn={isEn}
-        onClose={() => setPassbookEmpId(null)}
-      />
+      {passbookData && (
+        <Suspense fallback={null}>
+          <PfPassbookModal
+            passbookData={passbookData}
+            settings={settings}
+            isEn={isEn}
+            onClose={() => setPassbookEmpId(null)}
+          />
+        </Suspense>
+      )}
 
-      <TdsCertificateModal
-        tdsCertSummary={tdsCertSummary}
-        tdsYtdLoading={tdsYtdLoading}
-        tdsFromMonth={tdsFromMonth}
-        tdsToMonth={tdsToMonth}
-        settings={settings}
-        isEn={isEn}
-        onClose={() => setTdsCertEmpId(null)}
-      />
+      {tdsCertSummary && (
+        <Suspense fallback={null}>
+          <TdsCertificateModal
+            tdsCertSummary={tdsCertSummary}
+            tdsYtdLoading={tdsYtdLoading}
+            tdsFromMonth={tdsFromMonth}
+            tdsToMonth={tdsToMonth}
+            settings={settings}
+            isEn={isEn}
+            onClose={() => setTdsCertEmpId(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

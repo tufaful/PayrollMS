@@ -209,7 +209,18 @@ export function registerDocumentRoutes(app: Express, deps: DocumentRouteDeps): v
         'Content-Disposition',
         `attachment; filename="${safeName.replace(/[^A-Za-z0-9._ -]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
       );
-      fs.createReadStream(resolvedPath).pipe(res);
+      const stream = fs.createReadStream(resolvedPath);
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(404).json({error: msg('ফাইলটি সার্ভারে পড়া যায়নি।', 'Could not read document file.')});
+        } else if (!res.destroyed) {
+          res.end();
+        }
+      });
+      res.on('close', () => {
+        if (!stream.destroyed) stream.destroy();
+      });
+      stream.pipe(res);
     } catch {
       res.status(500).json({error: msg('ডকুমেন্ট ডাউনলোড করা যায়নি।', 'Failed to download document.')});
     }

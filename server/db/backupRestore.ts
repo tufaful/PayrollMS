@@ -350,13 +350,22 @@ export function readValidatedSqliteBackup(buffer: Buffer): PayrollBackupData {
           (item): item is {storedFilename: string; contentBase64: string} => item !== null
         ),
       customRoles: safeReadOptionalTable('roles', 'SELECT * FROM roles WHERE isSystem = 0 ORDER BY id ASC'),
-      auditLogs: safeReadOptionalTable(
-        'audit_logs',
-        `SELECT monthKey, action, details, actorUsername, targetUsername, createdAt
-         FROM audit_logs
-         WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
-         ORDER BY id ASC`
-      ),
+      auditLogs: (() => {
+        const exists = srcDb!
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_logs'")
+          .get();
+        if (!exists) return [];
+        const cols = srcDb!.prepare('PRAGMA table_info(audit_logs)').all() as Array<{name: string}>;
+        const colSet = new Set(cols.map((c) => c.name));
+        const actorCol = colSet.has('actorUsername') ? 'actorUsername' : "'' AS actorUsername";
+        const targetCol = colSet.has('targetUsername') ? 'targetUsername' : "'' AS targetUsername";
+        return readAll(
+          `SELECT monthKey, action, details, ${actorCol}, ${targetCol}, createdAt
+           FROM audit_logs
+           WHERE action NOT LIKE 'USER_%' AND action NOT LIKE 'ROLE_%' AND action NOT LIKE 'AUTH_%' AND action NOT LIKE 'SESSION_%'
+           ORDER BY id ASC`
+        );
+      })(),
     };
   } finally {
     if (srcDb) {
@@ -1193,15 +1202,26 @@ export function restorePayrollDataPayload(
       );
       const insertLoanStmt = db.prepare(`
         INSERT INTO employee_loans (
-          employeeId, loanType, principalAmount, monthlyInstallment, totalInstallments,
+          employeeId, loanType, principalAmount, interestRatePercent, totalPayableAmount,
+          monthlyInstallment, totalInstallments,
           paidAmount, startMonthKey, reason, status, createdBy, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const l of employeeLoans) {
         const empId = sanitizeRestoreText(l.employeeId, 40);
         const startMk = sanitizeRestoreText(l.startMonthKey, 10);
         const principal = Math.max(0.01, Number(l.principalAmount) || 0);
-        const installment = Math.max(0.01, Number(l.monthlyInstallment) || principal);
+        const rawInterestRate = Number(l.interestRatePercent);
+        const interestRatePercent =
+          Number.isFinite(rawInterestRate) && rawInterestRate > 0 ? rawInterestRate : 0;
+        const rawTotalPayable = Number(l.totalPayableAmount);
+        const totalPayableAmount =
+          Number.isFinite(rawTotalPayable) && rawTotalPayable >= principal
+            ? rawTotalPayable
+            : interestRatePercent > 0
+              ? Math.round(principal * (1 + interestRatePercent / 100) * 100) / 100
+              : principal;
+        const installment = Math.max(0.01, Number(l.monthlyInstallment) || totalPayableAmount);
         if (!empId || !validEmployeeIds.has(empId) || !/^\d{4}-\d{2}$/.test(startMk)) continue;
         const createdAt = sanitizeRestoreText(l.createdAt, 40) || now;
         const oldLoanId = normalizePositiveInt(l.id);
@@ -1218,6 +1238,8 @@ export function restorePayrollDataPayload(
             empId,
             l.loanType === 'loan' ? 'loan' : 'advance',
             principal,
+            interestRatePercent,
+            totalPayableAmount,
             installment,
             Math.max(1, Math.round(Number(l.totalInstallments) || 1)),
             Math.max(0, Number(l.paidAmount) || 0),
@@ -1344,6 +1366,7 @@ export function restorePayrollDataPayload(
       }
     }
 
+    const incrementIdMap = new Map<number, number>();
     if (employeeIncrements.length > 0) {
       const findExistingInc = db.prepare(
         `SELECT id FROM employee_increments WHERE employeeId = ? AND effectiveDate = ? AND changeType = ? AND newGross = ? LIMIT 1`
@@ -1365,13 +1388,20 @@ export function restorePayrollDataPayload(
         const ct: IncrementChangeType =
           rawCt === 'promotion' || rawCt === 'both' || rawCt === 'transfer' ? rawCt : 'increment';
         const newGross = Math.max(0, Number(inc.newGross) || 0);
-        if (mode === 'merge' && findExistingInc.get(empId, effDate, ct, newGross)) continue;
+        const oldIncId = normalizePositiveInt(inc.id);
+        if (mode === 'merge') {
+          const existingInc = findExistingInc.get(empId, effDate, ct, newGross) as {id: number} | undefined;
+          if (existingInc) {
+            if (oldIncId !== null) incrementIdMap.set(oldIncId, Number(existingInc.id));
+            continue;
+          }
+        }
         const prevGId = normalizePositiveInt(inc.prevSalaryGradeId);
         const newGId = normalizePositiveInt(inc.newSalaryGradeId);
         const rawSt = sanitizeRestoreText(inc.status, 20);
         const incStatus: IncrementStatus =
           rawSt === 'scheduled' || rawSt === 'reverted' ? rawSt : inc.appliedToProfile === 0 || inc.appliedToProfile === false ? 'scheduled' : 'applied';
-        insertIncStmt.run(
+        const info = insertIncStmt.run(
           empId,
           ct,
           effDate,
@@ -1401,6 +1431,9 @@ export function restorePayrollDataPayload(
           sanitizeRestoreText(inc.recordedBy, 80),
           sanitizeRestoreText(inc.createdAt, 40) || now
         );
+        if (oldIncId !== null) {
+          incrementIdMap.set(oldIncId, Number(info.lastInsertRowid));
+        }
       }
     }
 
@@ -1572,9 +1605,14 @@ export function restorePayrollDataPayload(
         const empId = sanitizeRestoreText(ar.employeeId, 40);
         if (!empId || !validEmployeeIds.has(empId)) continue;
         const st: SalaryArrearStatus = ar.status === 'posted' ? 'posted' : 'pending';
+        const oldIncRef = normalizePositiveInt(ar.incrementId);
+        const mappedIncId =
+          oldIncRef !== null && incrementIdMap.has(oldIncRef)
+            ? incrementIdMap.get(oldIncRef)!
+            : null;
         insertArrStmt.run(
           empId,
-          ar.incrementId != null ? Number(ar.incrementId) : null,
+          mappedIncId,
           sanitizeRestoreText(ar.fromDate, 20),
           sanitizeRestoreText(ar.toDate, 20),
           Math.max(0, Number(ar.monthsCount) || 0),

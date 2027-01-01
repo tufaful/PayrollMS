@@ -75,6 +75,20 @@ export {
   listAttendancePaged,
   type ListAttendancePagedParams,
   type ListAttendancePagedResult,
+  getEmployeeByEmployeeId,
+  getEmployeeById,
+  getMonthAttendance,
+  getEmployeeMonthAttendance,
+  getMonthAdjustments,
+  getEmployeeMonthAdjustment,
+  bulkAssignDefaultShiftAndOffDays,
+  clearFutureAttendance,
+  deleteEmployeeCascade,
+  syncRenamedEmployeeIdTables,
+  clearMonthPayrollSnapshots,
+  getMonthPayrollSnapshotMap,
+} from './db/workforceAndPayroll.ts';
+export {
   listSalaryPaged,
   type ListSalaryPagedParams,
   type ListSalaryPagedResult,
@@ -91,6 +105,8 @@ export {
   type DisbursementSummaryData,
   type ListDisbursementsPagedParams,
   type ListDisbursementsPagedResult,
+} from './db/payrollQueries.ts';
+export {
   getSingleEmployeePayslipData,
   type SingleEmployeePayslipResult,
   getDashboardSummaryData,
@@ -101,22 +117,10 @@ export {
   type DashboardMonthlyDeptRow,
   type DashboardMonthlySummary,
   type DashboardSummaryResult,
-  getEmployeeByEmployeeId,
-  getEmployeeById,
-  getMonthAttendance,
-  getEmployeeMonthAttendance,
-  getMonthAdjustments,
-  getEmployeeMonthAdjustment,
-  bulkAssignDefaultShiftAndOffDays,
-  clearFutureAttendance,
-  deleteEmployeeCascade,
-  syncRenamedEmployeeIdTables,
-  clearMonthPayrollSnapshots,
   freezeMonthPayrollSnapshots,
   getAuthoritativeMonthNetSalaryMap,
-  getMonthPayrollSnapshotMap,
   getEmployeePayrollSnapshotMap,
-} from './db/workforceAndPayroll.ts';
+} from './db/dashboardAndSnapshots.ts';
 export {
   ensureRolesInitialized,
   normalizeRolePermissions,

@@ -29,7 +29,7 @@ import {
   updateLeaveRequestStatus,
 } from '../db.ts';
 import type {MessageFn} from '../rbac.ts';
-import {isValidYmdDate, parseValidYear} from '../httpHelpers.ts';
+import {isValidYmdDate, parseValidYear, toSafeClientError} from '../httpHelpers.ts';
 import {
   getMonthKey,
   type AuthUser,
@@ -108,7 +108,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       );
       res.json({quota});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('কোটা সংরক্ষণ করা যায়নি।', 'Failed to update leave quotas.')});
+      res.status(400).json({error: toSafeClientError(err, msg('কোটা সংরক্ষণ করা যায়নি।', 'Failed to update leave quotas.'))});
     }
   });
 
@@ -145,7 +145,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       const preview = previewAnnualLeaveCarryForward(sourceYear, targetYear, maxCarryDays, allowedEmpIds);
       res.json({preview});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ক্যারি-ফরওয়ার্ড হিসাব করা যায়নি।', 'Failed to preview leave carry-forward.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ক্যারি-ফরওয়ার্ড হিসাব করা যায়নি।', 'Failed to preview leave carry-forward.'))});
     }
   });
 
@@ -196,7 +196,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       }
       res.status(201).json({result});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ছুটি ক্যারি-ফরওয়ার্ড করা যায়নি।', 'Failed to execute leave carry-forward.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ছুটি ক্যারি-ফরওয়ার্ড করা যায়নি।', 'Failed to execute leave carry-forward.'))});
     }
   });
 
@@ -236,7 +236,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       });
       res.json({preview});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('দিন গণনা করা যায়নি।', 'Failed to preview leave days.')});
+      res.status(400).json({error: toSafeClientError(err, msg('দিন গণনা করা যায়নি।', 'Failed to preview leave days.'))});
     }
   });
 
@@ -294,7 +294,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       );
       res.status(201).json(result);
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ছুটির আবেদন সংরক্ষণ করা যায়নি।', 'Failed to create leave request.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ছুটির আবেদন সংরক্ষণ করা যায়নি।', 'Failed to create leave request.'))});
     }
   });
 
@@ -335,7 +335,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       );
       res.json(result);
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('স্ট্যাটাস আপডেট করা যায়নি।', 'Failed to update leave status.')});
+      res.status(400).json({error: toSafeClientError(err, msg('স্ট্যাটাস আপডেট করা যায়নি।', 'Failed to update leave status.'))});
     }
   });
 
@@ -363,7 +363,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       res.json({success: true});
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : msg('ছুটির আবেদন মুছা যায়নি।', 'Failed to delete leave request.'),
+        error: toSafeClientError(err, msg('ছুটির আবেদন মুছা যায়নি।', 'Failed to delete leave request.')),
       });
     }
   });
@@ -416,7 +416,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       addAuditLog(new Date().toISOString().slice(0, 7), 'LEAVE_TYPE_SAVED', `Leave type ${saved.code} (${saved.nameEn}) saved`, req.authUser?.username || '');
       res.status(body.id ? 200 : 201).json({leaveType: saved});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save leave type.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to save leave type.')});
     }
   });
 
@@ -450,7 +450,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       );
       res.json({success: true});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete leave type.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to delete leave type.')});
     }
   });
 
@@ -516,7 +516,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       addAuditLog(`${credit.year}-01`, 'LEAVE_CREDIT_GRANTED', `Adjusted ${signedLabel} ${credit.leaveTypeCode} for ${employeeId}`, req.authUser?.username || '');
       res.status(201).json({credit});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to grant leave credit.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to grant leave credit.')});
     }
   });
 
@@ -583,7 +583,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       );
       res.status(201).json({credits, count: credits.length});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save bulk leave adjustments.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to save bulk leave adjustments.')});
     }
   });
 
@@ -621,7 +621,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps): void {
       );
       res.json({success: true});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete leave credit.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to delete leave credit.')});
     }
   });
 }

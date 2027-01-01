@@ -14,6 +14,7 @@ import {
   parseValidYear,
   redactEmployeeByPermissions,
   sanitizeImageDataUrl,
+  toSafeClientError,
   validateDisbursementPaidAmount,
   validateLoanStatusTransition,
   validateRecurringMonthWindow,
@@ -821,6 +822,15 @@ describe('financial amount server-side validation', () => {
       }),
       false
     );
+  });
+
+  it('masks internal SQLite, path, and runtime errors while preserving safe validation text', () => {
+    const fallback = 'Operation failed.';
+    assert.equal(toSafeClientError(new Error('Month (2026-12) is locked.'), fallback), 'Month (2026-12) is locked.');
+    assert.equal(toSafeClientError(new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: users.username'), fallback), fallback);
+    assert.equal(toSafeClientError(new Error('ENOENT: no such file or directory, open /app/data/payroll.db'), fallback), fallback);
+    assert.equal(toSafeClientError(new TypeError('Cannot read properties of undefined'), fallback), fallback);
+    assert.equal(toSafeClientError('non-error value', fallback), fallback);
   });
 });
 

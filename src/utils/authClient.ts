@@ -170,6 +170,8 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/auth/setup-admin',
   '/api/auth/login',
   '/api/auth/login/2fa',
+  '/api/auth/forgot-password/verify-2fa',
+  '/api/auth/forgot-password/reset',
 ]);
 
 function resolveSameOriginApiPath(input: RequestInfo | URL): string | null {
@@ -921,7 +923,7 @@ export async function verifyForgotPassword2fa(payload: {
   usedRecoveryCode?: boolean;
   backupCodesRemaining?: number;
 }> {
-  const res = await fetch('/api/auth/forgot-password/verify-2fa', {
+  const res = await apiFetch('/api/auth/forgot-password/verify-2fa', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload),
@@ -938,7 +940,7 @@ export async function completeForgotPasswordReset(payload: {
   resetToken: string;
   newPassword: string;
 }): Promise<{success: boolean}> {
-  const res = await fetch('/api/auth/forgot-password/reset', {
+  const res = await apiFetch('/api/auth/forgot-password/reset', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload),

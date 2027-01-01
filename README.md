@@ -41,7 +41,7 @@ A simple, complete HR, attendance, and payroll software for factories, offices, 
 When you install the software, it starts **completely empty** with no fake employees, so your real company records stay clean.
 
 The first time the Administrator logs in, a simple welcome window gives two choices:
-1. **Load Demo Data (`demo.db`):** Loads a ready-made sample company (**Apex Knitwear & Apparel Ltd.**) with **100 sample employees**, a company logo, 3 company Bank/MFS accounts, Bank Advice signatories, custom payment method & role, two full months of payroll (**November 2026 — locked & fully paid**, **December 2026 — open & partially paid**), plus sample **leaves, loans with monthly installments, recurring allowances/deductions, arrears, increments/promotions, Provident Fund records, Full & Final settlements, and 6 sample PDF documents**. This is ideal for exploring the software or training staff.
+1. **Load Demo Data (`demo.db`):** Loads a complete sample company (**Apex Knitwear & Apparel Ltd.**) with **100 employees** (**95 active + 5 separated/inactive** for Full & Final settlement demos) covering **all 9 departments, 20 designations, 12 salary grades, 3 shifts (`Day`, `Evening`, `Night`), 6 payment methods (including custom `Upay Payroll`), 4 roles (including custom `Floor Supervisor`), 3 corporate Bank/MFS accounts**, company logo, Bank Advice signatories, **November 2026 (30 days, locked & fully paid)**, **December 2026 (31 days, open & partially paid with Victory Day Holiday OT)**, and **January 2027 (published 31-day shift roster ready for biometric punch import)**—plus **all 7 leave types (`approved`, `pending`, `rejected`, half-day, maternity, paternity & comp-off)**, **loans (`active`, `paused`, `paid`, including interest-bearing loans)**, **recurring allowances/deductions (`fixed` & `% of Basic`)**, **arrears**, **increments/promotions**, **PF ledger (profit distribution & partial withdrawal)**, **TDS challans**, **2 finalized F&F settlements**, and **10 sample PDF documents spanning all 9 departments**. Zero user login accounts are stored inside `demo.db`.
 2. **Skip & Start Fresh:** Starts with zero employees while keeping ready-to-use default departments, shifts, and salary grades so you can enter your own company right away.
 
 > **Change Anytime:** You can load the demo data or clear it back to a fresh start anytime under **Backup & Restore**. Your login accounts and passwords stay safe.
@@ -103,7 +103,7 @@ All **27 reports** are grouped clearly into 4 sections:
 - **Statutory, Tax, PF & Loans (4):** Deduction Report, PF Statement & Ledger *(includes Member PF Passbook viewer)*, TDS & e-TIN Statement *(includes Monthly & YTD + Tax Certificates)*, and Loan & Advance Ledger.
 - **HR Lifecycle, Docs & Audit (7):** Increment & Promotion History, Full & Final Settlements, Probation & Contract Tracker, Document & Onboarding Audit, Headcount & Turnover, Compliance Audit, and Employee Directory.
 
-Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or export **all reports at once** into one multi-sheet Excel workbook. Exported cells neutralize leading formula characters automatically.
+Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or export **all reports at once** into one multi-sheet Excel workbook. All exported reports, CSVs, and ExcelJS attendance/OT/bonus templates neutralize leading formula characters automatically.
 
 ---
 
@@ -167,10 +167,10 @@ Download any report as **Excel (`.xlsx`)**, **CSV**, or **Print / PDF**, or expo
 
 ## 3. Sample Files Included
 
-Inside the `samples/` folder and generator script, ready-to-use files help you test everything safely:
-- **`samples/1_attlog.dat`** — Sample ZKTeco biometric attendance file for practicing punch uploads.
-- **`samples/apex_knitwear_logo.png`** — Sample company logo used for the **Apex Knitwear & Apparel Ltd.** demo dataset.
-- **`samples/demo.db`** — Included 100-employee multi-month showcase database triggered by **Load Demo Data (`demo.db`)** (regenerate anytime with `npx tsx scripts/generateDemoDb.ts`, or override via `DEMO_DB_PATH` in `.env`).
+Inside the `samples/` folder, synchronized ready-to-use files let you test every module safely (regenerate both together anytime with `npx tsx scripts/generateDemoDb.ts`):
+- **`samples/1_attlog.dat`** — Full-company ZKTeco biometric attendance log (**4,663 lines, ~161 KB**) strictly covering **January 2027 (`2027-01-01` to `2027-01-31`)** for all **95 active employees** across all **9 departments, 20 designations, and 3 shifts (`D`, `E`, `N`)**, including late arrivals, Regular OT, weekend OT, overnight night-shift cross-day pairing, half-days, absences, and 35 single-punch review cases (`0` unmatched IDs, `0` other-month rows).
+- **`samples/apex_knitwear_logo.png`** — Sample company logo (~46 KB) used for the **Apex Knitwear & Apparel Ltd.** demo dataset.
+- **`samples/demo.db`** — Complete 100-employee multi-month showcase database (~2.7 MB) loaded by **Load Demo Data (`demo.db`)** — includes **95 active + 5 separated** employees, all 9 departments/20 designations/12 grades, November 2026 (locked & paid), December 2026 (31 days, open & partially paid), January 2027 published shift roster (empty attendance ready for `samples/1_attlog.dat` import), 10 PDF documents across all 9 departments, interest-bearing loans, PF/TDS, and F&F settlements. Override path via `DEMO_DB_PATH` in `.env` if needed.
 
 ---
 
@@ -182,11 +182,11 @@ Inside the `samples/` folder and generator script, ready-to-use files help you t
     - *Workforce & Operations (6):* `Dashboard` *(view only)*, `Employees`, `Attendance & Roster`, `Leave Management`, `Overtime (OT)`, `Organization & Shifts`
     - *Payroll & Finance (6):* `Payroll, Banking & Salary`, `Bonus & Deductions`, `Advance & Loan EMI`, `Increments & Promotions`, `Full & Final Settlement`, `Reports & Export`
     - *System & Governance (3):* `System Settings & Policies`, `Users, Roles & Security`, `Backup & Data Reset`
-  - **Strict Department Scope & Automatic Privacy:** Restrict any user to specific departments. Department-scoped users cannot change global month rules or month lock, company-wide settings, language defaults, payment methods, company accounts, Bank Advice signatories, shared shift definitions, or run backup, restore, reset, or onboarding actions. Unassigned-department rows in recurring items, arrears, PF ledger, and leave credits are hidden from scoped accounts, and sensitive details (phone, NID, e-TIN, bank numbers, salary) are redacted automatically when their role lacks access.
+  - **Strict Department Scope & Automatic Privacy:** Restrict any user to specific departments. Department-scoped users cannot change global month rules, run selective month cleanup (`DELETE /api/month-config/selective`), toggle month lock, edit company-wide settings, language defaults, payment methods, company accounts, Bank Advice signatories, shared shift definitions, or run backup, restore, reset, or onboarding actions. Unassigned-department rows in recurring items, arrears, PF ledger, and leave credits are hidden from scoped accounts, and sensitive details (phone, NID, e-TIN, bank numbers, salary) are redacted automatically when their role lacks access.
   - **Sessions & Logs:** Configure the **Global Auto-Logout on Inactivity Policy** (`5 / 10 / 15 / 30 / 60` minutes or disabled, default `15 minutes`, with a **60-second warning**), monitor and **Force Logout** active sessions remotely, and inspect/export **Login History** and **Security Audit Trail** (latest 500 shown, 5,000 retained).
-- **Hardened Sessions, 2FA & Rate Limiting:** Refreshing the page keeps you logged in securely (`HttpOnly` signed cookies, Origin/Host CSRF checks, production CSP/security headers, and safe localized error messages). Any user can enable authenticator 2FA with **8 one-time recovery codes (`XXXX-XXXX`)**. Five failed attempts lock an account for 15 minutes, and repeated invalid password or 2FA challenge submissions are rate-limited (`429`).
+- **Hardened Sessions, 2FA & Rate Limiting:** Refreshing the page keeps you logged in securely (`HttpOnly` signed cookies with strict integer/finite claim validation, Origin/Host & `X-Requested-With` CSRF checks, production CSP/security headers, stream-safe document downloads, and safe localized error messages). Any user can enable authenticator 2FA with **8 one-time recovery codes (`XXXX-XXXX`)**. Five failed attempts lock an account for 15 minutes (with neutral `401` responses on password-reset 2FA verification to avoid revealing valid usernames), and repeated invalid password or 2FA challenge submissions are rate-limited (`429`).
 - **Password Check Before Important Actions:** Locking or unlocking a month, paying salaries, printing Bank Advice letters, managing users or roles, taking backups, restoring data, resetting data, or loading demo data asks you to confirm your password (and 2FA code if enabled).
-- **Safe Backups With Documents Included:** All company data stays saved safely on your server or host computer. Download a **`.db`** or **`.json`** backup anytime—**both include all uploaded employee documents**—and restore them either completely (`Full Replace`) or by merging (`Replace & Merge`).
+- **Safe Backups With Documents Included:** All company data stays saved safely on your server or host computer. Download a **`.db`** or **`.json`** backup anytime—**both include all uploaded employee documents**—and restore them either completely (`Full Replace`) or by merging (`Replace & Merge`), up to **100 MB** for `.db` and **50 MB** for `.json`. Restores preserve loan interest fields, remap salary arrear increment links across full and merge modes, and remain compatible with legacy `.db` audit-log schemas.
 - **Automatic Live Updates:** When several people work at the same time, updates appear automatically on everyone's screen every 15 seconds.
 
 See **[doc/SECURITY.md](doc/SECURITY.md)** for complete security architecture and production hardening details.
@@ -195,18 +195,19 @@ See **[doc/SECURITY.md](doc/SECURITY.md)** for complete security architecture an
 
 ## 5. Tech Stack & Quality Checks
 
-- **Runtime & Backend:** Node.js `22.5+`, Express `4`, built-in `node:sqlite` (tuned WAL mode, 64 MB cache, memory-mapped I/O, 13 composite indexes, streaming SHA-256 cached integrity hash, domain-scoped delta sync, and parameterized indexed queries built to scale smoothly to **5,000+ employees**)
-- **Frontend:** React `19`, TypeScript, Vite `8`, Tailwind CSS `4`, Lucide Icons, `exceljs` (dynamic browser-only import/export)
-- **Verification Commands:**
-  - `npm test` — Runs the automated payroll, auth, spreadsheet, and RBAC/security test suites (**46/46 passing across 7 suites**)
+- **Runtime & Backend:** Node.js `22.18+` recommended (`22.5+` minimum with `tsx`), Express `4`, built-in `node:sqlite` (tuned WAL mode, 64 MB cache, memory-mapped I/O, 13 composite indexes, streaming SHA-256 cached integrity hash, domain-scoped delta sync, modular DB layer split into `workforceAndPayroll.ts`, `payrollQueries.ts`, and `dashboardAndSnapshots.ts`, and parameterized indexed queries built to scale smoothly to **5,000+ employees**)
+- **Frontend:** React `19`, TypeScript, Vite `8`, Tailwind CSS `4`, Lucide Icons, `exceljs` (dynamic browser-only import/export), lazy-loaded sub-tabs & modals across `SettingsView`, `AttendanceView`, and `ReportsView`
+- **Verification & Dependencies:**
+  - `npm test` — Runs the automated payroll, auth, spreadsheet, and RBAC/security test suites (**55/55 passing across 10 suites**)
   - `npm run lint` — Runs TypeScript type checking (`tsc --noEmit`)
   - `npm run build` — Builds the production frontend bundle (`dist/`)
+  - `npm audit --omit=dev` — Audited with committed `package-lock.json` (**0 vulnerabilities**)
 
 ---
 
 ## 6. Setup & Help
 
-For installation on a home/office computer, company network, Docker, or server (requires **Node.js `22.5+`** or **Docker**):
+For installation on a home/office computer, company network, Docker, or server (requires **Node.js `22.18+`** recommended, `22.5+` with `tsx`, or **Docker**):
 
 👉 **[Read the Setup Guide (doc/INSTALL.md)](doc/INSTALL.md)**  
 👉 **[Read the English User Guide (doc/USER_GUIDE_EN.md)](doc/USER_GUIDE_EN.md)**  

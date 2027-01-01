@@ -6,7 +6,7 @@ export interface MultiSheetExcelInput {
   rows: (string | number)[][];
 }
 
-function neutralizeFormulaCell(val: string | number): string | number {
+export function neutralizeFormulaCell(val: string | number): string | number {
   if (typeof val !== 'string') return val;
   if (/^[=@\t\r]/.test(val)) {
     return `'${val}`;

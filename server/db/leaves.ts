@@ -493,6 +493,7 @@ function syncLeaveDatesToAttendanceTx(
   const days = enumerateWorkingLeaveDatesTx(employeeId, startDate, endDate, excludeHolidays);
   const cfgCache = new Map<string, MonthConfig>();
   const skippedSet = new Set<string>();
+  const touchedMonths = new Set<string>();
   let syncedCount = 0;
 
   const targetStatus: AttendanceStatus = isHalfDay
@@ -538,11 +539,19 @@ function syncLeaveDatesToAttendanceTx(
         status: targetStatus,
         compOffDays: 0,
       });
+      touchedMonths.add(d.monthKey);
       syncedCount++;
     } else {
       const info = deleteStmt.run(d.monthKey, employeeId, d.day, targetStatus);
-      if (info.changes > 0) syncedCount++;
+      if (info.changes > 0) {
+        touchedMonths.add(d.monthKey);
+        syncedCount++;
+      }
     }
+  }
+
+  for (const mk of touchedMonths) {
+    refreshMonthHashIfUnlocked(mk);
   }
 
   return {syncedCount, skippedLockedMonths: Array.from(skippedSet)};

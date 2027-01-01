@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent} from 'react';
+import {lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent} from 'react';
 import {
   apiFetch,
   canAccessNavTab,
@@ -62,15 +62,16 @@ import {
   type UserRole,
 } from '../shared/payrollEngine';
 import ConfirmDialog from './ConfirmDialog';
-import MonthlySalarySettingsView from './MonthlySalarySettingsView';
-import SettingsBankingTab from './SettingsBankingTab';
-import SettingsComplianceTab from './SettingsComplianceTab';
 import SalaryGradeModal, {type GradeFormState} from './settings/SalaryGradeModal';
 import GradeSyncPreviewModal from './settings/GradeSyncPreviewModal';
 import SettingsCompanyTab from './settings/SettingsCompanyTab';
 import SettingsPayrollDefaultsTab from './settings/SettingsPayrollDefaultsTab';
-import SettingsShiftsTab from './SettingsShiftsTab';
-import UserManagementTab from './UserManagementTab';
+
+const MonthlySalarySettingsView = lazy(() => import('./MonthlySalarySettingsView'));
+const SettingsBankingTab = lazy(() => import('./SettingsBankingTab'));
+const SettingsComplianceTab = lazy(() => import('./SettingsComplianceTab'));
+const SettingsShiftsTab = lazy(() => import('./SettingsShiftsTab'));
+const UserManagementTab = lazy(() => import('./UserManagementTab'));
 
 export type SettingsTab =
   | 'general'
@@ -1704,28 +1705,32 @@ export default function SettingsView({
 
       {/* Shifts & Schedules Management Tab */}
       {activeTab === 'shifts' && (
-        <SettingsShiftsTab
-          shifts={shifts}
-          employees={employees}
-          departments={departments}
-          monthConfig={monthConfig}
-          settings={settings}
-          onRefresh={onRefresh}
-          onOpenEmployeeProfile={onOpenEmployeeProfile}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading shifts...' : 'শিফট লোড হচ্ছে...'}</div>}>
+          <SettingsShiftsTab
+            shifts={shifts}
+            employees={employees}
+            departments={departments}
+            monthConfig={monthConfig}
+            settings={settings}
+            onRefresh={onRefresh}
+            onOpenEmployeeProfile={onOpenEmployeeProfile}
+          />
+        </Suspense>
       )}
 
       {/* Monthly Salary & Holiday Settings Tab */}
       {activeTab === 'monthly' && (
-        <MonthlySalarySettingsView
-          settings={settings}
-          monthConfig={monthConfig}
-          auditLogs={auditLogs}
-          selectedYear={selectedYear}
-          selectedMonth={selectedMonth}
-          onChangeMonthYear={onChangeMonthYear}
-          onRefresh={onRefresh}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading monthly settings...' : 'মাসিক সেটিংস লোড হচ্ছে...'}</div>}>
+          <MonthlySalarySettingsView
+            settings={settings}
+            monthConfig={monthConfig}
+            auditLogs={auditLogs}
+            selectedYear={selectedYear}
+            selectedMonth={selectedMonth}
+            onChangeMonthYear={onChangeMonthYear}
+            onRefresh={onRefresh}
+          />
+        </Suspense>
       )}
 
 
@@ -1860,28 +1865,34 @@ export default function SettingsView({
 
       {activeTab === 'payroll-defaults' && (
         <div className="mt-6">
-          <SettingsComplianceTab settings={settings} onRefresh={onRefresh} />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">{isEn ? 'Loading compliance settings...' : 'কমপ্লায়েন্স সেটিংস লোড হচ্ছে...'}</div>}>
+            <SettingsComplianceTab settings={settings} onRefresh={onRefresh} />
+          </Suspense>
         </div>
       )}
 
       {activeTab === 'banking' && canAccessSettingsTab(effectiveUser, 'banking') && (
-        <SettingsBankingTab
-          settings={settings}
-          paymentMethods={paymentMethods}
-          companyPaymentAccounts={companyPaymentAccounts}
-          onRefresh={onRefresh}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading banking settings...' : 'ব্যাংকিং সেটিংস লোড হচ্ছে...'}</div>}>
+          <SettingsBankingTab
+            settings={settings}
+            paymentMethods={paymentMethods}
+            companyPaymentAccounts={companyPaymentAccounts}
+            onRefresh={onRefresh}
+          />
+        </Suspense>
       )}
 
       {activeTab === 'users' && canAccessSettingsTab(effectiveUser, 'users') && currentUser && (
-        <UserManagementTab
-          language={settings.language}
-          currentUser={currentUser}
-          departments={departments}
-          settings={settings}
-          onRefresh={onRefresh}
-          onCurrentUserUpdated={onCurrentUserUpdated}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading user management...' : 'ইউজার ব্যবস্থাপনা লোড হচ্ছে...'}</div>}>
+          <UserManagementTab
+            language={settings.language}
+            currentUser={currentUser}
+            departments={departments}
+            settings={settings}
+            onRefresh={onRefresh}
+            onCurrentUserUpdated={onCurrentUserUpdated}
+          />
+        </Suspense>
       )}
       </div>
     </div>

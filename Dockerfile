@@ -42,7 +42,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server ./server
 COPY --from=builder /app/server.ts ./server.ts
 COPY --from=builder /app/src/shared ./src/shared
-COPY --from=builder /app/src/types ./src/types
+COPY --from=builder /app/samples ./samples
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 
 # Create dedicated persistent storage directory for SQLite database with node ownership

@@ -6,6 +6,7 @@ import {
   isValidMonthKey,
   redactEmployeeByPermissions,
   sanitizeString,
+  toSafeClientError,
 } from '../httpHelpers.ts';
 import {
   addAuditLog,
@@ -251,7 +252,7 @@ export function registerPayrollMonthRoutes(app: Express, deps: PayrollMonthRoute
         attendance: filterMonthAttendanceForUser(req.authUser, monthKey),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('মাসের সেটিংস আপডেট করা যায়নি।', 'Failed to update monthly settings.')});
+      res.status(400).json({error: toSafeClientError(err, msg('মাসের সেটিংস আপডেট করা যায়নি।', 'Failed to update monthly settings.'))});
     }
   });
 
@@ -372,7 +373,7 @@ export function registerPayrollMonthRoutes(app: Express, deps: PayrollMonthRoute
       });
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : msg('লক অবস্থা পরিবর্তন করা যায়নি।', 'Failed to toggle lock status.'),
+        error: toSafeClientError(err, msg('লক অবস্থা পরিবর্তন করা যায়নি।', 'Failed to toggle lock status.')),
       });
     }
   });
@@ -512,7 +513,7 @@ export function registerPayrollMonthRoutes(app: Express, deps: PayrollMonthRoute
       refreshMonthHashIfUnlocked(monthKey);
       res.json({adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey)});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('সমন্বয় সংরক্ষণ করা যায়নি।', 'Failed to save adjustment.')});
+      res.status(400).json({error: toSafeClientError(err, msg('সমন্বয় সংরক্ষণ করা যায়নি।', 'Failed to save adjustment.'))});
     }
   });
 
@@ -706,7 +707,7 @@ export function registerPayrollMonthRoutes(app: Express, deps: PayrollMonthRoute
         updatedCount: validatedRows.length,
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('বাল্ক সমন্বয় সংরক্ষণ করা যায়নি।', 'Failed to save bulk adjustments.')});
+      res.status(400).json({error: toSafeClientError(err, msg('বাল্ক সমন্বয় সংরক্ষণ করা যায়নি।', 'Failed to save bulk adjustments.'))});
     }
   });
 

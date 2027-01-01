@@ -28,13 +28,13 @@ After setup, share the everyday handbooks with your team:
 
 ## 1. What You Need First
 
-- **Node.js `22.5.0` or newer** — download the installer from [nodejs.org](https://nodejs.org/). *(Not needed if you use Docker only.)*
+- **Node.js `22.18.0` or newer** *(recommended)* — download the LTS installer from [nodejs.org](https://nodejs.org/). *(Built-in `node:sqlite` requires `22.5+`; direct unflagged `npm start` / `node server.ts` requires `22.18+`. On Node `22.5–22.17`, run `npx tsx server.ts` instead. Not needed if you use Docker only.)*
 - **Git** *(optional)* — makes it easy to download updates later.
 
 To check your Node.js version, open your terminal or Command Prompt and type:
 
 ```bash
-node -v   # Should show v22.5.0 or higher
+node -v   # Recommended: v22.18.0 or higher (minimum v22.5.0 with tsx)
 npm -v
 ```
 
@@ -95,7 +95,7 @@ SESSION_SECRET=paste_your_generated_random_key_here
    cd PayrollMS
    npm install
    ```
-   *(If an older npm version shows peer dependency warnings, run `npm install --legacy-peer-deps`.)*
+   *(A `package-lock.json` file is included to pin exact dependency versions and enable `npm audit`. If an older npm version shows peer dependency warnings, run `npm install --legacy-peer-deps`.)*
 
 2. **Start the software:**
    ```bash
@@ -109,7 +109,7 @@ SESSION_SECRET=paste_your_generated_random_key_here
 
 4. **Pick Demo Data or Start Fresh:**
    The first time you sign in as Admin, a welcome window asks how you want to begin:
-   - **Load Demo Data (`demo.db`):** Loads the bundled sample company (**Apex Knitwear & Apparel Ltd.**) from `samples/demo.db` (or `DEMO_DB_PATH`) with 100 sample employees, company logo, Bank/MFS accounts, signatories, custom payment method & role, November 2026 (locked & paid), December 2026 (open & partially paid), plus sample leaves, loans, recurring items, arrears, increments, PF entries, F&F settlements, and 6 sample PDF documents—perfect for exploring and staff training. *(You can regenerate `samples/demo.db` anytime with `npx tsx scripts/generateDemoDb.ts`.)*
+   - **Load Demo Data (`demo.db`):** Loads the bundled sample company (**Apex Knitwear & Apparel Ltd.**) from `samples/demo.db` (or `DEMO_DB_PATH`) with **100 employees** (95 active + 5 separated for F&F demos) covering all **9 departments, 20 designations, 12 grades, 3 shifts, 6 payment methods, 4 roles**, company logo, Bank/MFS accounts, signatories, **November 2026** (30 days, locked & paid), **December 2026** (31 days, open & partially paid), and **January 2027** (published 31-day shift roster ready for `samples/1_attlog.dat` import)—plus all 7 leave types (`approved`/`pending`/`rejected`), loans (`active`/`paused`/`paid` with interest), recurring items, arrears, increments, PF profit/withdrawal, TDS challans, 2 F&F settlements, and **10 sample PDF documents** across all 9 departments. *(Regenerate both `samples/demo.db` and `samples/1_attlog.dat` anytime with `npx tsx scripts/generateDemoDb.ts`.)*
    - **Skip & Start Fresh:** Starts with **zero employees** while keeping default departments, shifts, and salary grades ready for your own company.
 
    > **Tip:** You can switch between demo data and a clean start anytime under **Backup & Restore**. Your login accounts stay untouched.
@@ -122,7 +122,7 @@ SESSION_SECRET=paste_your_generated_random_key_here
 
 6. **Running in Live Mode on This Computer (Optional):**
    ```bash
-   npm test          # Run automated payroll, auth & RBAC/security tests (46/46 passing)
+   npm test          # Run automated payroll, auth & RBAC/security tests (55/55 passing across 10 suites)
    npm run lint      # Verify TypeScript types (tsc --noEmit)
    npm run build     # Prepare the live frontend bundle
    NODE_ENV=production npm start
@@ -143,7 +143,7 @@ SESSION_SECRET=paste_your_generated_random_key_here
 
 ### 4.1 Docker (Easiest for Servers)
 
-The project already includes `Dockerfile` and `docker-compose.yml` so your data stays safe inside `/app/data`.
+The project includes a verified `Dockerfile` and `docker-compose.yml` so the production image builds cleanly and keeps your data safe inside `/app/data`.
 
 1. **Install Docker (Ubuntu / Debian):**
    ```bash
@@ -226,7 +226,7 @@ Best when you want staff to open a secure link such as `https://payroll.yourcomp
    pm2 startup
    pm2 save
    ```
-   *(If `pm2 startup` shows a command to run, copy and run it before `pm2 save`.)*
+   *(If `pm2 startup` shows a command to run, copy and run it before `pm2 save`. On Node `22.5–22.17`, use `pm2 start npx --name "corporate-payroll" -- tsx server.ts` instead.)*
 
 4. **Connect Your Domain (Nginx):**
    ```bash
@@ -277,7 +277,7 @@ Best when you want staff to open a secure link such as `https://payroll.yourcomp
 
 Run on one office computer so HR and Accounts PCs on the same Wi-Fi or cable network can open it in their browser.
 
-1. Install **Node.js `22.5.0+`** from [nodejs.org](https://nodejs.org/).
+1. Install **Node.js `22.18.0+`** from [nodejs.org](https://nodejs.org/).
 2. Download the project folder and run `npm install`.
 3. Create `.env` ([Section 2](#generate-session-secret)):
    ```env
@@ -327,18 +327,20 @@ Open `crontab -e` and add:
 
 | Problem | Why It Happens | Easy Fix |
 | :--- | :--- | :--- |
-| Error saying `node:sqlite` is missing | Node.js is older than `22.5.0` | Install the latest Node.js (`v22.5.0+`) from nodejs.org and check with `node -v`. |
+| Error saying `node:sqlite` is missing | Node.js is older than `22.5.0` | Install Node.js `v22.18.0+` from nodejs.org and check with `node -v`. |
+| Syntax/TypeScript error when running `npm start` | Node.js is between `22.5` and `22.17` (native unflagged TypeScript requires `22.18+`) | Upgrade to Node.js `v22.18.0+`, or start the server with `NODE_ENV=production npx tsx server.ts`. |
 | Missing `dist/index.html` message | Live mode was started before building | Run `npm run build` first, then run `npm start`. |
 | `SESSION_SECRET` is blank in `.env` | App falls back to an auto-generated key stored inside `payroll.db` | Set a fixed random `SESSION_SECRET` in `.env` for production so session signing and 2FA encryption keys stay separate from the database file. |
 | First-time Admin form does not show | `ADMIN_PASSCODE` is set in `.env`, or an Admin already exists | Remove `ADMIN_PASSCODE` from `.env` if you want the Admin sign-up screen on a fresh database. |
-| **Load Demo Data** button is missing | Custom `DEMO_DB_PATH` is invalid or `samples/demo.db` was removed | Clear `DEMO_DB_PATH` or run `npx tsx scripts/generateDemoDb.ts` to recreate `samples/demo.db`. |
+| **Load Demo Data** button is missing | Custom `DEMO_DB_PATH` is invalid or `samples/demo.db` was removed | Clear `DEMO_DB_PATH` or run `npx tsx scripts/generateDemoDb.ts` to recreate both `samples/demo.db` and `samples/1_attlog.dat`. |
 | "Too Many Requests" (`429`) / Account Locked | Too many failed password or 2FA challenge tries in a short time | Wait 15 minutes, or ask an Admin to click **Unlock** under **Settings → Users, Roles & Security → Users Directory**. |
-| `403` error on global settings, shifts, month lock, or backups | User account is restricted to specific departments (`Department Scope`) | By design, company-wide rules, shared shifts, banking accounts, backups, restores, and resets require a company-wide account. See [SECURITY.md](SECURITY.md). |
+| `403` error on global settings, shifts, month lock, selective month cleanup, or backups | User account is restricted to specific departments (`Department Scope`) | By design, company-wide rules, shared shifts, banking accounts, selective month cleanup, backups, restores, and resets require a company-wide account. See [SECURITY.md](SECURITY.md). |
 | User lost phone and backup codes (2FA) | Can't enter the 6-digit login code | Ask an Admin to open **Settings → Users, Roles & Security → Users Directory**, click **Manage** next to the user, and click **Reset 2FA**. |
 | Same 6-digit 2FA code rejected twice | Each code can only be used once for safety | Wait a few seconds for the next 6-digit code in your app and type that one. |
 | Asked for password again inside the app | Extra safety check for important actions | Enter your password (and 2FA code if enabled) to confirm locking months, paying salaries, backups, resets, or loading demo data. |
 | Employee document won't upload | File is too big or wrong type | Use **PDF, JPG, PNG, or WebP** under **5 MB**. |
 | Logo or photo won't upload | Unsupported format (such as SVG) | Save the image as **PNG**, **JPG**, or **WebP** and try again. |
 | Biometric or Excel file won't upload | File exceeds **50 MB** (biometric / attendance Excel) or **15 MB** (employee / OT / bonus Excel), or month is invalid | Split very large files by month or department and make sure the month is selected properly. Biometric and attendance Excel files up to **50 MB** upload automatically in **5,000-row batches**. |
+| JSON backup won't restore | File exceeds **50 MB** JSON upload cap | Use the binary `.db` backup format instead (supports up to **100 MB** and uses less memory). |
 | Bank Disbursement asks for an account | No company payroll account added yet | Go to **Settings → Banking & Payment** and add at least one company Bank or MFS account. |
 | Want to check if the server is running fine | Quick health check | Open `/api/health` in your browser—you should see `{"ok":true,"status":"healthy"}`. |

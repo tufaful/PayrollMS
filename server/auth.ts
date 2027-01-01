@@ -264,7 +264,8 @@ export function verifyAuthToken(token: string): TokenPayload | null {
       !decoded ||
       typeof decoded.jti !== 'string' ||
       !decoded.jti ||
-      typeof decoded.exp !== 'number' ||
+      !Number.isInteger(decoded.sub) ||
+      !Number.isFinite(decoded.exp) ||
       Date.now() > decoded.exp
     ) {
       return null;
@@ -721,7 +722,7 @@ function verifyScopedPayload<T extends {exp: number}>(token: string): T | null {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T;
-    if (!decoded || typeof decoded.exp !== 'number' || Date.now() > decoded.exp) {
+    if (!decoded || !Number.isFinite(decoded.exp) || Date.now() > decoded.exp) {
       return null;
     }
     return decoded;

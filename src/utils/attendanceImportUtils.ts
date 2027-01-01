@@ -1,4 +1,5 @@
 import type ExcelJS from 'exceljs';
+import {neutralizeFormulaCell} from './exportUtils';
 import {excelSerialToDateParts} from './spreadsheet';
 import {
   ATTENDANCE_STATUS_INFO,
@@ -1347,10 +1348,10 @@ export async function generateUniversalAttendanceTemplateXlsx(params: {
         const dataRow = sheet.addRow([
           dInfo.date,
           dInfo.weekday,
-          emp.employeeId,
-          emp.name,
-          emp.department,
-          shiftLabel,
+          neutralizeFormulaCell(emp.employeeId),
+          neutralizeFormulaCell(emp.name),
+          neutralizeFormulaCell(emp.department),
+          neutralizeFormulaCell(shiftLabel),
           statusCellVal,
           inTimeVal,
           outTimeVal,
@@ -1416,9 +1417,9 @@ export async function generateUniversalAttendanceTemplateXlsx(params: {
       });
 
       const dataRow = sheet.addRow([
-        emp.employeeId,
-        emp.name,
-        emp.department,
+        neutralizeFormulaCell(emp.employeeId),
+        neutralizeFormulaCell(emp.name),
+        neutralizeFormulaCell(emp.department),
         ...dayValues,
       ]);
 
@@ -1484,10 +1485,10 @@ export async function generateUniversalAttendanceTemplateXlsx(params: {
         const sampleOut = existing?.outTime || defaults.outTime || '17:00';
         const idVal = emp.punchCardId || emp.employeeId;
 
-        const rIn = sheet.addRow([idVal, emp.name, dInfo.date, sampleIn, 'IN']);
+        const rIn = sheet.addRow([neutralizeFormulaCell(idVal), neutralizeFormulaCell(emp.name), dInfo.date, sampleIn, 'IN']);
         rIn.getCell(5).dataValidation = stateValidation;
 
-        const rOut = sheet.addRow([idVal, emp.name, dInfo.date, sampleOut, 'OUT']);
+        const rOut = sheet.addRow([neutralizeFormulaCell(idVal), neutralizeFormulaCell(emp.name), dInfo.date, sampleOut, 'OUT']);
         rOut.getCell(5).dataValidation = stateValidation;
       }
     }

@@ -5,15 +5,17 @@ import {
   getCurrentDataRevision,
   DATA_DOMAINS,
 } from '../server/db/connection.ts';
+import {listEmployees} from '../server/db/workforceAndPayroll.ts';
 import {
   listSalaryPaged,
   listOtPaged,
   listBonusPaged,
   listDisbursementsPaged,
+} from '../server/db/payrollQueries.ts';
+import {
   getSingleEmployeePayslipData,
   getDashboardSummaryData,
-  listEmployees,
-} from '../server/db/workforceAndPayroll.ts';
+} from '../server/db/dashboardAndSnapshots.ts';
 import {getOrCreateMonthConfig} from '../server/db/settingsAndConfig.ts';
 import {getMonthKey, round2, type Employee} from '../src/shared/payrollEngine.ts';
 import {resolveEmployeeForHistoricalMonth} from '../server/routes/reports.ts';

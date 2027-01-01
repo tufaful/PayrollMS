@@ -15,7 +15,7 @@ import {
   parseAllowedDepartments,
   resetSalaryGradesToGazette2023,
 } from '../db.ts';
-import {sanitizeString} from '../httpHelpers.ts';
+import {sanitizeString, toSafeClientError} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
   calculateGrossSalary,
@@ -93,7 +93,7 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       const created = departments.find((d) => d.id === Number(info.lastInsertRowid));
       res.status(201).json({department: created, departments});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ডিপার্টমেন্ট যোগ করা যায়নি।', 'Failed to add department.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ডিপার্টমেন্ট যোগ করা যায়নি।', 'Failed to add department.'))});
     }
   });
 
@@ -194,7 +194,7 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       const updated = departments.find((d) => d.id === id);
       res.json({department: updated, departments});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ডিপার্টমেন্ট আপডেট করা যায়নি।', 'Failed to update department.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ডিপার্টমেন্ট আপডেট করা যায়নি।', 'Failed to update department.'))});
     }
   });
 
@@ -307,7 +307,7 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       const created = designations.find((d) => d.id === Number(info.lastInsertRowid));
       res.status(201).json({designation: created, designations});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('পদবি যোগ করা যায়নি।', 'Failed to add designation.')});
+      res.status(400).json({error: toSafeClientError(err, msg('পদবি যোগ করা যায়নি।', 'Failed to add designation.'))});
     }
   });
 
@@ -382,7 +382,7 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       const updated = designations.find((d) => d.id === id);
       res.json({designation: updated, designations});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('পদবি আপডেট করা যায়নি।', 'Failed to update designation.')});
+      res.status(400).json({error: toSafeClientError(err, msg('পদবি আপডেট করা যায়নি।', 'Failed to update designation.'))});
     }
   });
 
@@ -543,7 +543,7 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       const created = salaryGrades.find((g) => g.id === Number(info.lastInsertRowid));
       res.status(201).json({salaryGrade: created, salaryGrades});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('গ্রেড যোগ করা যায়নি।', 'Failed to add salary grade.')});
+      res.status(400).json({error: toSafeClientError(err, msg('গ্রেড যোগ করা যায়নি।', 'Failed to add salary grade.'))});
     }
   });
 
@@ -666,7 +666,7 @@ export function registerOrganizationRoutes(app: Express, deps: OrganizationRoute
       const updated = salaryGrades.find((g) => g.id === id);
       res.json({salaryGrade: updated, salaryGrades});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('গ্রেড আপডেট করা যায়নি।', 'Failed to update salary grade.')});
+      res.status(400).json({error: toSafeClientError(err, msg('গ্রেড আপডেট করা যায়নি।', 'Failed to update salary grade.'))});
     }
   });
 

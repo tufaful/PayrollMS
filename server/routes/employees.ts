@@ -7,9 +7,11 @@ import {
   redactEmployeeByPermissions,
   sanitizeImageDataUrl,
   sanitizeString,
+  toSafeClientError,
 } from '../httpHelpers.ts';
 import {
   addAuditLog,
+  bumpDataRevision,
   createIncrementRecord,
   db,
   deleteEmployeeCascade,
@@ -415,7 +417,7 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       );
       res.status(201).json({employee: created});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('শ্রমিক যোগ করা যায়নি।', 'Failed to add employee.')});
+      res.status(400).json({error: toSafeClientError(err, msg('শ্রমিক যোগ করা যায়নি।', 'Failed to add employee.'))});
     }
   });
 
@@ -687,6 +689,8 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
       );
 
       const now = new Date().toISOString();
+      db.exec('BEGIN IMMEDIATE');
+      try {
       db.prepare(
         `UPDATE employees SET
           employeeId = ?, name = ?, guardianName = ?, mobile = ?, nidNumber = ?,
@@ -825,13 +829,21 @@ export function registerEmployeeRoutes(app: Express, deps: EmployeeRouteDeps): v
             department: String(current.department || ''),
             salaryGradeId: current.salaryGradeId ?? null,
           },
-        });
+        }, {useExistingTransaction: true});
+      }
+      db.exec('COMMIT');
+      if (salaryChanged || roleChanged || deptChanged) {
+        bumpDataRevision();
+      }
+      } catch (txErr) {
+        db.exec('ROLLBACK');
+        throw txErr;
       }
 
       const updated = getEmployeeById(id);
       res.json({employee: updated});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('তথ্য আপডেট করা যায়নি।', 'Failed to update employee.')});
+      res.status(400).json({error: toSafeClientError(err, msg('তথ্য আপডেট করা যায়নি।', 'Failed to update employee.'))});
     }
   });
 

@@ -500,3 +500,31 @@ export function createDailyThrottledRunner(fn: () => void, minIntervalMs = 60_00
 export function hashForReplayKey(secret: string): string {
   return crypto.createHash('sha256').update(secret).digest('hex');
 }
+
+const INTERNAL_ERROR_RE =
+  /(\bsqlite\b|err_sqlite|constraint failed|unique constraint|foreign key constraint|no such (table|column|index)|syntax error|database is locked|cannot read propert|is not a function|is not defined|unexpected token|out of memory|\b(ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|ENOSPC|EBUSY|EMFILE)\b|node_modules|\/(app|home|tmp|var|usr|etc)\/|[a-zA-Z]:\\)/i;
+
+const INTERNAL_ERROR_NAMES = new Set([
+  'TypeError',
+  'ReferenceError',
+  'RangeError',
+  'SyntaxError',
+  'URIError',
+  'EvalError',
+]);
+
+export function toSafeClientError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const raw = err.message.trim();
+  if (!raw || raw.length > 320) return fallback;
+  if (INTERNAL_ERROR_NAMES.has(err.name)) return fallback;
+  if (INTERNAL_ERROR_RE.test(raw) || raw.includes('\n')) return fallback;
+  return raw;
+}
+
+export function isInternalServerError(err: unknown): boolean {
+  if (!(err instanceof Error)) return true;
+  if (INTERNAL_ERROR_NAMES.has(err.name)) return true;
+  const raw = err.message.trim();
+  return !raw || INTERNAL_ERROR_RE.test(raw) || raw.includes('\n');
+}

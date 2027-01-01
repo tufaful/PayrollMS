@@ -139,7 +139,7 @@ export function createIncrementRecord(input: {
     department: string;
     salaryGradeId?: number | null;
   };
-}): EmployeeIncrementRecord {
+}, options?: {useExistingTransaction?: boolean}): EmployeeIncrementRecord {
   const emp = getEmployeeByEmployeeId(input.employeeId);
   if (!emp && !input.prevSnapshot) {
     throw new Error('Employee not found.');
@@ -181,7 +181,8 @@ export function createIncrementRecord(input: {
   const appliedAt = !isScheduled && (applyToProfile || input.skipEmployeeUpdate) ? now : '';
   let insertedId = 0;
 
-  db.exec('BEGIN');
+  const manageTx = !options?.useExistingTransaction;
+  if (manageTx) db.exec('BEGIN');
   try {
     const info = db
       .prepare(
@@ -253,13 +254,13 @@ export function createIncrementRecord(input: {
         actorUsername: String(input.recordedBy || ''),
       });
     }
-    db.exec('COMMIT');
+    if (manageTx) db.exec('COMMIT');
   } catch (err) {
-    db.exec('ROLLBACK');
+    if (manageTx) db.exec('ROLLBACK');
     throw err;
   }
 
-  bumpDataRevision();
+  if (manageTx) bumpDataRevision();
   const created = getIncrementById(insertedId);
   if (!created) throw new Error('Failed to load increment record.');
   return created;

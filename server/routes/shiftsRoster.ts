@@ -17,6 +17,7 @@ import {
   isValidMonthKey,
   redactEmployeeByPermissions,
   sanitizeString,
+  toSafeClientError,
 } from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
@@ -163,7 +164,7 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       const created = shifts.find((s) => s.id === Number(info.lastInsertRowid));
       res.status(201).json({shift: created, shifts});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('শিফট তৈরি করা যায়নি।', 'Failed to create shift.')});
+      res.status(400).json({error: toSafeClientError(err, msg('শিফট তৈরি করা যায়নি।', 'Failed to create shift.'))});
     }
   });
 
@@ -255,7 +256,7 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       const updated = shifts.find((s) => s.id === id);
       res.json({shift: updated, shifts});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('শিফট আপডেট করা যায়নি।', 'Failed to update shift.')});
+      res.status(400).json({error: toSafeClientError(err, msg('শিফট আপডেট করা যায়নি।', 'Failed to update shift.'))});
     }
   });
 
@@ -357,13 +358,14 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
       res.json({
         success: true,
         updatedCount: result.updatedCount,
+        skippedLockedMonth: result.skippedLockedMonth,
         employees: filterEmployeesForUser(req.authUser, listEmployees()),
         shifts: listShifts(),
       });
     } catch (err) {
       res
         .status(400)
-        .json({error: err instanceof Error ? err.message : msg('বাল্ক শিফট অ্যাসাইনমেন্ট ব্যর্থ হয়েছে।', 'Bulk shift assignment failed.')});
+        .json({error: toSafeClientError(err, msg('বাল্ক শিফট অ্যাসাইনমেন্ট ব্যর্থ হয়েছে।', 'Bulk shift assignment failed.'))});
     }
   });
 
@@ -433,7 +435,7 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
         adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('রোস্টার সংরক্ষণ করা যায়নি।', 'Failed to save roster.')});
+      res.status(400).json({error: toSafeClientError(err, msg('রোস্টার সংরক্ষণ করা যায়নি।', 'Failed to save roster.'))});
     }
   });
 
@@ -622,7 +624,7 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
 
       res.json({rosterEntries: filterMonthRosterForUser(req.authUser, monthKey)});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('রোস্টার বাল্ক আপডেট ব্যর্থ হয়েছে।', 'Bulk roster update failed.')});
+      res.status(400).json({error: toSafeClientError(err, msg('রোস্টার বাল্ক আপডেট ব্যর্থ হয়েছে।', 'Bulk roster update failed.'))});
     }
   });
 
@@ -696,7 +698,7 @@ export function registerShiftsRosterRoutes(app: Express, deps: ShiftsRosterRoute
         monthConfig: getOrCreateMonthConfig(year, month),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('রোস্টার সিঙ্ক করা যায়নি।', 'Failed to sync roster.')});
+      res.status(400).json({error: toSafeClientError(err, msg('রোস্টার সিঙ্ক করা যায়নি।', 'Failed to sync roster.'))});
     }
   });
 

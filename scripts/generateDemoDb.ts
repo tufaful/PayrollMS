@@ -22,6 +22,7 @@ import {
 } from '../src/shared/payrollEngine.ts';
 
 const TARGET_DB_PATH = path.resolve(process.cwd(), 'samples', 'demo.db');
+const TARGET_ATTLOG_PATH = path.resolve(process.cwd(), 'samples', '1_attlog.dat');
 const LOGO_PNG_PATH = path.resolve(process.cwd(), 'samples', 'apex_knitwear_logo.png');
 
 for (const ext of ['', '-wal', '-shm']) {
@@ -55,12 +56,14 @@ const {
   refreshMonthHashIfUnlocked,
   upsertDisbursementsBatch,
   createLoan,
+  updateLoan,
   applyMonthLoanEmis,
   recordLoanRepayment,
   saveLeaveQuotaConfig,
   saveLeaveType,
   addLeaveCredit,
   createLeaveRequest,
+  updateLeaveRequestStatus,
   createIncrementRecord,
   saveRecurringItem,
   distributePfProfit,
@@ -709,7 +712,10 @@ async function generateDemoDatabase() {
       paymentMethods
     );
 
-    const status = i >= 95 ? 'Inactive' : 'Active';
+    // Keep all 9 departments, 20 designations, 12 grades, and management (Admin & Compliance) Active.
+    // Mark 5 separated employees from multi-headcount production roles for Full & Final settlement demos.
+    const SEPARATED_INDICES = new Set([14, 36, 46, 61, 78]); // EMP-1015, EMP-1037, EMP-1047, EMP-1062, EMP-1079
+    const status = SEPARATED_INDICES.has(i) ? 'Inactive' : 'Active';
     const isNightAllowanceEligible = spec.category === 'officer' ? 0 : 1;
     const isAttendanceBonusEligible = spec.category === 'officer' ? 0 : 1;
     const isOvertimeEligible = spec.category === 'officer' ? 0 : 1;
@@ -887,16 +893,17 @@ async function generateDemoDatabase() {
     });
   }
 
-  // Loans & Advances (mix of active, paused, paid)
+  // Loans & Advances (mix of active, interest-bearing, paused, and paid)
   const loanSpecs = [
-    {employeeId: 'EMP-1002', loanType: 'advance' as const, principalAmount: 6000, monthlyInstallment: 2000, startMonthKey: '2026-11', reason: 'Medical emergency salary advance'},
-    {employeeId: 'EMP-1010', loanType: 'loan' as const, principalAmount: 18000, monthlyInstallment: 3000, startMonthKey: '2026-11', reason: 'Family housing repair loan'},
-    {employeeId: 'EMP-1025', loanType: 'advance' as const, principalAmount: 5000, monthlyInstallment: 2500, startMonthKey: '2026-11', reason: 'Children school admission fee'},
-    {employeeId: 'EMP-1044', loanType: 'loan' as const, principalAmount: 12000, monthlyInstallment: 2000, startMonthKey: '2026-12', reason: 'Personal welfare loan'},
-    {employeeId: 'EMP-1071', loanType: 'advance' as const, principalAmount: 4000, monthlyInstallment: 2000, startMonthKey: '2026-11', reason: 'Urgent travel advance'},
-    {employeeId: 'EMP-1096', loanType: 'advance' as const, principalAmount: 3000, monthlyInstallment: 1500, startMonthKey: '2026-10', reason: 'Pre-separation salary advance'},
+    {employeeId: 'EMP-1002', loanType: 'advance' as const, principalAmount: 6000, interestRatePercent: 0, monthlyInstallment: 2000, startMonthKey: '2026-11', reason: 'Medical emergency salary advance'},
+    {employeeId: 'EMP-1010', loanType: 'loan' as const, principalAmount: 18000, interestRatePercent: 8, monthlyInstallment: 3000, startMonthKey: '2026-11', reason: 'Family housing repair loan (8% flat interest)'},
+    {employeeId: 'EMP-1025', loanType: 'advance' as const, principalAmount: 5000, interestRatePercent: 0, monthlyInstallment: 2500, startMonthKey: '2026-10', reason: 'Children school admission fee'},
+    {employeeId: 'EMP-1044', loanType: 'loan' as const, principalAmount: 12000, interestRatePercent: 5, monthlyInstallment: 2000, startMonthKey: '2026-12', reason: 'Personal welfare loan (paused on request)'},
+    {employeeId: 'EMP-1071', loanType: 'advance' as const, principalAmount: 4000, interestRatePercent: 0, monthlyInstallment: 2000, startMonthKey: '2026-11', reason: 'Urgent travel advance'},
+    {employeeId: 'EMP-1015', loanType: 'advance' as const, principalAmount: 3000, interestRatePercent: 0, monthlyInstallment: 1500, startMonthKey: '2026-10', reason: 'Pre-separation salary advance'},
   ];
   const createdLoans = loanSpecs.map((spec) => createLoan({...spec, createdBy: 'system_demo'}));
+  // Mark EMP-1025 advance as fully paid via cash repayments
   recordLoanRepayment({
     loanId: createdLoans[2].id,
     monthKey: '2026-10',
@@ -906,8 +913,22 @@ async function generateDemoDatabase() {
     note: 'Direct cash settlement at accounts desk',
     recordedBy: 'system_demo',
   });
+  recordLoanRepayment({
+    loanId: createdLoans[2].id,
+    monthKey: '2026-11',
+    amount: 2500,
+    source: 'manual',
+    paymentMethod: 'bKash',
+    note: 'Final advance payoff via bKash',
+    recordedBy: 'system_demo',
+  });
+  // Pause EMP-1044 welfare loan to showcase paused status
+  updateLoan(createdLoans[3].id, {
+    status: 'paused',
+    reason: 'Temporarily paused per HR hardship approval',
+  });
 
-  // Recurring Allowances & Deductions
+  // Recurring Allowances & Deductions (fixed & percent_basic across departments)
   const recurringSpecs: Array<{
     employeeId: string;
     itemType: 'allowance' | 'deduction';
@@ -919,12 +940,14 @@ async function generateDemoDatabase() {
     note: string;
   }> = [
     {employeeId: 'EMP-1001', itemType: 'allowance', name: 'Multi-Skill Allowance', calcMode: 'fixed', amount: 800, startMonthKey: '2026-10', endMonthKey: null, note: 'Certified on 3 sewing operations'},
-    {employeeId: 'EMP-1015', itemType: 'allowance', name: 'Quality Lead Allowance', calcMode: 'percent_basic', amount: 5, startMonthKey: '2026-11', endMonthKey: '2027-06', note: 'End-line QA pilot incentive'},
+    {employeeId: 'EMP-1014', itemType: 'allowance', name: 'Line Lead Incentive', calcMode: 'percent_basic', amount: 5, startMonthKey: '2026-11', endMonthKey: '2027-06', note: 'High-efficiency sewing line pilot'},
     {employeeId: 'EMP-1030', itemType: 'allowance', name: 'Mobile & Data Allowance', calcMode: 'fixed', amount: 1200, startMonthKey: '2026-01', endMonthKey: null, note: 'Floor supervision communication'},
-    {employeeId: 'EMP-1066', itemType: 'allowance', name: 'Conveyance Top-Up', calcMode: 'fixed', amount: 2000, startMonthKey: '2026-06', endMonthKey: null, note: 'Inter-unit lab travel'},
+    {employeeId: 'EMP-1066', itemType: 'allowance', name: 'Conveyance Top-Up', calcMode: 'fixed', amount: 2000, startMonthKey: '2026-06', endMonthKey: null, note: 'Inter-unit QA lab travel'},
+    {employeeId: 'EMP-1094', itemType: 'allowance', name: 'On-Call Engineering Allowance', calcMode: 'fixed', amount: 2500, startMonthKey: '2026-08', endMonthKey: null, note: '24/7 boiler & utility standby'},
     {employeeId: 'EMP-1004', itemType: 'deduction', name: 'Subsidized Canteen', calcMode: 'fixed', amount: 350, startMonthKey: '2026-10', endMonthKey: null, note: 'Monthly lunch token plan'},
     {employeeId: 'EMP-1008', itemType: 'deduction', name: 'Subsidized Canteen', calcMode: 'fixed', amount: 350, startMonthKey: '2026-10', endMonthKey: null, note: 'Monthly lunch token plan'},
     {employeeId: 'EMP-1052', itemType: 'deduction', name: 'Staff Bus Fee', calcMode: 'fixed', amount: 500, startMonthKey: '2026-09', endMonthKey: null, note: 'Gazipur route shuttle'},
+    {employeeId: 'EMP-1099', itemType: 'deduction', name: 'Employees Welfare Fund', calcMode: 'percent_basic', amount: 1, startMonthKey: '2026-10', endMonthKey: null, note: '1% monthly welfare contribution'},
   ];
   for (const r of recurringSpecs) {
     saveRecurringItem({...r, isActive: true, actorUsername: 'system_demo'});
@@ -997,7 +1020,8 @@ async function generateDemoDatabase() {
     });
   }
 
-  // 6. Seed November 2026 (Complete 30 days, Locked, 100% Paid) & December 2026 (Days 1-23, Open, Partial Paid)
+  // 6. Seed November 2026 (Complete 30 days, Locked, 100% Paid), December 2026 (Complete 31 days, Open, Partial Paid),
+  //    and January 2027 (Published 31-day shift roster ready for samples/1_attlog.dat upload!)
   const insertRosterStmt = db.prepare(
     `INSERT OR REPLACE INTO roster_entries (monthKey, employeeId, day, shiftId, isWeeklyOff, note)
      VALUES (?, ?, ?, ?, ?, ?)`
@@ -1380,7 +1404,163 @@ async function generateDemoDatabase() {
   }
 
   populateMonthCycle(2026, 11, 30, 30, false);
-  populateMonthCycle(2026, 12, 23, 31, true);
+  populateMonthCycle(2026, 12, 31, 31, true);
+
+  // 6.1 Seed January 2027 month config + full 31-day shift roster (NO attendance rows yet,
+  // so uploading samples/1_attlog.dat populates all 95 active employees cleanly!)
+  const janMonthKey = getMonthKey(2027, 1);
+  getOrCreateMonthConfig(2027, 1);
+  const janRosterByEmpDay = new Map<string, {shift: (typeof shifts)[number]; isWeeklyOff: boolean}>();
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (let idx = 0; idx < activeEmployees.length; idx++) {
+      const emp = activeEmployees[idx];
+      const baseShift = shiftById.get(emp.defaultShiftId ?? dayShift.id) || dayShift;
+      const offSet = new Set(emp.defaultOffDays?.length ? emp.defaultOffDays : [5]);
+
+      for (let d = 1; d <= 31; d++) {
+        const dow = new Date(Date.UTC(2027, 0, d)).getUTCDay();
+        const isWeeklyOff = offSet.has(dow);
+        // Occasional mid-month shift rotation for select production/maintenance staff
+        const shiftForDay =
+          emp.staffCategory !== 'officer' && idx % 14 === 0 && d > 15
+            ? nightShift
+            : baseShift;
+
+        insertRosterStmt.run(
+          janMonthKey,
+          emp.employeeId,
+          d,
+          shiftForDay.id,
+          isWeeklyOff ? 1 : 0,
+          isWeeklyOff ? 'Weekly Off' : ''
+        );
+        janRosterByEmpDay.set(`${emp.employeeId}_${d}`, {shift: shiftForDay, isWeeklyOff});
+      }
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  refreshMonthHashIfUnlocked(janMonthKey);
+
+  // 6.2 Generate synchronized January 2027 ZKTeco USB biometric punch log (samples/1_attlog.dat)
+  // STRICTLY January 2027 timestamps only (2027-01-01 00:00:00 through 2027-01-31 23:59:59).
+  interface RawAttEvent {
+    sortKey: string;
+    line: string;
+  }
+  const janAttEvents: RawAttEvent[] = [];
+  const pushEvent = (
+    pin: string,
+    dateYmd: string,
+    timeHHMMSS: string,
+    deviceId: number,
+    state: 0 | 1,
+    verifyMode: number
+  ) => {
+    const ts = `${dateYmd} ${timeHHMMSS}`;
+    janAttEvents.push({
+      sortKey: `${ts}|${pin.padStart(8, '0')}|${state}`,
+      line: `\t${pin}\t${ts}\t${deviceId}\t${state}\t${verifyMode}\t0`,
+    });
+  };
+  const addMinToHHMM = (hhmm: string, deltaMin: number, clampMaxMin?: number): string => {
+    const [hStr, mStr] = hhmm.split(':');
+    let total = Number(hStr) * 60 + Number(mStr) + deltaMin;
+    if (clampMaxMin !== undefined && total > clampMaxMin) total = clampMaxMin;
+    total = Math.max(0, total % 1440);
+    return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`;
+  };
+  const attRand = createPrng(20270131);
+  const attPick = <T>(arr: readonly T[]): T => arr[Math.floor(attRand() * arr.length)];
+  const attRandInt = (min: number, max: number) => Math.floor(attRand() * (max - min + 1)) + min;
+
+  for (let idx = 0; idx < activeEmployees.length; idx++) {
+    const emp = activeEmployees[idx];
+    const pin = String(emp.punchCardId || emp.employeeId).trim();
+    const deviceId =
+      emp.workLocation === 'Uttara Corporate Office'
+        ? 3
+        : emp.workLocation === 'Ashulia Finishing Unit'
+          ? 2
+          : 1;
+    const verifyMode = emp.staffCategory === 'officer' ? 15 : idx % 10 === 0 ? 2 : idx % 4 === 0 ? 15 : 1;
+
+    for (let d = 1; d <= 31; d++) {
+      const dateYmd = `2027-01-${pad2(d)}`;
+      const entry = janRosterByEmpDay.get(`${emp.employeeId}_${d}`);
+      if (!entry) continue;
+
+      if (entry.isWeeklyOff) {
+        // Essential maintenance/security staff punch in for Friday/weekend OT on selected dates
+        const isWeekendOtDay =
+          (emp.department === 'Maintenance' && d === 8 && idx % 2 === 0) ||
+          (emp.department === 'Admin & Compliance' && emp.staffCategory === 'staff' && d === 15);
+        if (isWeekendOtDay) {
+          pushEvent(pin, dateYmd, `08:${pad2(attRandInt(18, 34))}:${pad2(attRandInt(0, 59))}`, deviceId, 0, verifyMode);
+          pushEvent(pin, dateYmd, `14:${pad2(attRandInt(0, 22))}:${pad2(attRandInt(0, 59))}`, deviceId, 1, verifyMode);
+        }
+        continue;
+      }
+
+      const roll = attRand();
+      if (roll < 0.055) {
+        // Absent or approved leave day (no punches)
+        continue;
+      }
+
+      const shift = entry.shift;
+      const isLate = attRand() < 0.1;
+      const inOffset = isLate ? attRandInt(16, 40) : attRandInt(-12, 11);
+      const isHalfDay = !shift.isNightShift && roll >= 0.055 && roll < 0.072;
+      const isSinglePunch = !shift.isNightShift && roll >= 0.072 && roll < 0.082;
+
+      const inHHMM = addMinToHHMM(shift.startTime, inOffset, 23 * 60 + 55);
+      pushEvent(pin, dateYmd, `${inHHMM}:${pad2(attRandInt(0, 59))}`, deviceId, 0, verifyMode);
+
+      if (isSinglePunch) {
+        continue;
+      }
+
+      if (shift.isNightShift) {
+        // Overnight shift: morning OUT belongs strictly to next calendar day inside January (d < 31)
+        if (d < 31) {
+          const nextDateYmd = `2027-01-${pad2(d + 1)}`;
+          const otHours = emp.staffCategory !== 'officer' && attRand() < 0.45 ? attPick([0, 1, 1.5, 2]) : 0;
+          const outMinutes = Math.round(otHours * 60) + attRandInt(2, 18);
+          const outHHMM = addMinToHHMM(shift.endTime, outMinutes, 11 * 60 + 50);
+          pushEvent(pin, nextDateYmd, `${outHHMM}:${pad2(attRandInt(0, 59))}`, deviceId, 1, verifyMode);
+        }
+      } else if (isHalfDay) {
+        const outHHMM = addMinToHHMM(shift.startTime, 240 + attRandInt(0, 20), 23 * 60 + 55);
+        pushEvent(pin, dateYmd, `${outHHMM}:${pad2(attRandInt(0, 59))}`, deviceId, 1, verifyMode);
+      } else {
+        const isEvening = shift.code === 'E';
+        const otHours =
+          emp.staffCategory !== 'officer' && attRand() < (isEvening ? 0.35 : 0.62)
+            ? attPick(isEvening ? [0, 0.5, 1, 1.5] : [0, 1, 1.5, 2, 2.5, 3])
+            : 0;
+        const shiftLenMin = isEvening ? 480 : 540;
+        // Clamp Evening Shift checkout to 23:55 so every punch stays strictly on its calendar date in January
+        const outHHMM = addMinToHHMM(
+          shift.startTime,
+          shiftLenMin + Math.round(otHours * 60) + attRandInt(1, 14),
+          23 * 60 + 55
+        );
+        pushEvent(pin, dateYmd, `${outHHMM}:${pad2(attRandInt(0, 59))}`, deviceId, 1, verifyMode);
+      }
+    }
+  }
+
+  janAttEvents.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  fs.writeFileSync(
+    TARGET_ATTLOG_PATH,
+    `${janAttEvents.map((e) => e.line).join('\r\n')}\r\n`,
+    'utf8'
+  );
 
   // 6a. Seed PF Profit Distribution (Nov 2026) & one partial in-service PF withdrawal (Dec 2026)
   distributePfProfit({
@@ -1406,27 +1586,64 @@ async function generateDemoDatabase() {
     }
   }
 
-  // 6b. Seed Leave Requests (approved, pending, rejected)
-  const leaveSpecs = [
-    {employeeId: 'EMP-1001', leaveType: 'casual', startDate: '2026-11-10', endDate: '2026-11-11', reason: 'Family function at village home', autoApprove: true},
-    {employeeId: 'EMP-1006', leaveType: 'sick', startDate: '2026-11-18', endDate: '2026-11-19', reason: 'Seasonal fever (doctor slip attached)', autoApprove: true},
-    {employeeId: 'EMP-1030', leaveType: 'annual', startDate: '2026-12-07', endDate: '2026-12-09', reason: 'Annual family trip', autoApprove: true},
-    {employeeId: 'EMP-1012', leaveType: 'casual', startDate: '2026-12-28', endDate: '2026-12-29', reason: 'Personal bank paperwork', autoApprove: false},
-    {employeeId: 'EMP-1040', leaveType: 'sick', startDate: '2026-12-27', endDate: '2026-12-28', reason: 'Dental follow-up appointment', autoApprove: false},
-    {employeeId: 'EMP-1066', leaveType: 'paternity', startDate: '2026-12-24', endDate: '2026-12-26', reason: 'Newborn arrival', autoApprove: false},
+  // 6b. Seed Leave Requests (all 7 leave types + approved, pending, rejected + half-day)
+  const leaveSpecs: Array<{
+    employeeId: string;
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+    isHalfDay?: boolean;
+    reason: string;
+    targetStatus: 'approved' | 'pending' | 'rejected';
+    reviewNote?: string;
+  }> = [
+    {employeeId: 'EMP-1001', leaveType: 'casual', startDate: '2026-11-10', endDate: '2026-11-11', reason: 'Family function at village home', targetStatus: 'approved'},
+    {employeeId: 'EMP-1006', leaveType: 'sick', startDate: '2026-11-18', endDate: '2026-11-19', reason: 'Seasonal fever (doctor slip attached)', targetStatus: 'approved'},
+    {employeeId: 'EMP-1030', leaveType: 'annual', startDate: '2026-12-07', endDate: '2026-12-09', reason: 'Annual family trip', targetStatus: 'approved'},
+    {employeeId: 'EMP-1005', leaveType: 'comp_off', startDate: '2026-12-14', endDate: '2026-12-14', reason: 'Holiday duty compensatory off', targetStatus: 'approved'},
+    {employeeId: 'EMP-1009', leaveType: 'maternity', startDate: '2027-01-03', endDate: '2027-01-31', reason: 'Scheduled maternity leave (phase 1)', targetStatus: 'pending'},
+    {employeeId: 'EMP-1012', leaveType: 'casual', startDate: '2027-01-12', endDate: '2027-01-12', isHalfDay: true, reason: 'Half-day personal bank work', targetStatus: 'pending'},
+    {employeeId: 'EMP-1040', leaveType: 'sick', startDate: '2027-01-18', endDate: '2027-01-19', reason: 'Dental follow-up appointment', targetStatus: 'pending'},
+    {employeeId: 'EMP-1066', leaveType: 'paternity', startDate: '2027-01-24', endDate: '2027-01-26', reason: 'Newborn arrival', targetStatus: 'pending'},
+    {employeeId: 'EMP-1075', leaveType: 'unpaid', startDate: '2026-12-20', endDate: '2026-12-21', reason: 'Unscheduled personal travel', targetStatus: 'rejected', reviewNote: 'Export shipment deadline week — rescheduled to January'},
   ];
   for (const ls of leaveSpecs) {
-    createLeaveRequest({
-      ...ls,
+    const created = createLeaveRequest({
+      employeeId: ls.employeeId,
+      leaveType: ls.leaveType,
+      startDate: ls.startDate,
+      endDate: ls.endDate,
+      isHalfDay: ls.isHalfDay,
+      reason: ls.reason,
+      autoApprove: ls.targetStatus === 'approved',
       excludeHolidays: true,
       syncAttendance: false,
       createdBy: 'system_demo',
     });
+    if (ls.targetStatus === 'rejected') {
+      updateLeaveRequestStatus({
+        id: created.leave.id,
+        status: 'rejected',
+        reviewNote: ls.reviewNote || 'Declined due to production schedule',
+        reviewedBy: 'system_demo',
+        syncAttendance: false,
+      });
+    }
   }
 
   // 6c. Seed Full & Final Settlements for 2 Inactive Employees
   const settleTargets = inactiveEmployees.slice(0, 2);
   if (settleTargets[0]) {
+    const settlePfShare = round2(settleTargets[0].basicSalary * 0.08 * 6);
+    addManualPfEntry({
+      monthKey: '2026-10',
+      employeeId: settleTargets[0].employeeId,
+      employeeShare: settlePfShare,
+      employerShare: settlePfShare,
+      note: 'Historical PF balance prior to separation',
+      recordedBy: 'system_demo',
+    });
+    const settlePfBal = getEmployeePfBalance(settleTargets[0].employeeId);
     saveSettlement({
       employeeId: settleTargets[0].employeeId,
       separationType: 'resigned',
@@ -1448,7 +1665,7 @@ async function generateDemoDatabase() {
       leaveEncashmentAmount: round2((settleTargets[0].basicSalary / 30) * 6),
       serviceBenefitAmount: round2(settleTargets[0].basicSalary * 0.5),
       otherAddition: 0,
-      pfPayoutAmount: round2(settleTargets[0].basicSalary * 0.08 * 12),
+      pfPayoutAmount: round2(settlePfBal.employeeShare + settlePfBal.employerShare),
       attendanceDeduction: 0,
       loanRecoveryAmount: 3000,
       taxDeduction: 1200,
@@ -1456,7 +1673,7 @@ async function generateDemoDatabase() {
       note: 'Final settlement cleared after asset & ID card handover',
       finalize: true,
       settleLoans: true,
-      settlePf: false,
+      settlePf: true,
       deactivateEmployee: true,
       actorUsername: 'system_demo',
     });
@@ -1506,9 +1723,13 @@ async function generateDemoDatabase() {
   const docTargets = [
     {emp: employees[0], docType: 'appointment', title: 'Appointment Letter', file: 'appointment_letter.pdf'},
     {emp: employees[0], docType: 'nid', title: 'National ID Verification Copy', file: 'nid_copy.pdf'},
-    {emp: employees[1], docType: 'nid', title: 'National ID Scan', file: 'nid_copy.pdf'},
-    {emp: employees[29], docType: 'contract', title: 'Employment Contract', file: 'contract_2026.pdf'},
-    {emp: employees[65], docType: 'certificate', title: 'Technical Qualification Certificate', file: 'qa_certificate.pdf'},
+    {emp: employees[30], docType: 'experience', title: 'Prior Cutting Experience Certificate', file: 'experience_letter.pdf'},
+    {emp: employees[42], docType: 'nid', title: 'National ID Scan', file: 'nid_copy.pdf'},
+    {emp: employees[65], docType: 'certificate', title: 'QA Technical Qualification Certificate', file: 'qa_certificate.pdf'},
+    {emp: employees[66], docType: 'contract', title: 'Steam Press Safety Undertaking', file: 'safety_undertaking.pdf'},
+    {emp: employees[73], docType: 'nid', title: 'National ID Verification Copy', file: 'nid_copy.pdf'},
+    {emp: employees[87], docType: 'contract', title: 'Inventory Control Contract', file: 'contract_2026.pdf'},
+    {emp: employees[93], docType: 'certificate', title: 'Boiler & Electrical License', file: 'utility_license.pdf'},
     {emp: employees[99], docType: 'appointment', title: 'Management Appointment Order', file: 'appointment_order.pdf'},
   ];
   for (const dt of docTargets) {
@@ -1553,8 +1774,9 @@ async function generateDemoDatabase() {
     ['2026-11', 'MONTH_LOCK', 'Locked November 2026 payroll cycle with verified SHA-256 integrity hash', '2026-12-06T16:30:00.000Z'],
     ['2026-12', 'ROSTER_BULK_ASSIGN', 'Published December 2026 31-day shift roster & weekly holiday assignments', '2026-12-01T08:20:00.000Z'],
     ['2026-12', 'HOLIDAY_OT_RECORD', 'Recorded Victory Day (16 Dec) Government Holiday & essential Holiday OT punches', '2026-12-17T09:45:00.000Z'],
-    ['2026-12', 'DISBURSEMENT_BATCH', 'Cleared early December 2026 Bank Transfer & Officer disbursement batch (42 employees Paid)', '2026-12-22T16:20:00.000Z'],
-    ['2026-12', 'ATTENDANCE_BIOMETRIC_SYNC', 'Synced December 2026 biometric check-in/out logs through Day 23', '2026-12-23T08:50:00.000Z'],
+    ['2026-12', 'DISBURSEMENT_BATCH', 'Cleared early December 2026 Bank Transfer & Officer disbursement batch', '2026-12-22T16:20:00.000Z'],
+    ['2026-12', 'ATTENDANCE_BIOMETRIC_SYNC', 'Synced full December 2026 biometric check-in/out logs (31 days)', '2026-12-31T20:15:00.000Z'],
+    ['2027-01', 'ROSTER_BULK_ASSIGN', 'Published January 2027 31-day shift roster (Day/Evening/Night) for all 95 active employees', '2027-01-01T08:00:00.000Z'],
   ];
 
   const insertAuditStmt = db.prepare(
@@ -1604,6 +1826,8 @@ async function generateDemoDatabase() {
     JSON.stringify(
       {
         target: TARGET_DB_PATH,
+        attlogTarget: TARGET_ATTLOG_PATH,
+        attlogLines: janAttEvents.length,
         integrity: ic,
         foreignKeyViolations: fkc.length,
         counts,

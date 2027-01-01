@@ -17,7 +17,7 @@ import {
   recordLoanRepayment,
   updateLoan,
 } from '../db.ts';
-import {isValidMonthKey} from '../httpHelpers.ts';
+import {isValidMonthKey, toSafeClientError} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
   getMonthKey,
@@ -147,7 +147,7 @@ export function registerLoanRoutes(app: Express, deps: LoanRouteDeps): void {
 
       res.status(201).json({loan: created});
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create loan.';
+      const message = toSafeClientError(err, 'Failed to create loan.');
       res.status(400).json({error: message});
     }
   });
@@ -253,7 +253,7 @@ export function registerLoanRoutes(app: Express, deps: LoanRouteDeps): void {
       );
       res.json({loan: updated});
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to update loan.';
+      const message = toSafeClientError(err, 'Failed to update loan.');
       res.status(400).json({error: message});
     }
   });
@@ -311,7 +311,7 @@ export function registerLoanRoutes(app: Express, deps: LoanRouteDeps): void {
 
       res.status(201).json(result);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to record repayment.';
+      const message = toSafeClientError(err, 'Failed to record repayment.');
       res.status(400).json({error: message});
     }
   });

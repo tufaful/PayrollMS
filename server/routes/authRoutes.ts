@@ -803,12 +803,7 @@ export function registerPublicAuthRoutes(app: Express, msg: MessageFn): void {
             ipAddress: meta.ipAddress,
             userAgent: meta.userAgent,
           });
-          res.status(423).json({
-            error: msg(
-              'পরপর ৫ বার ভুল কোড দেওয়ার কারণে অ্যাকাউন্টটি ১৫ মিনিটের জন্য লক করা হয়েছে।',
-              'Account locked for 15 minutes after 5 consecutive failed verification attempts.'
-            ),
-          });
+          res.status(401).json({error: neutralError});
           return;
         }
 

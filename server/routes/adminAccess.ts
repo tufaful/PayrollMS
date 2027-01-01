@@ -32,7 +32,7 @@ import {
   revokeSessionByJti,
   toAuthUser,
 } from '../db.ts';
-import {isValidUsername, normalizeRoleSlug, sanitizeString} from '../httpHelpers.ts';
+import {isValidUsername, normalizeRoleSlug, sanitizeString, toSafeClientError} from '../httpHelpers.ts';
 import {isDepartmentScopeCovered, type MessageFn} from '../rbac.ts';
 import {
   FULL_ADMIN_PERMISSIONS,
@@ -168,7 +168,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const created = findRoleById(Number(info.lastInsertRowid));
       res.status(201).json({role: created, roles: listRoles()});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('রোল তৈরি করা যায়নি।', 'Failed to create role.')});
+      res.status(400).json({error: toSafeClientError(err, msg('রোল তৈরি করা যায়নি।', 'Failed to create role.'))});
     }
   });
 
@@ -224,7 +224,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
       const updated = findRoleById(id);
       res.json({role: updated, roles: listRoles()});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('রোল আপডেট করা যায়নি।', 'Failed to update role.')});
+      res.status(400).json({error: toSafeClientError(err, msg('রোল আপডেট করা যায়নি।', 'Failed to update role.'))});
     }
   });
 
@@ -375,7 +375,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         users: listScopedUsers(req),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ইউজার তৈরি করা যায়নি।', 'Failed to create user.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ইউজার তৈরি করা যায়নি।', 'Failed to create user.'))});
     }
   });
 
@@ -501,7 +501,7 @@ export function registerAdminAccessRoutes(app: Express, msg: MessageFn): void {
         users: listScopedUsers(req),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ইউজার আপডেট করা যায়নি।', 'Failed to update user.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ইউজার আপডেট করা যায়নি।', 'Failed to update user.'))});
     }
   });
 

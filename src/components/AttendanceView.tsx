@@ -25,7 +25,7 @@ import {
 import AttendanceCellModal from './attendance/AttendanceCellModal';
 import { AttendanceHeaderControls, type AttendanceSubTab } from './attendance/AttendanceHeaderControls';
 import { AttendanceLegendFooter } from './attendance/AttendanceLegendFooter';
-import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {useEscapeKey} from '../hooks/useEscapeKey';
 import {usePagination} from '../hooks/usePagination';
 import TablePagination from './TablePagination';
@@ -77,13 +77,14 @@ import {
   triggerPrintPdf,
   type MultiSheetExcelInput,
 } from '../utils/exportUtils';
-import AttendanceImportModal from './AttendanceImportModal';
 import ClickableWorkerTrigger from './ClickableWorkerTrigger';
 import ConfirmDialog from './ConfirmDialog';
-import DailyInOutSheet from './DailyInOutSheet';
-import PunchImportModal from './PunchImportModal';
-import RosterPanel from './RosterPanel';
-import WorkerAttendanceListView from './WorkerAttendanceListView';
+
+const AttendanceImportModal = lazy(() => import('./AttendanceImportModal'));
+const DailyInOutSheet = lazy(() => import('./DailyInOutSheet'));
+const PunchImportModal = lazy(() => import('./PunchImportModal'));
+const RosterPanel = lazy(() => import('./RosterPanel'));
+const WorkerAttendanceListView = lazy(() => import('./WorkerAttendanceListView'));
 
 interface AttendanceViewProps {
   settings: AppSettings;
@@ -1602,44 +1603,50 @@ export default function AttendanceView({
       />
 
       {activeSubTab === 'time-sheet' ? (
-        <DailyInOutSheet
-          settings={settings}
-          employees={employees}
-          monthConfig={monthConfig}
-          attendance={attendance}
-          shifts={shifts}
-          rosterEntries={rosterEntries}
-          readOnly={!canManage}
-          initialSearch={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
-          deepLinkNonce={deepLink?.tab === 'attendance' ? deepLink.nonce : undefined}
-          onRefresh={onRefresh}
-          onOpenEmployeeProfile={onOpenEmployeeProfile}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading daily in-out sheet...' : 'দৈনিক ইন-আউট শীট লোড হচ্ছে...'}</div>}>
+          <DailyInOutSheet
+            settings={settings}
+            employees={employees}
+            monthConfig={monthConfig}
+            attendance={attendance}
+            shifts={shifts}
+            rosterEntries={rosterEntries}
+            readOnly={!canManage}
+            initialSearch={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
+            deepLinkNonce={deepLink?.tab === 'attendance' ? deepLink.nonce : undefined}
+            onRefresh={onRefresh}
+            onOpenEmployeeProfile={onOpenEmployeeProfile}
+          />
+        </Suspense>
       ) : activeSubTab === 'roster' ? (
-        <RosterPanel
-          settings={settings}
-          employees={employees}
-          monthConfig={monthConfig}
-          shifts={shifts}
-          rosterEntries={rosterEntries}
-          attendance={attendance}
-          readOnly={!canManage}
-          initialSearch={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
-          deepLinkNonce={deepLink?.tab === 'attendance' ? deepLink.nonce : undefined}
-          onRefresh={onRefresh}
-          onNavigateToSettings={onNavigateToSettings}
-          onOpenEmployeeProfile={onOpenEmployeeProfile}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading roster...' : 'রোস্টার লোড হচ্ছে...'}</div>}>
+          <RosterPanel
+            settings={settings}
+            employees={employees}
+            monthConfig={monthConfig}
+            shifts={shifts}
+            rosterEntries={rosterEntries}
+            attendance={attendance}
+            readOnly={!canManage}
+            initialSearch={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
+            deepLinkNonce={deepLink?.tab === 'attendance' ? deepLink.nonce : undefined}
+            onRefresh={onRefresh}
+            onNavigateToSettings={onNavigateToSettings}
+            onOpenEmployeeProfile={onOpenEmployeeProfile}
+          />
+        </Suspense>
       ) : activeSubTab === 'list' ? (
-        <WorkerAttendanceListView
-          settings={settings}
-          employees={employees}
-          defaultYear={monthConfig.year}
-          defaultMonth={monthConfig.month}
-          initialEmployeeId={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
-          allowEmployeeSwitch
-          onOpenEmployeeProfile={onOpenEmployeeProfile}
-        />
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{isEn ? 'Loading worker attendance list...' : 'কর্মী হাজিরা তালিকা লোড হচ্ছে...'}</div>}>
+          <WorkerAttendanceListView
+            settings={settings}
+            employees={employees}
+            defaultYear={monthConfig.year}
+            defaultMonth={monthConfig.month}
+            initialEmployeeId={deepLink?.tab === 'attendance' ? deepLink.employeeId : undefined}
+            allowEmployeeSwitch
+            onOpenEmployeeProfile={onOpenEmployeeProfile}
+          />
+        </Suspense>
       ) : (
         <>
           {/* Header & Controls */}
@@ -2753,18 +2760,24 @@ export default function AttendanceView({
         onTimeChange={updateCellModalTime}
         onFillShiftDefaults={fillCellModalShiftDefaultTimes}
       />
-      <PunchImportModal
-        open={punchImportOpen}
-        settings={settings}
-        employees={employees}
-        monthConfig={monthConfig}
-        shifts={shifts}
-        rosterEntries={rosterEntries}
-        onClose={() => setPunchImportOpen(false)}
-        onSuccess={onRefresh}
-      />
+      {punchImportOpen && (
+        <Suspense fallback={null}>
+          <PunchImportModal
+            open={punchImportOpen}
+            settings={settings}
+            employees={employees}
+            monthConfig={monthConfig}
+            shifts={shifts}
+            rosterEntries={rosterEntries}
+            onClose={() => setPunchImportOpen(false)}
+            onSuccess={onRefresh}
+          />
+        </Suspense>
+      )}
 
-      <AttendanceImportModal
+      {attendanceImportOpen && (
+        <Suspense fallback={null}>
+          <AttendanceImportModal
         open={attendanceImportOpen}
         settings={settings}
         monthConfig={monthConfig}
@@ -2792,6 +2805,8 @@ export default function AttendanceView({
           );
         }}
       />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={clearFutureConfirmOpen}

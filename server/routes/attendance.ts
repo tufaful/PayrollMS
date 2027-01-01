@@ -12,6 +12,7 @@ import {
   isValidMonthKey,
   redactEmployeeByPermissions,
   sanitizeString,
+  toSafeClientError,
 } from '../httpHelpers.ts';
 import {
   addAuditLog,
@@ -277,7 +278,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('হাজিরা সংরক্ষণ করা যায়নি।', 'Failed to save attendance.')});
+      res.status(400).json({error: toSafeClientError(err, msg('হাজিরা সংরক্ষণ করা যায়নি।', 'Failed to save attendance.'))});
     }
   });
 
@@ -506,7 +507,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       });
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : msg('দৈনিক ইন-আউট শীট সংরক্ষণ করা যায়নি।', 'Failed to save daily in-out sheet.'),
+        error: toSafeClientError(err, msg('দৈনিক ইন-আউট শীট সংরক্ষণ করা যায়নি।', 'Failed to save daily in-out sheet.')),
       });
     }
   });
@@ -851,7 +852,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       });
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : msg('Excel/CSV হাজিরা ইমপোর্ট সংরক্ষণ করা যায়নি।', 'Failed to save Excel/CSV attendance import.'),
+        error: toSafeClientError(err, msg('Excel/CSV হাজিরা ইমপোর্ট সংরক্ষণ করা যায়নি।', 'Failed to save Excel/CSV attendance import.')),
       });
     }
   });
@@ -1006,7 +1007,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('বাল্ক হাজিরা আপডেট করা যায়নি।', 'Failed to update bulk attendance.')});
+      res.status(400).json({error: toSafeClientError(err, msg('বাল্ক হাজিরা আপডেট করা যায়নি।', 'Failed to update bulk attendance.'))});
     }
   });
 
@@ -1106,7 +1107,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         adjustments: filterMonthAdjustmentsForUser(req.authUser, monthKey),
       });
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('হাজিরা আপডেট করা যায়নি।', 'Failed to update attendance.')});
+      res.status(400).json({error: toSafeClientError(err, msg('হাজিরা আপডেট করা যায়নি।', 'Failed to update attendance.'))});
     }
   });
 
@@ -1400,7 +1401,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       });
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : msg('পাঞ্চ ডাটা ইমপোর্ট করা যায়নি।', 'Failed to import punch data.'),
+        error: toSafeClientError(err, msg('পাঞ্চ ডাটা ইমপোর্ট করা যায়নি।', 'Failed to import punch data.')),
       });
     }
   });
@@ -1411,6 +1412,15 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     requireReauth({freshWithinMs: REAUTH_DESTRUCTIVE_TTL_MS, consumeDestructive: true}),
     (req: AuthenticatedRequest, res) => {
       try {
+        if (getAllowedDepartmentSet(req.authUser)) {
+          res.status(403).json({
+            error: msg(
+              'ডিপার্টমেন্ট-সীমিত ব্যবহারকারীরা সম্পূর্ণ মাসের ডাটা মুছে ফেলতে পারবেন না।',
+              'Department-scoped users cannot clear company-wide month records.'
+            ),
+          });
+          return;
+        }
         const year = Number(req.body?.year);
         const month = Number(req.body?.month);
         const removeSummary = Boolean(req.body?.removeSummary);
@@ -1469,7 +1479,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       res.json({success: true, monthKey});
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : msg('মাসের রেকর্ড মুছে ফেলা যায়নি।', 'Failed to clear month records.'),
+        error: toSafeClientError(err, msg('মাসের রেকর্ড মুছে ফেলা যায়নি।', 'Failed to clear month records.')),
       });
     }
   });

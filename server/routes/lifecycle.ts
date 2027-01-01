@@ -20,7 +20,7 @@ import {
   revertIncrementRecord,
   saveSettlement,
 } from '../db.ts';
-import {isValidYmdDate, sanitizeString} from '../httpHelpers.ts';
+import {isValidYmdDate, sanitizeString, toSafeClientError} from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
   type AuthUser,
@@ -127,7 +127,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
       );
       res.status(201).json({increment: created});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ইনক্রিমেন্ট রেকর্ড সংরক্ষণ করা যায়নি।', 'Failed to record increment/promotion.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ইনক্রিমেন্ট রেকর্ড সংরক্ষণ করা যায়নি।', 'Failed to record increment/promotion.'))});
     }
   });
 
@@ -154,7 +154,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
       );
       res.json({increment: updated});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ইনক্রিমেন্ট প্রয়োগ করা যায়নি।', 'Failed to apply scheduled increment.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ইনক্রিমেন্ট প্রয়োগ করা যায়নি।', 'Failed to apply scheduled increment.'))});
     }
   });
 
@@ -181,7 +181,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
       );
       res.json({increment: updated});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('ইনক্রিমেন্ট রিভার্ট করা যায়নি।', 'Failed to revert increment.')});
+      res.status(400).json({error: toSafeClientError(err, msg('ইনক্রিমেন্ট রিভার্ট করা যায়নি।', 'Failed to revert increment.'))});
     }
   });
 
@@ -208,7 +208,9 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
       );
       res.json({success: true});
     } catch (err) {
-      res.status(500).json({error: msg('রেকর্ড মুছা যায়নি।', 'Failed to delete record.')});
+      res.status(500).json({
+        error: toSafeClientError(err, msg('রেকর্ড মুছা যায়নি।', 'Failed to delete record.')),
+      });
     }
   });
 
@@ -249,7 +251,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
       const preview = computeSettlementPreview(employeeId, lastWorkingDay, leaveEncashmentDivisor);
       res.json({preview});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('হিসাব প্রিভিউ তৈরি করা যায়নি।', 'Failed to compute settlement preview.')});
+      res.status(400).json({error: toSafeClientError(err, msg('হিসাব প্রিভিউ তৈরি করা যায়নি।', 'Failed to compute settlement preview.'))});
     }
   });
 
@@ -310,7 +312,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
         );
         res.status(body.id ? 200 : 201).json({settlement: saved});
       } catch (err) {
-        res.status(400).json({error: err instanceof Error ? err.message : msg('চূড়ান্ত হিসাব সংরক্ষণ করা যায়নি।', 'Failed to save settlement.')});
+        res.status(400).json({error: toSafeClientError(err, msg('চূড়ান্ত হিসাব সংরক্ষণ করা যায়নি।', 'Failed to save settlement.'))});
       }
     }
   );
@@ -338,7 +340,7 @@ export function registerLifecycleRoutes(app: Express, deps: LifecycleRouteDeps):
       );
       res.json({success: true});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('চূড়ান্ত হিসাব মুছা যায়নি।', 'Failed to delete settlement.')});
+      res.status(400).json({error: toSafeClientError(err, msg('চূড়ান্ত হিসাব মুছা যায়নি।', 'Failed to delete settlement.'))});
     }
   });
 }

@@ -32,6 +32,7 @@ import {
   sanitizeImageDataUrl,
   sanitizeString,
   validateDisbursementPaidAmount,
+  toSafeClientError,
 } from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {
@@ -164,7 +165,7 @@ export function registerSettingsPaymentsRoutes(
 
       res.json({settings: saved});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('সেটিংস সংরক্ষণ করা যায়নি।', 'Failed to save settings.')});
+      res.status(400).json({error: toSafeClientError(err, msg('সেটিংস সংরক্ষণ করা যায়নি।', 'Failed to save settings.'))});
     }
   });
 
@@ -188,7 +189,7 @@ export function registerSettingsPaymentsRoutes(
       res.json({settings: saved});
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : msg('ভাষা সংরক্ষণ করা যায়নি।', 'Failed to save language preference.'),
+        error: toSafeClientError(err, msg('ভাষা সংরক্ষণ করা যায়নি।', 'Failed to save language preference.')),
       });
     }
   });
@@ -266,7 +267,7 @@ export function registerSettingsPaymentsRoutes(
       const created = getPaymentMethodById(Number(info.lastInsertRowid));
       res.status(201).json({paymentMethod: created, paymentMethods: listPaymentMethods()});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('পেমেন্ট মেথড যোগ করা যায়নি।', 'Failed to add payment method.')});
+      res.status(400).json({error: toSafeClientError(err, msg('পেমেন্ট মেথড যোগ করা যায়নি।', 'Failed to add payment method.'))});
     }
   });
 
@@ -323,7 +324,7 @@ export function registerSettingsPaymentsRoutes(
       );
       res.json({paymentMethod: getPaymentMethodById(id), paymentMethods: listPaymentMethods()});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('পেমেন্ট মেথড আপডেট করা যায়নি।', 'Failed to update payment method.')});
+      res.status(400).json({error: toSafeClientError(err, msg('পেমেন্ট মেথড আপডেট করা যায়নি।', 'Failed to update payment method.'))});
     }
   });
 
@@ -447,7 +448,7 @@ export function registerSettingsPaymentsRoutes(
       );
       res.status(201).json({companyPaymentAccounts: listCompanyPaymentAccounts()});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('কোম্পানির অ্যাকাউন্ট যোগ করা যায়নি।', 'Failed to add company account.')});
+      res.status(400).json({error: toSafeClientError(err, msg('কোম্পানির অ্যাকাউন্ট যোগ করা যায়নি।', 'Failed to add company account.'))});
     }
   });
 
@@ -525,7 +526,7 @@ export function registerSettingsPaymentsRoutes(
       );
       res.json({companyPaymentAccounts: listCompanyPaymentAccounts()});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('কোম্পানির অ্যাকাউন্ট আপডেট করা যায়নি।', 'Failed to update company account.')});
+      res.status(400).json({error: toSafeClientError(err, msg('কোম্পানির অ্যাকাউন্ট আপডেট করা যায়নি।', 'Failed to update company account.'))});
     }
   });
 
@@ -590,7 +591,7 @@ export function registerSettingsPaymentsRoutes(
       );
       res.json({settings: saved});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('স্বাক্ষরকারী তথ্য সংরক্ষণ করা যায়নি।', 'Failed to save bank advice settings.')});
+      res.status(400).json({error: toSafeClientError(err, msg('স্বাক্ষরকারী তথ্য সংরক্ষণ করা যায়নি।', 'Failed to save bank advice settings.'))});
     }
   });
 
@@ -810,7 +811,7 @@ export function registerSettingsPaymentsRoutes(
       const visible = updatedAll.filter((d) => allowedEmpMap.has(d.employeeId));
       res.json({updatedCount: count, disbursements: visible});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : msg('পেমেন্ট স্ট্যাটাস আপডেট করা যায়নি।', 'Failed to update disbursement status.')});
+      res.status(400).json({error: toSafeClientError(err, msg('পেমেন্ট স্ট্যাটাস আপডেট করা যায়নি।', 'Failed to update disbursement status.'))});
     }
   });
 }

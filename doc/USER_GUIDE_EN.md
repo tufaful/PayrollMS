@@ -77,7 +77,7 @@ Welcome! This handbook is written in simple, everyday language for **Business Ow
 
 #### 1.2 Choosing Demo Data or a Clean Start
 The software starts **completely empty** with zero fake employees so test names never mix with your real company data. On your first login, a welcome pop-up offers two choices:
-- **Load Demo Data (`demo.db`):** Loads a complete sample company (**Apex Knitwear & Apparel Ltd.**) with **100 sample employees**, a company logo, 3 company Bank/MFS accounts, Bank Advice signatories, a custom payment method & role, two payroll months (**November 2026 — locked & paid** and **December 2026 — open & partially paid**), plus sample **leaves, loans with installments, recurring allowances/deductions, arrears, increments/promotions, Provident Fund records, Full & Final settlements, and 6 sample PDF documents**. This is the easiest way to learn the software or train your staff.
+- **Load Demo Data (`demo.db`):** Loads a complete sample company (**Apex Knitwear & Apparel Ltd.**) with **100 employees** (**95 active + 5 separated/inactive** for Full & Final settlement demos) across **all 9 departments, 20 designations, 12 grades, 3 shifts (`Day`, `Evening`, `Night`), 6 payment methods (including custom `Upay Payroll`), 4 roles (including custom `Floor Supervisor`), 3 corporate Bank/MFS accounts**, company logo, Bank Advice signatories, **November 2026 (30 days — locked & paid)**, **December 2026 (31 days — open & partially paid with Victory Day Holiday OT)**, and **January 2027 (published 31-day shift roster ready for biometric punch import)**—plus **all 7 leave types (`approved`, `pending`, `rejected`, half-day, maternity, paternity & comp-off)**, **loans (`active`, `paused`, `paid` with interest-bearing loans)**, **recurring allowances/deductions (`fixed` & `% of Basic`)**, **arrears**, **increments/promotions**, **PF ledger (profit distribution & partial withdrawal)**, **TDS challans**, **2 finalized F&F settlements**, and **10 sample PDF documents across all 9 departments**. This is the easiest way to learn the software or train your staff.
 - **Skip & Start Fresh:** Starts with **0 employees** while keeping helpful default departments, shifts, and salary grades ready so you can enter your real company right away.
 
 > **Don't Worry About Choosing Wrong:** Anytime later, go to **Backup & Restore** to click **Load Demo Data (`demo.db`)** for practice, or **Reset to Clean Defaults** to wipe sample data and start using your real company records. Your login accounts and passwords are never deleted.
@@ -100,7 +100,7 @@ The software starts **completely empty** with zero fake employees so test names 
    - **Reports & System:** **Reports**, **Settings**, **Backup & Restore**
    - *(You will only see the modules your Admin has allowed for your role. Click any group heading to collapse or expand it.)*
 2. **Top Bar Controls:**
-   - **Month & Year Picker:** Switch between months (for example, `December 2026` or `November 2026`) anytime.
+   - **Month & Year Picker:** Switch between months (for example, `January 2027`, `December 2026`, or `November 2026`) anytime.
    - **Month Status Badge (`Open` / `Locked`):** Tells you right away if a month can still be edited (`Open`) or is finalized (`Locked`). Click it to jump to **Monthly Payroll & Holidays**.
    - **Live Refresh:** When multiple office computers work together, updates appear automatically every **15 seconds**. You can also click the refresh icon anytime.
    - **Key Icon (Account Security):** Change your password or set up **Two-Step Login (2FA)**.
@@ -346,7 +346,7 @@ Save hours of typing by importing punch files directly from your attendance mach
    - Pairs **Night Shift** punches across midnight (late-night `IN` + next morning `OUT`).
    - Calculates **Late Minutes** (after subtracting Grace Minutes), **Regular OT**, and **Holiday OT**.
 4. Check the preview summary (matched vs. unmatched IDs) and click **Confirm Import**.
-5. *(Want to practice? Upload the sample file `samples/1_attlog.dat`.)*
+5. *(Want to practice? Select **January 2027** and upload the bundled full-company sample file `samples/1_attlog.dat` — **4,663 punch lines** covering all **95 active employees** across all 9 departments, 20 designations, and 3 shifts with `0` unmatched IDs and `0` other-month rows. Regenerate both `demo.db` and `1_attlog.dat` anytime with `npx tsx scripts/generateDemoDb.ts`.)*
 
 ---
 
@@ -577,15 +577,15 @@ Open **Backup & Restore**. All records are stored safely on your computer/server
    - **Download Database (`.db`):** Best full backup—saves all records **plus all uploaded employee documents** in one file.
    - **Export JSON (`.json`):** Alternative portable backup file that also includes all uploaded employee documents.
 2. **Restore From a Backup:**
-   - Upload your `.db` or `.json` file and choose:
+   - Upload your `.db` (up to **100 MB**) or `.json` (up to **50 MB**) file and choose:
      - **Full Replace (Recommended):** Returns completely to the saved backup snapshot.
      - **Replace & Merge:** Updates matching records while keeping newer items you added later.
-   - *Your login accounts, passwords, and 2FA settings stay safe in both modes.*
+   - *Your login accounts, passwords, and 2FA settings stay safe in both modes. Restores preserve loan interest fields, remap salary arrear increment links cleanly, and support legacy `.db` backups.*
 3. **Demo Data or Fresh Start:**
-   - **Load Demo Data (`demo.db`):** Load the 100-employee sample company anytime for testing or training.
+   - **Load Demo Data (`demo.db`):** Load the complete 100-employee sample company anytime for testing or training (with all 9 departments, 20 designations, and January 2027 shift roster ready for `samples/1_attlog.dat`).
    - **Reset to Clean Defaults:** Clear sample records back to zero while keeping clean default departments, grades, and shifts (and keeping your login account).
 4. **Custom Data Reset (Erase Only What You Pick):**
-   - Choose a specific **Month** (or All Months), tick only the item you want cleared (for example, *Attendance Logs & Shift Rosters*), and click **Backup & Reset Selected**.
+   - Choose a specific **Month** (or All Months), tick only the item you want cleared (for example, *Attendance Logs & Shift Rosters*), and click **Backup & Reset Selected**. *(Requires a company-wide account; department-scoped users are restricted from company-wide resets.)*
    - **Safety First:** A full `.db` backup downloads automatically to your computer *before* anything is erased.
 5. **Activity History (`Audit Logs`):** Scroll down to see who locked months, restored backups, or ran resets and when.
 

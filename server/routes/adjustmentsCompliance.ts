@@ -32,6 +32,7 @@ import {
   isValidMonthKey,
   isValidYmdDate,
   validateRecurringMonthWindow,
+  toSafeClientError,
 } from '../httpHelpers.ts';
 import type {MessageFn} from '../rbac.ts';
 import {type AuthUser, type Employee} from '../../src/shared/payrollEngine.ts';
@@ -147,7 +148,7 @@ export function registerAdjustmentsComplianceRoutes(
       addAuditLog(item.startMonthKey, 'RECURRING_ITEM_SAVED', `Recurring ${item.itemType} "${item.name}" (${item.amount}) for ${employeeId}`, req.authUser?.username || '');
       res.status(editId ? 200 : 201).json({item});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save recurring item.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to save recurring item.')});
     }
   });
 
@@ -179,7 +180,7 @@ export function registerAdjustmentsComplianceRoutes(
       deleteRecurringItem(id);
       res.json({success: true});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete recurring item.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to delete recurring item.')});
     }
   });
 
@@ -246,7 +247,7 @@ export function registerAdjustmentsComplianceRoutes(
       addAuditLog(arrear.targetMonthKey, 'ARREAR_CREATED', `Created arrear ${arrear.amount} for ${employeeId}`, req.authUser?.username || '');
       res.status(201).json({arrear});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to create arrear.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to create arrear.')});
     }
   });
 
@@ -285,7 +286,7 @@ export function registerAdjustmentsComplianceRoutes(
       deleteSalaryArrear(id);
       res.json({success: true});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete arrear.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to delete arrear.')});
     }
   });
 
@@ -345,7 +346,7 @@ export function registerAdjustmentsComplianceRoutes(
       addAuditLog(entry.monthKey, 'PF_ENTRY_ADDED', `Manual PF entry for ${employeeId}: Emp=${entry.employeeShare}, Er=${entry.employerShare}`, req.authUser?.username || '');
       res.status(201).json({entry});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to add PF entry.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to add PF entry.')});
     }
   });
 
@@ -374,7 +375,7 @@ export function registerAdjustmentsComplianceRoutes(
       );
       res.json(result);
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to post PF contributions.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to post PF contributions.')});
     }
   });
 
@@ -417,7 +418,7 @@ export function registerAdjustmentsComplianceRoutes(
       );
       res.status(201).json(result);
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to distribute PF profit.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to distribute PF profit.')});
     }
   });
 
@@ -463,7 +464,7 @@ export function registerAdjustmentsComplianceRoutes(
       );
       res.status(201).json({entry});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to record PF withdrawal.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to record PF withdrawal.')});
     }
   });
 
@@ -508,7 +509,7 @@ export function registerAdjustmentsComplianceRoutes(
       );
       res.json({success: true});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete PF entry.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to delete PF entry.')});
     }
   });
 
@@ -600,7 +601,7 @@ export function registerAdjustmentsComplianceRoutes(
       );
       res.status(id ? 200 : 201).json({challan});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to save TDS challan.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to save TDS challan.')});
     }
   });
 
@@ -634,7 +635,7 @@ export function registerAdjustmentsComplianceRoutes(
       );
       res.json({success: true});
     } catch (err) {
-      res.status(400).json({error: err instanceof Error ? err.message : 'Failed to delete TDS challan.'});
+      res.status(400).json({error: toSafeClientError(err, 'Failed to delete TDS challan.')});
     }
   });
 }
